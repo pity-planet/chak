@@ -25,6 +25,7 @@ rows = b"".join(b"\0" + bytes(c for x in range(n) for c in px(x, y)) for y in ra
 def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
 open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
 PY
+python3 -I tests/platform/macos/covers.py "$t"
 open -g -n ${OL_TEST_LOCKED:+--env OL_TEST_LOCKED=1} --stderr "$t/err.txt" "target/test-app/Operating Layer.app" --args --demo --gallery "$t" "$(date +%Y-%m-%d)" "${1:-all}"
 i=0; while [ ! -s "$t/done" ] && [ $i -lt 600 ]; do sleep 0.3; i=$((i+1)); done
 cat "$t/err.txt"; ls "$t"

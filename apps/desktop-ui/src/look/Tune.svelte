@@ -191,6 +191,8 @@
   .pale { background: #f1f1ef; color: #17191d; --edge: #00000014; } .pale .pane { background: #ffffffd9; box-shadow: 0 2cqh 6cqh #0000001a; } .pale .song small { color: #17191db8; } .pale .song img { box-shadow: 0 1cqh 3cqh #0003; }
   .color:not(.pale) .pane { background: #00000033; }
   .pale .names { text-shadow: none; }
+  /* The outer cards hang down behind these words. White, taken away from whatever is there, is its opposite, on both grounds. */
+  .cards .names { color: #fff; mix-blend-mode: difference; text-shadow: none; } .cards .names .soft { opacity: 1; }
   .pale .disc { background: #fbfbfa; box-shadow: 0 -1cqh 6cqh #00000012; } .pale line { stroke: #17191d; opacity: 0.4; } .pale .wheel i { background: #e0201b; box-shadow: none; }
   .pale .card { box-shadow: 0 3cqh 7cqh #0000002e; background: radial-gradient(90% 70% at 50% 100%, var(--l5), color-mix(in srgb, var(--l5), #fff 45%) 45%, color-mix(in srgb, var(--l5), #fff 78%)); }
   .pale .ticks i { background: #17191d38; } .pale .ticks .hot { background: #17191d; } .pale .key.play { background: #17191d14; } .pale .key.on { background: #17191d; color: #fff; } .pale .key.over:not(.on) { background: #17191d1a; } .pale .key.down { background: #17191d33; }

@@ -5272,6 +5272,59 @@ fn gallery(app: &tauri::AppHandle) -> bool {
             eprintln!("wrong name refused: {}", wrong["code"]);
             run("bar.set", json!({ "on": false }));
         }
+        // The fan with the covers of the songs before, next to a long title: that is when they need the most room.
+        if wanted("pile") {
+            let ambient = app.state::<Arc<crate::ambient_commands::Ambient>>();
+            let on = json!({ "on": true, "onlyPlaying": false, "scene": "cards", "words": "large", "season": "none" });
+            run("ambient.set", on);
+            run("slide.toggle", json!({ "page": "windows" }));
+            pause(300);
+            let _ = app.get_webview_window("slide").map(|w| w.eval("location.hash = '#ambient'; location.reload()"));
+            let _ = ol_platform_macos::on_main(|m| {
+                use ol_platform_macos::panel::{show, From, Look, Shape};
+                show(m, Rect::new(60.0, 60.0, 1120.0, 700.0), From::Air, false, true, Shape::Card, Look::default());
+            });
+            pause(1200);
+            for n in [5, 4, 3, 2] {
+                ambient.pose_song(&dir.join(format!("표지{n}.png")));
+                pause(500);
+            }
+            ambient.pose_song(&dir.join("표지.png"));
+            pause(700);
+            for (framing, ground, words) in [
+                ("wide", "dark", "large"),
+                ("medium", "dark", "large"),
+                ("close", "dark", "large"),
+                ("medium", "light", "large"),
+                ("medium", "dark", "card"),
+                ("close", "dark", "card"),
+            ] {
+                run("ambient.set", json!({ "framing": framing, "ground": ground, "words": words }));
+                pause(900);
+                picture(probe::window_of(pid), &format!("pile-{framing}-{ground}-{words}"));
+            }
+            // How far the title or its card is from the nearest cover, for certain; nought when they touch.
+            let measure = r#"(() => { const t = document.querySelector('.names, .pane')?.getBoundingClientRect(); if (!t) return ''; let worst = 1e9;
+                for (const c of document.querySelectorAll('.card')) { const m = new DOMMatrix(getComputedStyle(c).transform), w = c.offsetWidth, h = c.offsetHeight, o = c.offsetParent.getBoundingClientRect();
+                    const at = (x, y) => { const p = m.transformPoint(new DOMPoint(x - w / 2, y - h / 2)); return [p.x + w / 2 + o.x, p.y + h / 2 + o.y]; };
+                    for (let i = 0; i <= 60; i++) for (const [x, y] of [at(w * i / 60, h), at(0, h * i / 60), at(w, h * i / 60)]) { const dx = Math.max(t.left - x, 0, x - t.right), dy = Math.max(t.top - y, 0, y - t.bottom); worst = Math.min(worst, Math.hypot(dx, dy)); } }
+                return JSON.stringify([Math.round(worst), Math.round(t.top), Math.round(t.bottom), innerWidth, innerHeight]); })()"#;
+            for words in ["large", "card"] {
+                for framing in ["wide", "medium", "close"] {
+                    run("ambient.set", json!({ "framing": framing, "words": words }));
+                    pause(900);
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let _ = app.get_webview_window("slide").map(|w| {
+                        w.eval_with_callback(measure, move |s| {
+                            let _ = tx.send(s);
+                        })
+                    });
+                    let room = rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or_default();
+                    eprintln!("room {words} {framing}: {room}");
+                }
+            }
+            run("slide.hide", json!({}));
+        }
         if wanted("scene") {
             let ambient = app.state::<Arc<crate::ambient_commands::Ambient>>();
             ambient.pose_song(&dir.join("표지.png"));
