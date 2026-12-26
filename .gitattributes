@@ -1,0 +1,7 @@
+# The same line ends on every system: Git for Windows would change them otherwise.
+* text=auto eol=lf
+*.webp binary
+*.mp4 binary
+*.png binary
+*.icns binary
+*.ico binary
