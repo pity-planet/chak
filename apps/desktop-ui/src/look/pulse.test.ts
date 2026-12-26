@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { Pulse, QUICK, run, SLOW } from "./pulse";
+import { Pulse, QUICK, run, SLOW, SOUND } from "./pulse";
 
 const go = (p: Pulse, seconds: number, levels?: number[]) => { for (let i = 0; i < seconds * 30; i++) { if (levels) p.hear(levels); p.step(1 / 30); } };
 
@@ -59,7 +59,8 @@ it("wakes up only as often as there is something to draw", () => {
     // With sound it is quick again.
     one = 0;
     for (let i = 0; i < 40; i++) { p.hear([1, 1, 1, 1, 1]); vi.advanceTimersByTime(100); }
-    expect(one / 4).toBeGreaterThan(QUICK - 4);
+    expect(one / 4).toBeGreaterThan(SOUND - 3);
+    expect(one / 4).toBeLessThan(SOUND + 1.1);
     for (const stop of stops) stop();
     [one, two] = [0, 0];
     vi.advanceTimersByTime(1000);

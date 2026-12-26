@@ -85,6 +85,11 @@ fn spaces_of(d: &Desktops, number: u32) -> Vec<u64> {
     all.into_iter().filter_map(|n| u64::try_from(n).ok()).collect()
 }
 
+/// Whether a window lies on any desktop. What an app only keeps ready, or has closed without letting go of it, lies on none.
+/// Where macOS cannot be asked, it counts as if it did.
+pub(crate) fn on_a_desktop(number: u32) -> bool {
+    desktops().is_none_or(|d| !spaces_of(d, number).is_empty())
+}
 /// Apps that are on all desktops because of us, with the desktop they came from.
 static GUESTS: Mutex<Option<HashMap<i32, u64>>> = Mutex::new(None);
 

@@ -4,6 +4,7 @@ import AppKit
 
 final class Fixture: NSObject, NSApplicationDelegate {
     var windows: [NSWindow] = []
+    var spares: [NSWindow] = []
     var last = Data()
     var presses = 0
     var fields: [NSTextField] = []
@@ -30,6 +31,15 @@ final class Fixture: NSObject, NSApplicationDelegate {
             fields.append(field)
             w.makeKeyAndOrderFront(nil)
             windows.append(w)
+            if CommandLine.arguments.contains("--single") {
+                // Many apps keep a window ready that nobody has ever seen.
+                let spare = NSWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+                spare.title = "Spare"
+                spare.isReleasedWhenClosed = false
+                spares.append(spare)
+            }
+            // An app with one window is hidden, one with several gets the window tucked away.
+            if CommandLine.arguments.contains("--single") { break }
         }
         NSApp.activate(ignoringOtherApps: true)
         Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in self.report() }

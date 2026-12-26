@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::commands::{read, write, NoArgs, ANYWHERE, UI_AND_HOTKEY};
 use base64::Engine;
-use ol_core::player::{PlayState, PlayerAction, PlayerId, Players, Track, Wanted};
+use ol_core::player::{Levels, PlayState, PlayerAction, PlayerId, Players, Track, Wanted};
 use ol_core::{parse_args, AppError, AppResult, CommandSpec, ErrorCode, ModuleId, Router, Source};
 use ol_file::images::{self, Encode, ImageFormat, Picture};
 use serde::{Deserialize, Serialize};
@@ -709,10 +709,12 @@ fn diary(day: &str, songs: &[ol_storage::Song], offset: i32) -> String {
     text
 }
 
-/// Passes the levels on to the scene, and to nobody else: they come thirty times a second.
+/// Passes the levels on to the scene, and to nobody else. They come thirty times a second, and the louder of two goes on:
+/// what lies between them the scene makes up by itself.
 fn loud(me: &Arc<Ambient>, app: &AppHandle) -> ol_core::player::LevelListener {
     let (me, app) = (Arc::downgrade(me), app.clone());
     let (count, quiet, seen) = (AtomicU64::new(0), AtomicU64::new(0), AtomicBool::new(true));
+    let kept = Mutex::new(None);
     Arc::new(move |levels| {
         let Some(me) = me.upgrade() else { return };
         // Behind windows that cover it all, nobody looks at it.
@@ -726,8 +728,16 @@ fn loud(me: &Arc<Ambient>, app: &AppHandle) -> ol_core::player::LevelListener {
         if me.silent.swap(silent, Ordering::Relaxed) != silent {
             me.announce();
         }
-        if seen.load(Ordering::Relaxed) && !(nothing && before > 0) {
-            let _ = app.emit_to(LABEL, "ol:sound", levels);
+        if !seen.load(Ordering::Relaxed) || (nothing && before > 1) {
+            return;
+        }
+        let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+        match kept.take() {
+            None => *kept = Some(levels),
+            Some(old) => {
+                let louder: Levels = std::array::from_fn(|i| f32::max(old[i], levels[i]));
+                let _ = app.emit_to(LABEL, "ol:sound", louder);
+            }
         }
     })
 }

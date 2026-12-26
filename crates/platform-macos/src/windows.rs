@@ -396,8 +396,9 @@ impl Windows {
         let (pid, _) = self.find(id)?;
         let app = running(pid).ok_or_else(gone)?;
         let root = Element::app(pid);
-        // An app that does not answer is told all the same.
-        if root.flag("AXHidden").ok() == Some(hidden) {
+        // An app that does not answer is told all the same, and one that says so while its windows are on the screen.
+        let there = || stacking().iter().any(|(p, r)| *p == pid && r.w > 3.0 && r.h > 3.0);
+        if root.flag("AXHidden").ok() == Some(hidden) && !(hidden && there()) {
             return Ok(());
         }
         // Either way works for most apps; asking twice does no harm.
@@ -499,7 +500,8 @@ pub fn yield_front(pid: i32) -> AppResult<()> {
     }
 }
 
-/// The windows of an app that have a name, on every desktop. What an app only keeps ready has none.
+/// The windows of an app that have a name, on every desktop. Many apps keep some ready that nobody has ever seen; those
+/// have a name at times, but no desktop.
 pub fn named(app_id: &str) -> usize {
     let pids: Vec<i64> = user_apps()
         .into_iter()
@@ -522,6 +524,9 @@ pub fn named(app_id: &str) -> usize {
             number(d, "kCGWindowLayer") == Some(0)
                 && number(d, "kCGWindowOwnerPID").is_some_and(|p| pids.contains(&p))
                 && name(d) == Some(true)
+                && number(d, "kCGWindowNumber")
+                    .and_then(|n| u32::try_from(n).ok())
+                    .is_none_or(crate::stack::on_a_desktop)
         })
         .count()
 }

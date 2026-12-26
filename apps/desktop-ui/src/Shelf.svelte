@@ -12,7 +12,7 @@
   import { follow } from "./look/paint";
   import Pix from "./look/Pix.svelte";
   import { Carry } from "./shelf/carry.svelte";
-  import { filled, hueOf, leftover } from "./shelf/level";
+  import { hueOf, leftover } from "./shelf/level";
   import Level from "./shelf/Level.svelte";
   import { keyOf, moved, movedAmong, ordered, reach, remembered, without, type Placed, type Seat } from "./shelf/order";
   import { Player, SOUNDS, type Sound } from "./shelf/sound";
@@ -247,7 +247,7 @@
   });
   /** The same for a screen reader, and what rings right now. */
   const clockNote = $derived(alarm?.ringing ? `알람 ${alarm.ringing.label}` : [leftover(timer, ran), alarm?.next ? `알람 ${until(alarm.next.at, now.getTime() / 1000)}` : ""].filter(Boolean).join(", "));
-  const level = $derived({ share: filled(timer, ran), hue: hueOf(timer), phase: timer?.phase ?? ("idle" as const), live: visible });
+  const level = $derived({ hue: hueOf(timer), phase: timer?.phase ?? ("idle" as const), live: visible });
   const lit = $derived(timer?.phase === "running" || timer?.phase === "paused");
   const toggleTimer = () => quiet(goes ? call("timer.pause", {}) : timer?.phase === "paused" ? call("timer.resume", {}) : call("timer.start", { plan: { kind: "countdown", seconds: 50 * 60 } }), takeTimer);
   const next = $derived.by(() => { if (!day) return []; const t = today(); return day.schedule.events.filter((e) => e.day === t && (e.allDay || (e.endUnix ?? e.startUnix ?? 0) * 1000 > now.getTime())).slice(0, 2); });

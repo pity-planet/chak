@@ -127,7 +127,7 @@ fixture() {
     printf '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>%s</string><key>CFBundleName</key><string>%s</string><key>CFBundleExecutable</key><string>fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>' "$id" "$1" > "$fx/Info.plist"
     codesign --force --sign - "$t/$1.app"
     frames="$t/$1.json"
-    "$fx/MacOS/fixture" "$frames" --demo &
+    "$fx/MacOS/fixture" "$frames" --demo ${2:-} &
     children="$! $children"
     ticks=60
     until [ -s "$frames" ]; do

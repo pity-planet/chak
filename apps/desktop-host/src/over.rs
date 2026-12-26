@@ -117,6 +117,20 @@ fn lost(e: &AppError) -> bool {
     e.code == ErrorCode::NotFound
 }
 
+/// Whether its window is closed for good. A window that is just being hidden or put on other desktops says for a moment that
+/// it is not there, and nobody may lose an app from here because of that.
+fn is_closed(over: &Over, i: &Item) -> bool {
+    for wait in [0, 60, 120, 240] {
+        std::thread::sleep(Duration::from_millis(wait));
+        if !over.app.platform.window(&i.window).is_err_and(|e| lost(&e)) {
+            return false;
+        }
+    }
+    #[cfg(feature = "selftest")]
+    eprintln!("closed: {}", i.app_id);
+    true
+}
+
 fn listener(app: &AppHandle) -> card::CardListener {
     let app = app.clone();
     Arc::new(move |e| {
@@ -246,7 +260,7 @@ fn bring_in(app: &AppHandle, slot: u32, keyboard: bool) -> AppResult<()> {
     let r = come(app, &over, slot, keyboard);
     let Err(e) = r else { return r.and_then(|soft| soft.map_or(Ok(()), Err)) };
     // Nothing may stay hidden or tucked away because of this.
-    let gone = over.item(slot).is_ok_and(|i| over.app.platform.window(&i.window).is_err_and(|e| lost(&e)));
+    let gone = over.item(slot).is_ok_and(|i| is_closed(&over, &i));
     if gone {
         let _ = take_out(app, &over, slot);
     } else if let Ok(i) = over.item(slot) {
@@ -419,7 +433,7 @@ fn put_away(app: &AppHandle, over: &Arc<Over>, i: &Item, reduce: bool) -> AppRes
         // The picture takes the window's place first, then the window can go unseen.
         match over.app.platform.window(&i.window) {
             Ok(w) => card::cover(w.bounds)?,
-            Err(e) if lost(&e) => return take_out(app, over, i.slot),
+            Err(e) if lost(&e) && is_closed(over, i) => return take_out(app, over, i.slot),
             // It does not answer right now; the card goes all the same.
             Err(_) => {}
         }
@@ -434,7 +448,44 @@ fn put_away(app: &AppHandle, over: &Arc<Over>, i: &Item, reduce: bool) -> AppRes
     over.app.platform.everywhere(i.pid, false);
     card::blind()?;
     over.announce();
+    see_off(app, i.slot);
     hidden.and(gone)
+}
+
+/// An app that was called to the front a moment before it is hidden may answer the two in the wrong order, and stands there
+/// again. So it is looked after for a moment, and hidden once more. Later than that it is the person who wants it back.
+fn see_off(app: &AppHandle, slot: u32) {
+    let over = of(app);
+    std::thread::spawn(move || {
+        for wait in [60, 120, 200, 300, 300] {
+            std::thread::sleep(Duration::from_millis(wait));
+            let _one = over.alone();
+            // It has been called again since.
+            if over.out().is_some_and(|o| o.slot == slot) {
+                return;
+            }
+            let Ok(i) = over.item(slot) else { return };
+            let os = &over.app.platform;
+            let back = match i.parked {
+                Some(_) => os
+                    .window(&i.window)
+                    .is_ok_and(|w| waiting_place(&over).is_some_and(|(x, _)| w.bounds.x < x - 3.0 && !w.minimized)),
+                // What is on the screen counts, and not what the app says about itself.
+                None => os.is_here(&i.window),
+            };
+            if back {
+                #[cfg(feature = "selftest")]
+                eprintln!("came back by itself: {}", i.app_id);
+                if i.parked.is_some() {
+                    if let Some((x, y)) = waiting_place(&over) {
+                        log(os.shift_window(&i.window, x, y));
+                    }
+                } else {
+                    log(hide_real(&over, &i, true));
+                }
+            }
+        }
+    });
 }
 
 fn push_out(app: &AppHandle) -> AppResult<()> {
@@ -531,7 +582,7 @@ fn on_event(app: &AppHandle, e: CardEvent) {
             }
         }
         CardEvent::Ended => {
-            if os.window(&i.window).is_err_and(|e| lost(&e)) {
+            if is_closed(&over, &i) {
                 let _ = take_out(app, &over, i.slot);
                 drop(one);
                 let _ = slide::refresh_edges(app);
@@ -571,7 +622,7 @@ pub fn front_changed(app: &AppHandle, pid: i32) {
     let os = &over.app.platform;
     let w = match os.window(&i.window) {
         Ok(w) => w,
-        Err(e) if lost(&e) => {
+        Err(e) if lost(&e) && is_closed(&over, &i) => {
             let _ = take_out(app, &over, i.slot);
             drop(one);
             let _ = slide::refresh_edges(app);

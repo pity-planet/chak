@@ -1210,7 +1210,7 @@ fn whole(on: bool) {
     }
 }
 
-/// A picture of a window as it is now, also where others cover it. `None` leaves the last one.
+/// A picture of a window as it is now, also where others cover it.
 fn still(pid: i32, at: Rect) -> Option<CFRetained<CGImage>> {
     type Make = unsafe extern "C" fn(CGRect, &CFArray, u32) -> *mut CGImage;
     unsafe extern "C" {
@@ -1238,16 +1238,19 @@ fn still(pid: i32, at: Rect) -> Option<CFRetained<CGImage>> {
 }
 
 /// The card shows what is in the window at a place now. While the window itself was in front nothing was looked at, so the
-/// last picture may be old.
+/// last picture may be old: an empty card is better than one of long ago.
 fn renew(picture: &CALayer, at: Rect) {
-    if let Some(image) = still(TARGET.with(Cell::get), at) {
-        CATransaction::begin();
-        CATransaction::setDisableActions(true);
+    let image = still(TARGET.with(Cell::get), at);
+    let new = image.as_deref().map(|i| {
         // SAFETY: a layer accepts a CGImage as its contents and keeps its own reference.
-        unsafe { picture.setContents(Some(&*std::ptr::from_ref::<CGImage>(&image).cast::<AnyObject>())) };
-        picture.setContentsGravity(&NSString::from_str("resize"));
-        CATransaction::commit();
-    }
+        unsafe { &*std::ptr::from_ref::<CGImage>(i).cast::<AnyObject>() }
+    });
+    CATransaction::begin();
+    CATransaction::setDisableActions(true);
+    // SAFETY: as above, or nothing.
+    unsafe { picture.setContents(new) };
+    picture.setContentsGravity(&NSString::from_str("resize"));
+    CATransaction::commit();
 }
 
 /// Puts the card exactly over the real window at once.

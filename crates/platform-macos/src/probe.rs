@@ -401,6 +401,26 @@ pub fn swipe(dx: i32) {
 }
 
 /// Number of an app's frontmost real window or panel on screen, for a picture of it alone.
+/// All windows of a program that can be seen now: level, place and how solid they are.
+pub fn shown(pid: i32) -> Vec<(i64, ol_core::window::Rect, f64)> {
+    use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType};
+    use objc2_core_graphics::{CGWindowListCopyWindowInfo, CGWindowListOption};
+    type Dict = CFDictionary<CFString, CFType>;
+    let Some(list) = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0) else { return Vec::new() };
+    // SAFETY: documented to be an array of dictionaries with CFString keys and CF values.
+    let list: CFRetained<CFArray<Dict>> = unsafe { CFRetained::cast_unchecked(list) };
+    let number = |d: &Dict, key: &str| d.get(&CFString::from_str(key))?.downcast_ref::<CFNumber>()?.as_f64();
+    let one = |d: &Dict| {
+        let b = d.get(&CFString::from_str("kCGWindowBounds"))?;
+        // SAFETY: documented to be a dictionary with CFString keys and CFNumber values.
+        let b: &Dict = unsafe { &*std::ptr::from_ref(b.downcast_ref::<CFDictionary>()?).cast() };
+        let place =
+            ol_core::window::Rect::new(number(b, "X")?, number(b, "Y")?, number(b, "Width")?, number(b, "Height")?);
+        Some((number(d, "kCGWindowLayer")? as i64, place, number(d, "kCGWindowAlpha")?))
+    };
+    list.iter().filter(|d| number(d, "kCGWindowOwnerPID") == Some(f64::from(pid))).filter_map(|d| one(&d)).collect()
+}
+
 pub fn window_of(pid: i32) -> Option<i64> {
     window_in(pid, 0..27)
 }

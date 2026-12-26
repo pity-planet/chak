@@ -118,8 +118,7 @@
     el.addEventListener("pointerup", end, { once: true }); el.addEventListener("pointercancel", end, { once: true });
   }
   function dialKey(e: KeyboardEvent) { const by = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 5, PageDown: -5 }[e.key]; if (!by || goes) return; e.preventDefault(); choose(Math.min(60, Math.max(1, minutes + by))); }
-  /** The light of the card stands where the light in the face has risen to: 188 points high, 52 below the top. */
-  const home = $derived.by((): readonly [number, number] => (tile === "clock" && side === "timer" ? [box.w / 2, 52 + 188 * (1 - share)] : tile === "calc" ? [box.w * 0.72, 92] : [box.w * 0.5, tile === "memo" ? box.h * 0.5 : box.h * 0.2]));
+  const home = $derived.by((): readonly [number, number] => (tile === "clock" && side === "timer" ? [box.w / 2, 146] : tile === "calc" ? [box.w * 0.72, 92] : [box.w * 0.5, tile === "memo" ? box.h * 0.5 : box.h * 0.2]));
   const hue = $derived<Name>(tile === "memo" ? "sun" : tile === "calc" ? "sky" : tile === "media" ? "rose" : side === "alarm" ? "coral" : (goes ? hueOf(view) === "lime" : rest) ? "lime" : "ember");
   const NAMES = { files: lists.files[0], shots: lists.shots[0], projects: lists.projects[0], runs: lists.runs[0], memo: "메모", calc: "계산기", clock: "시계", media: "음악" } as const;
 </script>
@@ -148,7 +147,7 @@
   {:else if side === "timer"}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="face" role={goes ? "timer" : "slider"} tabindex={goes ? -1 : 0} aria-label={goes ? `${run(Math.ceil(left))} ${total ? "남음" : "지남"}` : "타이머"} aria-valuemin={goes ? undefined : 1} aria-valuemax={goes ? undefined : 60} aria-valuenow={goes ? undefined : minutes} aria-valuetext={goes ? undefined : `${minutes}분`} onpointerdown={dial} onkeydown={dialKey}>
-      <div class="fill"><Level {share} hue={hue} phase={view?.phase ?? "idle"} live={seen} crest={8} /></div>
+      <div class="fill"><Level hue={hue} phase={view?.phase ?? "idle"} live={seen} /></div>
       <svg viewBox="0 0 188 188" aria-hidden="true">{#each { length: 60 } as _, i (i)}<line x1="94" x2="94" y1={i % 5 ? 8 : 5} y2={i % 5 ? 14 : 17} class={{ on: i / 60 < share - 1e-6 }} transform={`rotate(${i * 6} 94 94)`} />{/each}<circle cx={94 + Math.sin(share * 2 * Math.PI) * 66} cy={94 - Math.cos(share * 2 * Math.PI) * 66} r="5.5" /></svg>
       <strong aria-hidden="true">{run(Math.ceil(left))}</strong><small>{goes ? (view?.phase === "paused" ? "일시 정지" : view?.resting ? "쉬는 시간" : view?.plan?.kind === "stopwatch" ? "스톱워치" : "집중") : rest ? "쉬기" : "집중"}</small></div>
     {#if goes}

@@ -18,7 +18,7 @@ export class Pulse {
   /** Nothing is heard, so the light only drifts. */
   get alone() { return this.quiet > 1.5; }
   /** How often this has to be drawn. */
-  readonly rate = () => (this.alone ? SLOW : QUICK);
+  readonly rate = () => (this.alone ? SLOW : SOUND);
   step(seconds: number) {
     this.quiet += seconds;
     const alone = this.alone;
@@ -33,8 +33,8 @@ export class Pulse {
   }
 }
 
-/** Pictures a second: enough for sound, and enough for light that only drifts. */
-export const QUICK = 30, SLOW = 6;
+/** Pictures a second: enough for something that is pulled, for sound, and for light that only drifts. */
+export const QUICK = 30, SOUND = 20, SLOW = 6;
 
 /**
  * Calls `draw` until it is stopped, with the seconds since the last time and as often as `rate` says. In between nothing

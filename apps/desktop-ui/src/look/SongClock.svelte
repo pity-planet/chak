@@ -38,6 +38,8 @@
     const unit = high / (ROWS + 2 * PAD);
     const plays = track.state === "playing";
     const beat = Math.max(plays ? pulse.level[4]! : 0, plays && at !== null ? ending(total - at) : 0);
+    // Dots that are as bright as each other are drawn in one go: there are some two hundred.
+    const alike = new Map<number, Path2D>();
     for (const d of board.dots) {
       if (d.now <= 0.01) continue;
       const x = board.columns - 0.5 - d.col, part = Math.min(1, Math.max(0, x / board.columns)) * 3, low = Math.min(2, Math.floor(part));
@@ -47,10 +49,15 @@
       const close = aim === null && near < 0.02 ? 0 : near * Math.exp(-((x - (aim ?? spot) * board.columns) ** 2) / 5);
       const s = shine(x, edge, loud, beat, close), size = Math.max(0, d.now);
       const cx = (x + PAD) * unit, cy = (d.row + 0.5 + PAD) * unit;
-      pen.globalAlpha = Math.min(1, s.a * (plays || s.a < 0.5 ? 1 : 0.86)) * Math.min(1, size);
-      pen.fillStyle = pale ? "#17191d" : "#fff";
-      pen.beginPath(); pen.arc(cx, cy, s.r * unit * size, 0, 7); pen.fill();
+      const bright = Math.round(Math.min(1, s.a * (plays || s.a < 0.5 ? 1 : 0.86)) * Math.min(1, size) * 32);
+      let path = alike.get(bright);
+      if (!path) alike.set(bright, (path = new Path2D()));
+      const r = s.r * unit * size;
+      path.moveTo(cx + r, cy);
+      path.arc(cx, cy, r, 0, 7);
     }
+    pen.fillStyle = pale ? "#17191d" : "#fff";
+    for (const [bright, path] of alike) { pen.globalAlpha = bright / 32; pen.fill(path); }
     pen.globalAlpha = 1;
     return moves || Math.abs(want - near) > 0.01;
   }

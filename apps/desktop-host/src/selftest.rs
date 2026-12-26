@@ -413,6 +413,144 @@ fn over_test(app: &tauri::AppHandle, os: &Arc<dyn PlatformAdapter>) -> bool {
     });
     true
 }
+/// `--ghost-apps <out> <rounds> <apps…>`: the same with apps the person has named. Only places and numbers of windows are
+/// looked at, never what is in them.
+#[cfg(target_os = "macos")]
+fn ghost_apps(app: &tauri::AppHandle) -> bool {
+    use ol_core::PlatformAdapter as _;
+    use ol_platform_macos::probe::shown;
+    let args: Vec<String> = std::env::args().skip_while(|a| a != "--ghost-apps").skip(1).collect();
+    let [out, rounds, ids @ ..] = args.as_slice() else { return false };
+    let (app, out, ids) = (app.clone(), out.clone(), ids.to_vec());
+    let rounds: usize = rounds.parse().unwrap_or(1);
+    std::thread::spawn(move || {
+        pause(900);
+        let own = std::process::id().cast_signed();
+        let mac = ol_platform_macos::MacAdapter::default();
+        let count = std::sync::atomic::AtomicU32::new(0);
+        let run = |name: &str, args: Value| {
+            let n = count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            crate::commands::run(&app, &format!("ghost-{own}-{n}"), "local-ui", name, args)
+                .result
+                .err()
+                .map(|e| e.message)
+        };
+        let first = |id: &str| mac.windows_of(id).ok().and_then(|l| l.into_iter().next());
+        // Large enough to be seen: at the edge of the screen an app may keep a point.
+        let seen = |pid: i32| {
+            shown(pid)
+                .iter()
+                .filter(|(l, r, a)| (0..25).contains(l) && *a > 0.02 && r.w > 60.0 && r.h > 60.0)
+                .map(|(l, r, _)| json!([l, r.x, r.y, r.w, r.h]))
+                .collect::<Vec<_>>()
+        };
+        run("modules.set", json!({ "id": "window", "enabled": true }));
+        let before: Vec<Value> = ids.iter().map(|i| json!(first(i).map(|w| w.bounds))).collect();
+        let mut log = vec![json!({ "before": before })];
+        let mut pids = Vec::new();
+        for id in &ids {
+            let wrong = run("over.open_app", json!({ "id": id }));
+            pause(1500);
+            pids.push(first(id).and_then(|w| mac.owner(&w.id).ok()).unwrap_or(0));
+            log.push(json!({ "put in": id, "wrong": wrong }));
+        }
+        run("over.toggle", json!({}));
+        pause(1300);
+        for round in 0..rounds {
+            for (k, id) in ids.iter().enumerate() {
+                for stay in [1100, 420, 120] {
+                    let wrong = run("over.open_app", json!({ "id": id }));
+                    pause(stay);
+                    let out_there = crate::over::is_out(&app);
+                    let wrong = wrong.or_else(|| run("over.toggle", json!({})));
+                    pause(1300);
+                    log.push(json!({ "app": id, "round": round, "stay": stay, "came": out_there, "still out": crate::over::is_out(&app),
+                        "wrong": wrong, "own": seen(own), "left": seen(pids[k]) }));
+                }
+            }
+        }
+        crate::over::release_all(&app);
+        pause(900);
+        log.push(json!({ "after": ids.iter().map(|i| json!(first(i).map(|w| w.bounds))).collect::<Vec<_>>() }));
+        let _ = std::fs::write(&out, format!("{:#}\n", json!(log)));
+        app.exit(0);
+    });
+    true
+}
+
+/// `--ghost-test <out> <app> <app>`: a window goes in and out in every rhythm, also before it has arrived. After each time
+/// it is written down what can still be seen, of this program and of the apps.
+#[cfg(target_os = "macos")]
+fn ghost_test(app: &tauri::AppHandle, os: &Arc<dyn PlatformAdapter>) -> bool {
+    use ol_platform_macos::probe::shown;
+    let args: Vec<String> = std::env::args().skip_while(|a| a != "--ghost-test").skip(1).take(3).collect();
+    let [out, one, two] = args.as_slice() else { return false };
+    // Each as its name and its process, with a sign between them.
+    let parts: Vec<(String, i32)> = [one, two]
+        .iter()
+        .filter_map(|a| a.split_once('=').and_then(|(i, p)| Some((i.to_owned(), p.parse().ok()?))))
+        .collect();
+    let (ids, pids): (Vec<String>, Vec<i32>) = parts.into_iter().unzip();
+    if ids.len() != 2 {
+        return false;
+    }
+    let (app, os, out) = (app.clone(), os.clone(), out.clone());
+    std::thread::spawn(move || {
+        pause(900);
+        let own = i32::try_from(std::process::id()).unwrap_or(-1);
+        let n = std::sync::atomic::AtomicU32::new(0);
+        let run = |name: &str, args: Value| {
+            let n = n.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let r = crate::commands::run(&app, &format!("ghost-{}-{n}", std::process::id()), "local-ui", name, args);
+            r.result.err().map(|e| e.message)
+        };
+        let see = |of: i32| shown(of).iter().map(|(l, r, a)| json!([l, r.x, r.y, r.w, r.h, a])).collect::<Vec<_>>();
+        let mut log = vec![json!({ "before": see(own), "apps": pids.iter().map(|p| see(*p)).collect::<Vec<_>>() })];
+        run("modules.set", json!({ "id": "window", "enabled": true }));
+        for (k, id) in ids.iter().enumerate() {
+            run("over.open_app", json!({ "id": id }));
+            pause(900);
+            run("over.toggle", json!({}));
+            pause(1200);
+            // The corner of the screen where a window waits, and only that.
+            if let Some(f) = os.list_displays().ok().and_then(|d| d.first().map(|d| d.frame)) {
+                let corner = format!("-R{},{},{},{}", f.x + f.w - 140.0, f.y + f.h - 120.0, 140, 120);
+                let _ = std::process::Command::new("/usr/sbin/screencapture")
+                    .args(["-x", &corner, &format!("{out}.corner-{k}.png")])
+                    .status();
+            }
+            log.push(json!({ "app": k, "how": "once", "own": see(own), "apps": pids.iter().map(|p| see(*p)).collect::<Vec<_>>() }));
+            for (out_ms, in_ms) in [(900, 40), (900, 120), (900, 260), (60, 60), (150, 400), (320, 100), (500, 30)] {
+                run("over.toggle", json!({}));
+                pause(out_ms);
+                // Both at once, as when a click elsewhere puts it away while the app in front changes.
+                let (a, w) = (app.clone(), os.windows_of(&ids[1 - k]).ok().and_then(|l| l.into_iter().next()));
+                let o = os.clone();
+                let other = std::thread::spawn(move || {
+                    pause(in_ms);
+                    if let Some(w) = w {
+                        let _ = o.activate_window(&w.id);
+                    }
+                    crate::over::front_changed(&a, ol_platform_macos::probe::front().unwrap_or(0));
+                });
+                let wrong = run("over.toggle", json!({}));
+                let _ = other.join();
+                pause(1300);
+                log.push(json!({ "app": k, "how": [out_ms, in_ms], "wrong": wrong, "own": see(own), "apps": pids.iter().map(|p| see(*p)).collect::<Vec<_>>(),
+                    "is": crate::over::is_out(&app) }));
+                if crate::over::is_out(&app) {
+                    run("over.toggle", json!({}));
+                    pause(1200);
+                }
+            }
+        }
+        crate::over::release_all(&app);
+        pause(500);
+        let _ = std::fs::write(&out, format!("{:#}\n", json!(log)));
+        app.exit(0);
+    });
+    true
+}
 #[cfg(target_os = "macos")]
 fn args_of(r: &Value) -> Value {
     r.get("error").cloned().or_else(|| r.pointer("/value/items").cloned()).unwrap_or_else(|| r.clone())
@@ -5961,6 +6099,10 @@ fn draw_below_the_lock(app: &tauri::AppHandle) {
 pub fn start(app: &tauri::AppHandle, os: Arc<dyn PlatformAdapter>) -> bool {
     #[cfg(target_os = "macos")]
     draw_below_the_lock(app);
+    #[cfg(target_os = "macos")]
+    if ghost_apps(app) || ghost_test(app, &os) {
+        return true;
+    }
     #[cfg(target_os = "macos")]
     if rest_test(app) {
         return true;
