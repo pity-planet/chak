@@ -17,6 +17,9 @@ rows = json.load(open(sys.argv[1]))
 before, after = rows[0]['before'], rows[-1]['after']
 if not all(before.values()) or before != after:
     sys.exit('시험 창이 복구되지 않았습니다.')
-if not any(row.get('card') for row in rows):
-    sys.exit('Slide Over 카드가 표시되지 않았습니다.')
+# The window itself stands beside the work, and goes out of the way again.
+opened = [r['one']['bounds'] for r in rows if r.get('command') in ('over.open_app', 'over.toggle')][:3]
+beside, away, again = opened
+if beside == before['one']['bounds'] or beside != again or away['x'] <= beside['x'] or away['y'] <= beside['y']:
+    sys.exit('Slide Over로 창이 드나들지 않았습니다.')
 PY

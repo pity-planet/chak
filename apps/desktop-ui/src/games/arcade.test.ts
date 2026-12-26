@@ -27,14 +27,14 @@ it('can be played: a simple aim survives waves, doing nothing does not', ()=>{
   expect([play(false).over, play(false).score]).toEqual([true, 0])
 })
 it('grows, refuses to turn back, and ends at the wall or itself', ()=>{
-  let t:trail.Trail={...trail.start(5), paused:false, light:[9, 8]}
+  let t:trail.Trail={...trail.start(5), paused:false, light:[5, 8]}
   t=trail.step(t, trail.pace(t))
-  expect([t.body.length, t.body[0]]).toEqual([4, [9, 8]])
+  expect([t.body.length, t.body[0]]).toEqual([4, [5, 8]])
   expect(t.body.some(([x, y])=>x===t.light[0]&&y===t.light[1])).toBe(false)
   expect(trail.turn(t, 'left')).toBe(t)
-  for(let i=0;i<20;i++)t=trail.step(t, 200)
+  for(let i=0;i<20;i++)t=trail.step(t, trail.pace(t))
   expect(t.over).toBe(true)
   let u:trail.Trail={...trail.start(5), paused:false, light:[0, 0], body:[[5, 5], [4, 5], [4, 6], [5, 6], [6, 6], [6, 5]]}
   u=trail.turn(u, 'down')
-  expect(trail.step(u, 200).over).toBe(true)
+  expect(trail.step(u, trail.pace(u)).over).toBe(true)
 })

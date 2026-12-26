@@ -153,10 +153,10 @@
   });
   /** On the first screen it stands above the hour of the day: at the left in the morning, at the right at night. */
   const hour = $derived(Math.round((now.getHours() + now.getMinutes() / 60) * 2) / 48);
-  $effect(() => { place(open ? null : { x: 0.1 + 0.8 * hour, y: 0.06, rest: 0.3 }); });
+  /** Behind an opened card the panel has a little of the card's own light, so that it does not fall to black. */
+  const behind = $derived(open && facts ? seat(glance(open, facts)).hue : null);
+  $effect(() => { place(behind ? { hue: behind, x: 0.5, y: 0.02, rest: 0.2 } : { x: 0.1 + 0.8 * hour, y: 0.06, rest: 0.3 }); });
   $effect(() => () => place(null));
-  /** An opened card is all there is in the panel, and has the one light in it. */
-  $effect(() => { const d = document.documentElement.dataset; if (open) d["alone"] = ""; else delete d["alone"]; return () => { delete d["alone"]; }; });
   /** The head of an opened card. It says nothing that is said again right below it; without a figure its sign stands there. */
   const large = (g: Glance): Glance => {
     if (open === "timer" && timer && timer.phase !== "idle") return { ...g, shape: { kind: "ring", at: share } };

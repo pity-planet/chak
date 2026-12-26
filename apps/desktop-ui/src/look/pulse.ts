@@ -15,9 +15,13 @@ export class Pulse {
     for (let i = 0; i < 5; i++) this.wanted[i] = Math.min(1, Math.max(0, levels[i] ?? 0));
     this.quiet = 0;
   }
+  /** Nothing is heard, so the light only drifts. */
+  get alone() { return this.quiet > 1.5; }
+  /** How often this has to be drawn. */
+  readonly rate = () => (this.alone ? SLOW : QUICK);
   step(seconds: number) {
     this.quiet += seconds;
-    const alone = this.quiet > 1.5;
+    const alone = this.alone;
     for (let i = 0; i < 5; i++) {
       const to = !alone ? this.wanted[i]! : i === 4 ? 0 : 0.36 + 0.16 * Math.sin(this.phase * (0.5 + i * 0.17) + i * 1.9);
       const now = this.level[i]!;
@@ -29,16 +33,26 @@ export class Pulse {
   }
 }
 
-/** Calls `draw` at most thirty times a second until it is stopped, with the seconds since the last time. */
-export function run(draw: (seconds: number) => void): () => void {
-  let frame = 0, last = performance.now();
+/** Pictures a second: enough for sound, and enough for light that only drifts. */
+export const QUICK = 30, SLOW = 12;
+
+/**
+ * Calls `draw` until it is stopped, with the seconds since the last time and as often as `rate` says. In between nothing
+ * wakes up, and everything that runs at the same rate draws into the same picture of the screen.
+ */
+export function run(draw: (seconds: number) => void, rate: () => number = () => QUICK): () => void {
+  let frame = 0, wait = 0, stopped = false, last = performance.now();
+  const next = () => {
+    const gap = 1000 / rate(), now = performance.now();
+    // The place after the one just drawn, which may have come a little before its time. Woken a few milliseconds early,
+    // since the picture of the screen is still to come.
+    wait = window.setTimeout(() => (frame = requestAnimationFrame(turn)), Math.max(0, (Math.round(now / gap) + 1) * gap - now - 6));
+  };
   const turn = (now: number) => {
-    frame = requestAnimationFrame(turn);
-    // A little under a thirtieth, so that every second picture of the screen counts and not every third.
-    if (now - last < 30) return;
-    draw(Math.min(0.1, (now - last) / 1000));
+    draw(Math.min(0.1, Math.max(0, now - last) / 1000));
     last = now;
+    if (!stopped) next();
   };
   frame = requestAnimationFrame(turn);
-  return () => cancelAnimationFrame(frame);
+  return () => { clearTimeout(wait); cancelAnimationFrame(frame); stopped = true; };
 }

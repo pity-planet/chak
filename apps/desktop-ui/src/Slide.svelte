@@ -542,7 +542,7 @@
   .app { position: relative; }
   .icon { position: relative; display: grid; justify-items: center; gap: 6px; width: 100%; padding: 12px 4px 10px; border: 0; border-radius: 18px; background: none; transition: transform var(--press); } .icon:hover { background: var(--surface); } .icon:active { transform: scale(0.95); }
   .icon span { max-width: 100%; overflow: hidden; font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; } .icon i { position: absolute; bottom: 4px; width: 4px; height: 4px; border-radius: 50%; background: var(--text); }
-  .corner { position: absolute; top: 2px; right: 2px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 13px; background: var(--shell); opacity: 0.35; } .corner.left { right: auto; left: 2px; } .corner :global(svg) { display: block; margin: auto; }
+  .corner { position: absolute; top: 2px; right: 2px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 13px; background: var(--shell); opacity: 0; transition: opacity 120ms; } .corner.left { right: auto; left: 2px; } .corner :global(svg) { display: block; margin: auto; }
   .app:hover .corner, .corner:focus-visible { opacity: 1; } .corner[aria-pressed="true"] { opacity: 1; color: var(--wait); }
   .favs { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 4px; margin-top: 10px; padding: 14px 10px; }
   .favs button { position: relative; display: grid; place-items: center; height: 58px; border: 0; border-radius: 14px; background: none; }

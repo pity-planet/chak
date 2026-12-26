@@ -7,8 +7,6 @@
 }
 canvas.glow { position: absolute; inset: 0; z-index: -1; display: block; width: 100%; height: 100%; border-radius: inherit; pointer-events: none; }
 .ground[data-light] { position: fixed; border-radius: 0; transition: opacity 240ms; }
-/* A card that fills the window has the one light there is. What was behind it goes out meanwhile. */
-:root[data-alone] .ground[data-light] { opacity: 0; }
 /* On paper the window itself has no light, only the cards on it. */
 :root[data-theme="light"] .ground[data-light] { display: none; }
 

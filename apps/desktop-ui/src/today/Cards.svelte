@@ -41,6 +41,7 @@
     const p = f.timer?.plan, all = p?.kind === "countdown" || p?.kind === "break" ? p.seconds : p?.kind === "pomodoro" ? (f.timer?.resting ? p.restSeconds : p.workSeconds) : 0;
     return !goes ? 0 : f.timer?.phase === "complete" ? 1 : all ? 1 - f.timerSeconds / all : (f.timerSeconds % 60) / 60;
   });
+  const risen = $derived(Math.round(share * 60) / 60);
   const rests = $derived(f.timer?.resting || f.timer?.plan?.kind === "break");
   const start = (plan: TimerPlan) => { flow(0, -1); void act(async () => { take(await call("timer.start", { plan })); }); };
   const step = (name: "timer.pause" | "timer.resume" | "timer.reset") => act(async () => { take(await call(name, {})); });
@@ -82,7 +83,7 @@
   const HUES: Partial<Record<CardId, Name>> = { timer: "ember", schedule: "rose", checks: "teal", notes: "sun", habits: "dusk", days: "lilac", alarm: "coral" };
   const hue = (id: CardId): Name => (id === "timer" && goes && rests ? "lime" : (HUES[id] ?? "ink"));
   /** Where the light of each stands: where there is something to see or to press. */
-  const seat = (id: CardId) => () => ({ hue: hue(id), x: id === "days" ? 0.7 : 0.78, y: id === "timer" ? (goes ? 1 - 0.8 * share : 0.9) : id === "notes" ? 0.9 : 0.16, rx: 1.15, ry: 1.1, rest: id === "timer" && goes ? 0.3 : 0.44 });
+  const seat = (id: CardId) => () => ({ hue: hue(id), x: id === "days" ? 0.7 : 0.78, y: id === "timer" ? (goes ? 1 - 0.8 * risen : 0.9) : id === "notes" ? 0.9 : 0.16, rx: 1.15, ry: 1.1, rest: id === "timer" && goes ? 0.3 : 0.44 });
   const hour = $derived((f.now.getHours() + f.now.getMinutes() / 60) / 24);
   function walk(e: KeyboardEvent) {
     const all = [...document.querySelectorAll<HTMLElement>(".signs button")], here = all.indexOf(e.currentTarget as HTMLElement);

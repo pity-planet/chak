@@ -4,7 +4,9 @@ use crate::app::App;
 use crate::commands;
 use ol_core::{AppError, AppResult};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::window::Color;
@@ -44,7 +46,7 @@ mod fall {
     use ol_platform_macos::drip::{self, Glow, Side, Way};
     use ol_platform_macos::light::Hue;
     use ol_platform_macos::on_main;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::AtomicBool;
 
     /// This window, as `drip` knows it.
     const KEY: isize = 3;
@@ -183,7 +185,13 @@ fn create(app: &AppHandle, page: &str) -> AppResult<WebviewWindow> {
     Ok(window)
 }
 
+/// How often the window was opened, so that a visit is known by its number.
+static VISITS: AtomicU64 = AtomicU64::new(0);
+/// So long a closed window is kept, since it comes back at once then. After that its page only takes up memory.
+const KEPT: Duration = Duration::from_secs(300);
+
 pub fn show(app: &AppHandle, page: Option<&str>) -> AppResult<()> {
+    VISITS.fetch_add(1, Ordering::SeqCst);
     let window = match app.get_webview_window(LABEL) {
         Some(w) => {
             if let Some(p) = page {
@@ -211,6 +219,16 @@ pub fn hide(app: &AppHandle) -> AppResult<()> {
         #[cfg(not(target_os = "macos"))]
         w.hide().map_err(ui)?;
         app.state::<Arc<App>>().bus.publish("surface.visibility", None, json!({ "visible": false }));
+        let (app, visit) = (app.clone(), VISITS.load(Ordering::SeqCst));
+        std::thread::spawn(move || {
+            std::thread::sleep(KEPT);
+            if VISITS.load(Ordering::SeqCst) != visit {
+                return;
+            }
+            if let Some(w) = app.get_webview_window(LABEL).filter(|w| !w.is_visible().unwrap_or(true)) {
+                let _ = w.destroy();
+            }
+        });
     }
     Ok(())
 }

@@ -2909,6 +2909,58 @@ fn over_test(_: &tauri::AppHandle, _: &Arc<dyn PlatformAdapter>) -> bool {
     false
 }
 
+/// `--rest-test <today|timer|dock|dock-timer|scene|closed|let-go> <cover>`: brings one state about and leaves it alone, so that
+/// what it costs to do nothing can be measured from outside (scripts/perf_rest.py).
+#[cfg(target_os = "macos")]
+fn rest_test(app: &tauri::AppHandle) -> bool {
+    use tauri::Manager;
+    let args: Vec<String> = std::env::args().skip_while(|a| a != "--rest-test").skip(1).take(2).collect();
+    let [state, cover] = args.as_slice() else { return false };
+    let (app, state, cover) = (app.clone(), state.clone(), std::path::PathBuf::from(cover));
+    std::thread::spawn(move || {
+        pause(900);
+        let (stamp, count) = (std::process::id(), std::sync::atomic::AtomicU32::new(0));
+        let run = |name: &str, args: Value| {
+            let n = count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let r = crate::commands::run(&app, &format!("rest-{stamp}-{n}"), "local-ui", name, args);
+            if let Err(e) = r.result {
+                eprintln!("{name}: {}", e.message);
+            }
+        };
+        for id in ["window", "focus", "media"] {
+            run("modules.set", json!({ "id": id, "enabled": true }));
+        }
+        run("timer.reset", json!({}));
+        if state.ends_with("timer") {
+            run("timer.start", json!({ "plan": { "kind": "countdown", "seconds": 1500 } }));
+        }
+        let ambient = app.state::<Arc<crate::ambient_commands::Ambient>>().inner().clone();
+        run(
+            "ambient.set",
+            json!({ "on": state == "scene", "scene": "cards", "framing": "close", "onlyPlaying": false }),
+        );
+        if state == "scene" {
+            ambient.pose_song(&cover);
+        }
+        let bar = state.starts_with("dock");
+        run(
+            "bar.set",
+            json!({ "on": bar, "kind": "widgets", "autoHide": false, "clock": "led", "widgets": ["clock", "line", "media"] }),
+        );
+        if state == "today" || state == "timer" {
+            run("surface.show", json!({ "page": "overview" }));
+        } else {
+            // One that was open is let go some minutes later.
+            if state == "let-go" {
+                run("surface.show", json!({ "page": "overview" }));
+                pause(2500);
+            }
+            run("surface.hide", json!({}));
+        }
+    });
+    true
+}
+
 /// Returns false when the flag is absent.
 /// Puts one state of the dashboard on screen and leaves it there for a person to try, with the demo's own data.
 /// `--show <view or card> <left|right>`
@@ -3695,7 +3747,14 @@ fn clock_test(app: &tauri::AppHandle) -> bool {
             run("slide.set", json!({ "pinned": true }));
             run("slide.toggle", json!({ "page": "games" }));
             pause(1500);
-            let locked = find("AXButton", "꼬리잡기").is_none() && find("AXButton", "5분 쉬기").is_some();
+            // The game is still named there, but a press on it does nothing.
+            let closed = || {
+                !(press("꼬리잡기") && {
+                    pause(400);
+                    find("AXButton", "시작").is_some()
+                })
+            };
+            let locked = find("AXButton", "5분 쉬기").is_some() && closed();
             picture(probe::window_of(pid), "games-locked");
             run("timer.start", json!({ "plan": { "kind": "break", "seconds": 9 } }));
             pause(500);
@@ -3703,7 +3762,7 @@ fn clock_test(app: &tauri::AppHandle) -> bool {
             pause(1800);
             picture(probe::window_of(pid), "games-open");
             pause(6500);
-            let shut = find("AXButton", "꼬리잡기").is_none() && find("AXButton", "5분 쉬기").is_some();
+            let shut = find("AXButton", "5분 쉬기").is_some() && closed();
             picture(probe::window_of(pid), "games-shut");
             picture(drop_of().map(|w| w.0 as i64), "games-drop");
             // The next break goes on with the same game, not with a new one.
@@ -4582,6 +4641,25 @@ fn gallery(app: &tauri::AppHandle) -> bool {
                 picture(probe::window_of(pid), name);
                 eprintln!("{name}: {} {}", set["ok"], run("shelf.load", json!({}))["value"]);
             }
+            // What is set on the clock stands beside the hour: both, the alarm alone, the timer alone.
+            let ring = json!({ "time": "07:30", "label": "", "weekdays": vec![true; 7], "on": true });
+            let alarm = run("items.put", json!({ "kind": "alarm", "id": "alarm-shelf", "body": ring }));
+            for (clock, name) in [("led", "both"), ("round", "alarm"), ("plain", "timer")] {
+                run(
+                    "bar.set",
+                    json!({ "on": true, "kind": "widgets", "autoHide": false, "clock": clock, "widgets": ["clock", "line", "media"] }),
+                );
+                run("timer.reset", json!({}));
+                if name != "alarm" {
+                    run("timer.start", json!({ "plan": { "kind": "countdown", "seconds": 600 } }));
+                }
+                if name == "timer" {
+                    run("items.delete", json!({ "id": "alarm-shelf" }));
+                }
+                pause(2600);
+                picture(probe::window_of(pid), &format!("shelf-clock-{name}"));
+            }
+            eprintln!("alarm for the picture: {}", alarm["ok"]);
             run("bar.set", json!({ "on": false }));
             for (card, size) in [("timer", 0), ("clock", 1), ("schedule", 2), ("agent", 1)] {
                 run("pip.set", json!({ "card": card, "size": size }));
@@ -5860,6 +5938,10 @@ fn draw_below_the_lock(app: &tauri::AppHandle) {
 pub fn start(app: &tauri::AppHandle, os: Arc<dyn PlatformAdapter>) -> bool {
     #[cfg(target_os = "macos")]
     draw_below_the_lock(app);
+    #[cfg(target_os = "macos")]
+    if rest_test(app) {
+        return true;
+    }
     if show_view(app)
         || pointer_test(app)
         || gallery(app)

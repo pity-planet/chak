@@ -51,12 +51,14 @@ export class Board {
   /** Goes on by some seconds. Says whether anything still moves by itself. */
   step(seconds: number, share: number): boolean {
     let moves = false;
+    // Steps that are too long would throw a spring off.
+    const step = Math.min(seconds, 1 / 30);
     for (const d of this.dots) {
       if (d.wait > 0) { d.wait -= seconds; moves = true; continue; }
       if (d.now === d.to && !d.speed) continue;
       // A spring that goes a little over.
-      d.speed += ((d.to - d.now) * 260 - d.speed * 19) * seconds;
-      d.now += d.speed * seconds;
+      d.speed += ((d.to - d.now) * 260 - d.speed * 19) * step;
+      d.now += d.speed * step;
       if (Math.abs(d.to - d.now) < 0.004 && Math.abs(d.speed) < 0.05) [d.now, d.speed] = [d.to, 0];
       else moves = true;
     }

@@ -18,6 +18,7 @@
   import { Player, SOUNDS, type Sound } from "./shelf/sound";
   import { reason } from "./look/song";
   import { until } from "./today/alarms";
+  import { dayName, dayOf } from "./today/dates";
   import { lists, add, bytes, curve, EMPTY, HEAT, inWindow, LOADED, tidy, type Past, type Tile } from "./shelf/tiles";
   import { today, tomorrow } from "./today/items";
 
@@ -236,7 +237,15 @@
 
   const seconds = $derived(!timer || timer.phase === "idle" ? 50 * 60 : timer.remaining === null ? Math.floor(timer.elapsed + ran) : Math.max(0, Math.ceil(timer.remaining - ran)));
   const goes = $derived(timer?.phase === "running");
-  /** Said about the time, never written under it: what rings, what runs and what comes next. */
+  /** What is set on the clock, beside the hour: how long the timer still goes, and when the next alarm rings. */
+  const isSet = $derived.by(() => {
+    const at = alarm?.next ? new Date(alarm.next.at * 1000) : null, day = at ? dayName(dayOf(at)) : "";
+    return [
+      ...(lit ? [{ pic: timer?.phase === "paused" ? "pause" : "timer", text: run(seconds) } as const] : []),
+      ...(at ? [{ pic: "alarm", text: day === "오늘" ? hm(at) : `${day} ${hm(at)}` } as const] : []),
+    ];
+  });
+  /** The same for a screen reader, and what rings right now. */
   const clockNote = $derived(alarm?.ringing ? `알람 ${alarm.ringing.label}` : [leftover(timer, ran), alarm?.next ? `알람 ${until(alarm.next.at, now.getTime() / 1000)}` : ""].filter(Boolean).join(", "));
   const level = $derived({ share: filled(timer, ran), hue: hueOf(timer), phase: timer?.phase ?? ("idle" as const), live: visible });
   const lit = $derived(timer?.phase === "running" || timer?.phase === "paused");
@@ -302,7 +311,7 @@
         {const said = $derived(t === "memo" ? memo : result.shown)}
         <button class={["tile", "card"]} data-tile={t} type="button" aria-expanded={unfolded === t} aria-label={`${t === "memo" ? "메모" : "계산기"}${said ? ` ${said}` : ""}, 펼치기`} onclick={(e) => unfold(e, t)}><Pix name={t === "memo" ? "notes" : "calc"} size={17} /><span><b>{said || (t === "memo" ? "메모" : "계산기")}</b><small>{said ? (t === "memo" ? "메모" : result.line || "계산기") : ""}</small></span></button>
       {:else if t === "clock"}
-        <button class={["tile", "clock", p?.clock, { lit, rings: alarm?.ringing }]} data-tile={t} type="button" title={clockNote || undefined} aria-expanded={unfolded === t} aria-label={`시계 ${hm(now)}${clockNote ? `, ${clockNote}` : ""}, 타이머와 알람 펼치기`} onclick={(e) => unfold(e, t)}><Level {...level} /><span class="face">{#if p?.clock === "led"}<Dots text={hm(now)} size={27} />{:else}<b>{hm(now)}</b>{/if}</span>{#if alarm?.ringing}<strong>{alarm.ringing.label || "알람"}</strong>{/if}</button>
+        <button class={["tile", "clock", p?.clock, { lit, rings: alarm?.ringing }]} data-tile={t} type="button" title={clockNote || undefined} aria-expanded={unfolded === t} aria-label={`시계 ${hm(now)}${clockNote ? `, ${clockNote}` : ""}, 타이머와 알람 펼치기`} onclick={(e) => unfold(e, t)}><Level {...level} /><span class="face">{#if p?.clock === "led"}<Dots text={hm(now)} size={27} />{:else}<b>{hm(now)}</b>{/if}</span>{#if isSet.length && !alarm?.ringing}<span class={["set", { two: isSet.length > 1 }]}>{#each isSet as x (x.pic)}<span><Pix name={x.pic} size={isSet.length > 1 ? 11 : 14} /><em>{x.text}</em></span>{/each}</span>{/if}{#if alarm?.ringing}<strong>{alarm.ringing.label || "알람"}</strong>{/if}</button>
       {:else if t === "week"}
         <button class="tile week" type="button" aria-label={`${now.toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "long" })}, 일정 열기`} onclick={() => open("schedule")}><p><b>{now.toLocaleDateString("ko-KR", { month: "long" })}</b>{#if weather}<span>{weather.weather.sky} {Math.round(weather.weather.temperature)}°</span>{/if}</p><span class="days">{#each week as d, n (d.getDate())}<span class={{ today: n === 0 }}><small>{d.toLocaleDateString("ko-KR", { weekday: "narrow" })}</small><b>{d.getDate()}</b></span>{/each}</span></button>
       {:else if t === "weather" && weather}
@@ -347,6 +356,7 @@
   p { display: flex; justify-content: space-between; gap: 10px; margin: 0; } b { font-weight: 650; } small { font-size: 10.5px; color: #ffffffb8; } em { overflow: hidden; font-style: normal; text-overflow: ellipsis; white-space: nowrap; }
   .ring { position: relative; flex-direction: column; justify-content: center; gap: 1px; width: 50px; padding: 0; color: #fff; } .ring :global(svg:not(:first-child)) { color: var(--tone); } .ring > svg { position: absolute; inset: 3px; width: 44px; height: 44px; transform: rotate(-90deg); } circle { fill: none; stroke: #ffffff26; stroke-width: 3.4; } .on { stroke: var(--tone); stroke-linecap: round; transition: stroke-dasharray 500ms; } .ring b { font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }
   .clock { justify-content: center; min-width: 104px; font-variant-numeric: tabular-nums; } .clock .face { z-index: 1; display: grid; } .clock .face :global(svg) { max-width: none; } .clock, .play { position: relative; overflow: hidden; } .play > button { z-index: 1; }
+  .set { z-index: 1; display: grid; gap: 4px; margin-left: 13px; padding-left: 12px; border-left: 1px solid #ffffff3d; color: #fff; } .set > span { display: flex; align-items: center; gap: 6px; } .set em { font-size: 19px; font-weight: 650; line-height: 1; } .two em { font-size: 14.5px; }
   /* On the light the figures are white in every look, so that they stay easy to read. */
   .clock:is(.lit, :has(:global(.done))), .clock:is(.lit, :has(:global(.done))) b { color: #fff; }
   /* A ringing alarm stands in the place of the hour, which keeps its room. */

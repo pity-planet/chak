@@ -10,7 +10,7 @@ function place(body:[number, number][], seed:number):{light:[number, number], se
   return {light:free[Math.floor(next/4294967296*free.length)]??[-1, -1], seed:next}
 }
 export function start(seed=1):Trail{
-  const body:[number, number][]=[[8, 8], [7, 8], [6, 8]]
+  const body:[number, number][]=[[4, 8], [3, 8], [2, 8]]
   return {body, way:'right', next:[], over:false, paused:true, rest:0, ...place(body, seed>>>0||1)}
 }
 /** Turning back on itself is ignored; two quick turns are both kept. */
@@ -20,7 +20,7 @@ export function turn(t:Trail, way:Way):Trail{
   if(t.over||t.next.length>=2||way===last||(a===-c&&b===-d))return t
   return {...t, next:[...t.next, way]}
 }
-export const pace=(t:Trail)=>Math.max(70, 190-(t.body.length-3)*4)
+export const pace=(t:Trail)=>Math.max(75, 240-(t.body.length-3)*6)
 export function step(old:Trail, dt:number):Trail{
   if(old.paused||old.over)return old
   let t={...old, rest:old.rest+dt}

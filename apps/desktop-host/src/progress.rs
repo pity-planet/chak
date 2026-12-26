@@ -167,14 +167,11 @@ fn ended(v: &View, played: bool) -> alarm::Note {
             format!("{} · {}/{rounds}번째", length(rest_seconds), v.round),
             vec![close],
         ),
-        Some(Plan::Pomodoro { work_seconds, .. }) if v.phase == Phase::Running => note(
-            About::Timer,
-            "쉬는 시간이 끝났습니다",
-            format!("{saved} · {} 집중", length(work_seconds)),
-            vec![close],
-        ),
+        Some(Plan::Pomodoro { work_seconds, .. }) if v.phase == Phase::Running => {
+            note(About::Timer, "쉬는 시간 끝", format!("{saved} · {} 집중", length(work_seconds)), vec![close])
+        }
         Some(Plan::Break { .. }) => {
-            note(About::Rest, "쉬는 시간이 끝났습니다", saved.into(), more(json!({ "kind": "break", "seconds": 300 })))
+            note(About::Rest, "쉬는 시간 끝", saved.into(), more(json!({ "kind": "break", "seconds": 300 })))
         }
         Some(Plan::Countdown { seconds }) => note(
             About::Timer,

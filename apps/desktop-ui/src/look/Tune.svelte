@@ -78,7 +78,7 @@
   });
   $effect(() => {
     if (!moving) return;
-    return run((seconds) => { pulse.step(seconds); draw(); });
+    return run((seconds) => { pulse.step(seconds); draw(); }, pulse.rate);
   });
 </script>
 

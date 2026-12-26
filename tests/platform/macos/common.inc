@@ -5,12 +5,17 @@ while ! mkdir target/.screen 2>/dev/null; do
     [ -d target/.screen ] || exit 1
     sleep 1
 done
-children= front= mountpoint= private_home=
+children= opened= front= mountpoint= private_home=
 cleanup() {
     status=$?
     trap - EXIT
     trap '' INT HUP TERM
     set +e
+    for pid in $opened; do
+        # Not our child, so its unique path and the demo flag have to be enough.
+        cmd=" $(ps -ww -p "$pid" -o command=) "
+        case "$cmd" in *" --demo "*" $t"*) kill -TERM "$pid" ;; esac
+    done
     for pid in $children; do
         # Require our direct child, its demo flag and this run's unique path.
         parent=$(ps -p "$pid" -o ppid= | tr -d ' ')
@@ -56,6 +61,21 @@ start_demo() {
     else
         set -- "$app" --demo "$@"
     fi
+    if [ "${OL_RIGHTS:-}" = 1 ] && [ "$1" = "$app" ]; then
+        # Started by the system it has the rights that were given to it, and not those of the terminal.
+        shift
+        : > "$t/err.txt"
+        open -g -n --env HOME="$private_home" --env CFFIXED_USER_HOME="$private_home" --env OL_TEST_CLIPBOARD=1 \
+            ${OL_TEST_LOCKED:+--env OL_TEST_LOCKED=1} --stderr "$t/err.txt" "$PWD/target/test-app/Operating Layer.app" --args "$@"
+        ticks=40
+        until demo=$(pgrep -f "MacOS/operating-layer .*$t") && [ -n "$demo" ]; do
+            [ "$ticks" -gt 0 ] || { echo '앱이 켜지지 않았습니다' >&2; exit 1; }
+            sleep 0.1
+            ticks=$((ticks - 1))
+        done
+        opened="$demo $opened"
+        return
+    fi
     HOME="$private_home" CFFIXED_USER_HOME="$private_home" "$@" 2>"$t/err.txt" &
     demo=$!
     children="$demo $children"
@@ -69,8 +89,10 @@ finish_demo() {
         ticks=$((ticks - 1))
     done
     cat "$t/err.txt"
-    wait "$demo"
-    children=${children#* }
+    case " $opened" in
+        *" $demo "*) opened=${opened#* } ;;
+        *) wait "$demo"; children=${children#* } ;;
+    esac
     [ -s "$t/$2" ]
     if [ "$2" = r.json ]; then
         cat "$t/r.json"

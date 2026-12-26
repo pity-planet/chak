@@ -33,6 +33,8 @@ class Lamp {
   readonly pen = this.canvas.getContext("2d", { alpha: false });
   readonly light = new Light({ hue: "sky", x: 0, y: 0, rx: 1, ry: 1, rest: 0.5, full: 0.96, root: [] });
   wish: Wish = { hue: "sky" };
+  /** What it was last asked for, with its size. */
+  private told = "";
   width = 0;
   height = 0;
   /** Waits for its turn when a movement runs over many cards. */
@@ -85,6 +87,10 @@ class Lamp {
       for (const [name, t] of [["--l1", 0.16], ["--l2", 0.3], ["--l3", 0.46], ["--l4", 0.66], ["--l5", 0.93]] as const) style.setProperty(name, css(hue, t));
     }
     this.wish = wanted;
+    const spec = JSON.stringify([hue, x, y, rx, ry, rest, full, root, this.width, this.height]);
+    // Told the same again, as with every second of a clock, there is nothing to draw.
+    if (spec === this.told && !at_once) return;
+    this.told = spec;
     this.light.spec = { hue, x: x * this.width, y: y * this.height, rx: Math.max(1, rx * this.width), ry: Math.max(1, ry * this.height), rest, full, root };
     if (at_once || still()) this.light.settle();
     if (this.width && !document.hidden) { this.draw(); wake(); }

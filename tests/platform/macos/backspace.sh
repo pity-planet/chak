@@ -13,6 +13,16 @@ for i in 1 2 3; do echo "synthetic $i" > "$dir/ol-fixture-$i.txt"; done
 rm -f "$out"
 open -g -n "$app" --args --demo --backspace-test "$out" "$dir"
 i=0; while [ ! -s "$out" ] && [ $i -lt 400 ]; do sleep 0.25; i=$((i+1)); done
+# 시험이 연 Finder 창만 닫는다. 이름에 이 시험의 폴더가 들어 있는 창이다.
+osascript - "$(basename "$dir")" >/dev/null <<'AS' || true
+on run argv
+    tell application "Finder"
+        repeat with i from (count of Finder windows) to 1 by -1
+            if name of Finder window i contains (item 1 of argv) then close Finder window i
+        end repeat
+    end tell
+end run
+AS
 left="$(ls "$dir" | tr '\n' ' ')"
 rm -f "$dir/ol-fixture-1.txt" "$dir/ol-fixture-2.txt" "$dir/ol-fixture-3.txt" "$dir/.DS_Store"
 rmdir "$dir" || echo "남은 파일이 있어 폴더를 지우지 않았습니다: $dir"
