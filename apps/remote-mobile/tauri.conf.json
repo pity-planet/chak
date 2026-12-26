@@ -1,0 +1,23 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "OL Remote",
+  "version": "0.2.0",
+  "identifier": "local.operatinglayer.remote",
+  "build": {
+    "frontendDist": "../desktop-ui/dist-remote",
+    "beforeBuildCommand": { "script": "npm run build:remote", "cwd": "../desktop-ui" }
+  },
+  "app": {
+    "windows": [{ "label": "main", "title": "Operating Layer 리모컨", "width": 390, "height": 780, "minWidth": 320, "minHeight": 320 }],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost",
+      "freezePrototype": true
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "iOS": { "minimumSystemVersion": "16.0" },
+    "android": { "minSdkVersion": 28 }
+  }
+}

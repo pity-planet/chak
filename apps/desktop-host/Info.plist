@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<!-- Without a declared language macOS answers with English app names even on a Korean system. -->
+<key>CFBundleDevelopmentRegion</key><string>ko</string>
+<key>CFBundleLocalizations</key><array><string>ko</string><string>en</string></array>
+<key>CFBundleAllowMixedLocalizations</key><true/>
+<key>LSUIElement</key><true/>
+<key>NSAppleEventsUsageDescription</key><string>음악 재생을 조절하고, 프로젝트에 저장한 브라우저 탭을 다시 열 때 사용합니다.</string>
+<key>NSAudioCaptureUsageDescription</key><string>음악 배경화면을 음악에 맞춰 움직일 때 음악 앱의 소리 크기만 확인합니다. 소리를 녹음하거나 저장하지 않습니다.</string>
+<key>NSCalendarsFullAccessUsageDescription</key><string>‘오늘’에서 일정을 보여 주고 새 일정을 추가합니다. 일정을 밖으로 보내지 않습니다.</string>
+<key>NSCalendarsUsageDescription</key><string>‘오늘’에서 일정을 보여 주고 새 일정을 추가합니다. 일정을 밖으로 보내지 않습니다.</string>
+<key>NSRemindersFullAccessUsageDescription</key><string>‘오늘’에서 할 일을 보여 주고 완료하거나 추가합니다. 할 일을 밖으로 보내지 않습니다.</string>
+<key>NSRemindersUsageDescription</key><string>‘오늘’에서 할 일을 보여 주고 완료하거나 추가합니다. 할 일을 밖으로 보내지 않습니다.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>선택한 영상이나 오디오의 말을 받아쓸 때 사용합니다. 이 Mac 안에서만 처리하고 밖으로 보내지 않습니다.</string>
+<!-- What may be dropped on the icon in the Dock. "Alternate" never takes a file type away from the app that opens it now. -->
+<key>CFBundleDocumentTypes</key><array><dict>
+<key>CFBundleTypeName</key><string>파일 변환에서 열 수 있는 파일</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string>
+<key>LSItemContentTypes</key><array><string>public.image</string><string>public.movie</string><string>public.audio</string><string>com.adobe.pdf</string><string>public.plain-text</string><string>org.openxmlformats.wordprocessingml.document</string><string>public.zip-archive</string></array>
+</dict></array>
+</dict></plist>

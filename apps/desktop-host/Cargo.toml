@@ -1,0 +1,57 @@
+[package]
+name = "operating-layer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2.8.1", features = [] }
+
+[dependencies]
+ol-agent.workspace = true
+ol-atlas.workspace = true
+tempfile.workspace = true
+ol-bureau.workspace = true
+ol-context.workspace = true
+ol-flow.workspace = true
+ol-focus.workspace = true
+ol-operator.workspace = true
+ol-recall.workspace = true
+ol-remote.workspace = true
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
+ol-spend.workspace = true
+ol-timer.workspace = true
+ol-core.workspace = true
+ol-file.workspace = true
+ol-jobs.workspace = true
+ol-storage.workspace = true
+image = { version = "0.25.10", default-features = false }
+rfd = "0.18"
+ol-window.workspace = true
+arboard = { version = "3", default-features = false }
+base64 = "0.22"
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2.13.1", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2.7.0"
+tauri-plugin-global-shortcut = "2.4.1"
+tauri-plugin-single-instance = "2.5.5"
+
+[features]
+# Set by the Tauri CLI for packaged builds.
+custom-protocol = ["tauri/custom-protocol"]
+# Real-window test driver. Development builds only.
+selftest = ["ol-platform-macos/probe"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ol-platform-macos.workspace = true
+[target.'cfg(windows)'.dependencies]
+ol-platform-windows.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[lints]
+workspace = true

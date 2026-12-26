@@ -1,0 +1,59 @@
+# Windows에서 이어서 개발하기
+
+이 문서는 Windows PC의 Claude(또는 사람)가 처음 읽는 인수인계입니다. Mac 쪽 작업은 다른 PC의 다른 세션에서 하고, 두 세션은 이 저장소로만 이야기를 주고받습니다.
+
+## 지금 상태
+- 앱은 Tauri 2 + Rust + Svelte 5입니다. Mac에서는 매일 쓰는 상태입니다.
+- **Windows 코드는 타입 검사만 통과했고 한 번도 실행한 적이 없습니다.** `crates/platform-windows`와 `apps/desktop-host/src/over_win.rs`가 전부입니다. 처음 실행하면 문제가 많이 나오는 것이 정상입니다.
+- 이름은 Chak으로 정했지만 앱 안의 이름과 식별자는 아직 `Operating Layer`, `local.operatinglayer.desktop`입니다. 여기서 바꾸지 마세요. Mac 권한이 풀리므로 한 번에 바꿉니다.
+- Windows에 아직 없는 기능과 이유는 `crates/platform-windows/src/lib.rs`의 `UNAVAILABLE`에 있습니다. 트랙패드 제스처, 위젯 Dock, 인터넷 요청(날씨), 글자 인식이 큰 것입니다. 오른쪽 버튼 링은 이 목록에 없지만 마우스를 듣는 코드가 Mac에만 있으니 직접 확인하세요.
+
+## 규칙
+- `CLAUDE.md`가 최상위 규칙입니다. 특히 실제로 확인하지 않은 것을 됐다고 하지 않습니다.
+- 시험은 항상 `--demo`로 합니다. 따로 저장하므로 실제 기록을 건드리지 않습니다. 파일을 옮기거나 지우는 시험은 새로 만든 임시 폴더에서만 합니다.
+- PC를 쓰는 사람의 실제 파일, 창 내용, 계정은 시험에 쓰지 않습니다. 저장소에 올리는 사진과 로그에 이름, 경로, 창 제목이 보이지 않게 합니다.
+- `windows` 브랜치에서 일하고, 끝나면 `main`으로 Pull Request를 엽니다. `main`에 바로 올리지 않습니다.
+- `crates/platform-macos`는 고치지 않습니다. 공통 코드를 고쳤으면 PR에 적어 Mac에서 다시 시험하게 합니다.
+
+## 준비
+필요한 것: Windows 11 x64, Git, Rust(rustup), Node.js 26, Visual Studio Build Tools의 C++ 작업. WebView2는 Windows 11에 들어 있습니다. 설치 전에 PC 주인에게 무엇을 설치하는지 말하고 허락받으세요.
+
+```powershell
+winget install --id Git.Git
+winget install --id Rustlang.Rustup
+winget install --id OpenJS.NodeJS
+winget install --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+```
+
+`scripts/*.sh`는 Mac용입니다. Windows에서는 아래 명령을 직접 씁니다.
+
+```powershell
+cd apps\desktop-ui; npm ci; npm run check; npm test; npm run build; cd ..\..
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cd apps\desktop-host; ..\desktop-ui\node_modules\.bin\tauri.cmd build --bundles nsis; cd ..\..
+.\target\release\operating-layer.exe --demo
+```
+
+설치 파일은 `target\release\bundle\nsis`에 생깁니다.
+
+## 순서
+앞의 것이 되어야 다음으로 갑니다. 막히면 그 자리에서 고칩니다.
+1. 빌드와 자동 시험이 통과한다.
+2. 앱이 켜지고, 알림 영역에 아이콘이 있고, 설정 창이 열리고 깨끗이 꺼진다.
+3. 단축키: 검색(Ctrl+Shift+Space), 옆 패널(Alt+Shift+P), 오늘(Alt+Shift+T), F1.
+4. 창 배치와 되돌리기. 배율이 125%, 150%일 때와 화면이 둘일 때 위치가 맞는다.
+5. **Slide Over**: 메모장으로 시험. 넣기, 꺼내기, 앱이 강제로 꺼진 뒤 창이 제자리로 돌아오는지.
+6. 음량과 밝기, 음악 표시와 조절, 스크린샷, 파일 변환, 복사 기록.
+7. 탐색기에서 Backspace로 휴지통 보내기: 임시 폴더의 시험용 파일로만.
+8. 트랙패드 제스처: 정밀 터치패드의 원시 입력(Raw Input, HID)으로 만들 수 있는지 조사하고, 만들기 전에 방법을 적어 둔다.
+
+## 결과 남기기
+`docs/windows/REPORT.md`에 날짜, Windows 버전, 무엇을 했고 무엇을 봤는지 적습니다. `qa/FEATURE_TRACEABILITY.csv`의 Windows 칸은 실제로 확인한 것만 PASS로 바꿉니다. `IMPLEMENTATION_STATUS.md`에 나오는 `EVIDENCE/`는 Mac 화면 사진이 들어 있어 저장소에 올리지 않았습니다.
+
+## 첫 메시지
+```text
+docs/WINDOWS.md와 CLAUDE.md를 읽고, windows 브랜치를 만들어 ‘순서’ 1번부터 진행해 줘.
+필요한 프로그램은 무엇을 설치하는지 먼저 알려 주고 설치해. 확인한 것과 못 한 것을 구분해서
+docs/windows/REPORT.md에 남기고, 한 단계가 끝날 때마다 커밋해서 올려 줘.
+```

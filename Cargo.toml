@@ -1,0 +1,58 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/platform-*", "crates/storage", "crates/jobs", "crates/modules/*", "apps/desktop-host", "apps/remote-mobile"]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2021"
+rust-version = "1.92"
+publish = false
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+ol-core = { path = "crates/core" }
+ol-storage = { path = "crates/storage" }
+ol-jobs = { path = "crates/jobs" }
+ol-agent = { path = "crates/modules/agent" }
+ol-operator = { path = "crates/modules/operator" }
+ol-recall = { path = "crates/modules/recall" }
+ol-remote = { path = "crates/modules/remote" }
+ol-atlas = { path = "crates/modules/atlas" }
+ol-bureau = { path = "crates/modules/bureau" }
+ol-context = { path = "crates/modules/context" }
+ol-flow = { path = "crates/modules/flow" }
+ol-focus = { path = "crates/modules/focus" }
+ol-spend = { path = "crates/modules/spend" }
+ol-timer = { path = "crates/modules/timer" }
+ol-file = { path = "crates/modules/file" }
+ol-window = { path = "crates/modules/window" }
+ol-platform-macos = { path = "crates/platform-macos" }
+ol-platform-windows = { path = "crates/platform-windows" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+thiserror = "2.0.24"
+time = { version = "0.3", features = ["formatting", "parsing"] }
+tempfile = "3.27"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Optimised like release but quick to rebuild; for measuring during development, never for shipping.
+[profile.fast]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true

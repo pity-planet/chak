@@ -1,0 +1,58 @@
+[package]
+name = "ol-platform-macos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[features]
+probe = []
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ol-core.workspace = true
+block2 = "0.6.2"
+libc = "0.2"
+dispatch2 = "0.3.1"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+  "std", "block2", "objc2-core-foundation", "objc2-core-graphics", "libc",
+  "NSAccessibility", "NSAnimation", "NSAnimationContext", "NSApplication", "NSBitmapImageRep", "NSClickGestureRecognizer", "NSColor", "NSGestureRecognizer", "NSEvent",
+  "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSCursor", "NSMenu", "NSMenuItem", "NSImage", "NSImageRep", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication",
+  "NSButton", "NSControl", "NSHapticFeedback", "NSSharingService", "NSScreen", "NSSound", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSText", "NSTextInputClient", "NSTouch", "NSTrackingArea", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace", "objc2-quartz-core",
+] }
+objc2-application-services = { version = "0.3.2", default-features = false, features = [
+  "std", "bitflags", "libc", "HIServices", "AXError", "AXUIElement", "AXValue",
+] }
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = [
+  "std", "block2", "objc2-core-media", "objc2-core-foundation", "objc2-core-graphics",
+  "AVAsset", "AVAssetExportSession", "AVAssetImageGenerator", "AVAssetReader", "AVAssetReaderOutput", "AVAssetTrack", "AVAsynchronousKeyValueLoading",
+  "AVMediaFormat",
+] }
+objc2-core-media = { version = "0.3.2", features = ["CMTime", "CMTimeRange", "CMSampleBuffer", "CMBlockBuffer"] }
+objc2-image-io = { version = "0.3.2", features = ["CGImageSource"] }
+objc2-screen-capture-kit = { version = "0.3.2", features = ["SCShareableContent", "SCStream"] }
+objc2-core-video = { version = "0.3.2", features = ["CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "objc2-io-surface"] }
+objc2-io-surface = "0.3.2"
+objc2-speech = { version = "0.3.2", features = ["SFSpeechRecognizer", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFTranscription", "SFTranscriptionSegment"] }
+objc2-core-foundation = { version = "0.3.2", features = ["CFMachPort", "CFRunLoop", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString", "CFURL", "CFUUID"] }
+objc2-core-graphics = { version = "0.3.2", features = ["CGWindow", "CGDirectDisplay", "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "CGSession", "CGColor", "CGBitmapContext", "CGColorSpace", "CGContext", "CGImage", "CGPDFDocument", "CGPDFPage", "CGPath", "CGAffineTransform"] }
+objc2-event-kit = { version = "0.3.2", default-features = false, features = [
+  "std", "bitflags", "block2", "EKCalendar", "EKCalendarItem", "EKEvent", "EKEventStore", "EKObject", "EKReminder", "EKTypes",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+  "std", "block2", "objc2-core-foundation", "NSArray", "NSAttributedString", "NSCalendar", "NSPredicate", "NSRange", "NSBundle", "NSData", "NSDictionary", "NSEnumerator", "NSError",
+  "NSDate", "NSDistributedNotificationCenter", "NSFileManager", "NSGeometry", "NSNotification", "NSObjCRuntime", "NSOperation", "NSProcessInfo", "NSSet", "NSKeyValueCoding", "NSString", "NSRunLoop", "NSTimer", "NSURL", "NSURLRequest", "NSURLResponse", "NSURLSession", "NSUserDefaults", "NSValue",
+] }
+objc2-quartz-core = { version = "0.3.2", features = ["CAGradientLayer", "CALayer", "CAMediaTimingFunction", "CAShapeLayer", "CATextLayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics"] }
+serde.workspace = true
+serde_json.workspace = true
+security-framework = "3.7.0"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+ol-file.workspace = true
+ol-jobs.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

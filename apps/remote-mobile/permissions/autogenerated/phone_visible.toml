@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-phone-visible"
+description = "Enables the phone_visible command without any pre-configured scope."
+commands.allow = ["phone_visible"]
+
+[[permission]]
+identifier = "deny-phone-visible"
+description = "Denies the phone_visible command without any pre-configured scope."
+commands.deny = ["phone_visible"]

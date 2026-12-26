@@ -1,0 +1,277 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { call, CommandError, subscribe, type AppInfo, type Link, type Preset, type SelectionContext, type WindowInfo } from "./lib/api";
+  import AppIcon from "./lib/AppIcon.svelte";
+  import { score } from "./lib/search";
+  import Ground from "./look/Ground.svelte";
+  import { placeOf } from "./look/light.svelte";
+  import Pix, { type Pic } from "./look/Pix.svelte";
+  import Ring, { type Slice } from "./look/Ring.svelte";
+
+  const PICS: Record<string, Pic> = { 창: "windows", 시스템: "settings", 타이머: "timer", "선택한 항목": "checks", 바로가기: "out", "복사 기록": "recall" };
+
+  interface Item {
+    id: string;
+    group: string;
+    label: string;
+    detail?: string;
+    appId?: string;
+    /** Returns a message to stay open and show it; nothing to close. */
+    run: () => Promise<string | void>;
+    /** Option+Enter: open it in Slide Over instead. */
+    beside?: () => Promise<string | void>;
+  }
+
+  let query = $state("");
+  let at = $state(0);
+  let notice = $state("");
+  let selection = $state<SelectionContext>({ kind: "nothing" });
+  let apps = $state<AppInfo[]>([]);
+  let recent = $state<string[]>([]);
+  let windows = $state<WindowInfo[]>([]);
+  let links = $state<Link[]>([]);
+  let windowModule = $state(false);
+  let canFloat = $state(false);
+  let fileModule = $state(false);
+  let mediaModule = $state(false);
+  /** How it opens: a list, favourites and recent apps as orbs, or every app. Typing always goes to the list. */
+  type Look = "list" | "ring" | "grid";
+  const LOOKS: [Look, string][] = [["list", "목록"], ["ring", "원형"], ["grid", "모든 앱"]];
+  const saved = (): Look => LOOKS.find(([l]) => l === localStorage.getItem("palette.look"))?.[0] ?? "list";
+  let look = $state<Look>(saved());
+  let favourites = $state<string[]>([]);
+  let input = $state<HTMLInputElement>();
+  let list = $state<HTMLElement>();
+
+  async function load() {
+    query = sessionStorage.getItem("now.query") ?? query;
+    sessionStorage.removeItem("now.query");
+    at = 0;
+    notice = "";
+    look = saved();
+    input?.focus();
+    const quiet = <T,>(p: Promise<T>, fallback: T) => p.catch(() => fallback);
+    const modules = await quiet(call("modules.list", {}), []);
+    windowModule = modules.some((m) => m.id === "window" && m.enabled);
+    fileModule = modules.some((m) => m.id === "file" && m.enabled);
+    mediaModule = modules.some((m) => m.id === "media" && m.enabled);
+    [selection, recent, links] = await Promise.all([
+      quiet(call("selection.context", {}), { kind: "nothing" } as SelectionContext),
+      quiet(call("apps.recent", {}), []),
+      quiet(call("links.list", {}), []),
+    ]);
+    canFloat = windowModule && (await call("over.list", {}).then(() => true, () => false));
+    if (windowModule) {
+      [windows, apps, favourites] = await Promise.all([quiet(call("window.list", {}), []), quiet(call("apps.list", {}), []), quiet(call("dock.get", {}), [])]);
+    }
+  }
+  onMount(() => {
+    void load();
+    const stop = subscribe(({ type, payload }) => {
+      if (type === "slide.visibility") { if ((payload as { visible: boolean }).visible) void load(); else query = ""; }
+    }, () => {});
+    return () => void stop.then((f) => f());
+  });
+
+  const snap = (preset: Preset, label: string): Item => ({
+    id: `snap-${preset}`, group: "창", label,
+    run: async () => { const r = await call("window.snap", { id: null, preset }); if (r.status === "refused") return "이 앱은 창의 위치를 바꿀 수 없습니다."; },
+  });
+  const pick = (action: string, label: string): Item => ({
+    id: `sel-${action}`, group: "선택한 항목", label,
+    run: async () => (await call("selection.run", { action })).message,
+  });
+  /** Memories are looked up by the host, not filtered here. */
+  let memories = $state<Item[]>([]);
+  let recalled = 0;
+  $effect(() => {
+    const q = query.trim();
+    const mine = ++recalled;
+    if (q.length < 2) { memories = []; return; }
+    const wait = setTimeout(() => void call("recall.search", { query: q, kind: null, days: null, limit: 6 }).then((l) => {
+      if (mine === recalled) memories = l.map((m): Item => ({ id: `mem-${m.id}`, group: "복사 기록", label: m.text, detail: m.kind === "text" ? "복사" : m.kind === "link" ? "링크 열기" : "폴더에서 보기", ...(m.source ? { appId: m.source } : {}), run: async () => { await call("recall.use", { id: m.id, open: m.kind !== "text" }); } }));
+    }, () => { if (mine === recalled) memories = []; }), 120);
+    return () => clearTimeout(wait);
+  });
+  const kindText: Record<string, string> = { image: "이미지", pdf: "PDF", video: "동영상", audio: "오디오", document: "문서", archive: "압축 파일", folder_or_other: "폴더·기타", other: "기타" };
+
+  const items = $derived.by((): Item[] => {
+    const out: Item[] = [];
+    if (selection.kind === "files") {
+      const kinds = selection.kinds.map((k) => kindText[k] ?? k).join(", ");
+      if (fileModule) out.push({ id: "sel-drop", group: "선택한 항목", label: "파일 변환", detail: `${kinds} ${selection.count}개`, run: async () => { await call("files.from_selection", {}); return ""; } });
+      out.push({ ...pick("total_size", "전체 크기 보기"), detail: `${kinds} ${selection.count}개` }, pick("copy_names", "이름 복사"), pick("copy_paths", "경로 복사"));
+    } else if (selection.kind === "text") {
+      out.push({ ...pick("count_text", "글자 수 세기"), detail: `${selection.characters}자 선택됨` }, pick("copy_plain_text", "줄바꿈 없이 복사"));
+    }
+    const byId = new Map(apps.map((a) => [a.id, a]));
+    const app = (a: AppInfo, group: string): Item => ({
+      id: `${group}-${a.id}`, group, label: a.name, appId: a.id, ...(a.running ? { detail: "실행 중" } : {}),
+      run: async () => ((await call("apps.launch", { id: a.id }))?.asked ? "" : undefined),
+      ...(canFloat ? { beside: async () => { await call("over.open_app", { id: a.id }); return ""; } } : {}),
+    });
+    if (!query) out.push(...recent.map((id) => byId.get(id)).filter((a): a is AppInfo => !!a).slice(0, 5).map((a) => app(a, "최근 앱")));
+    out.push(...windows.map((w): Item => ({
+      id: `win-${w.id}`, group: "열린 창", label: w.title ?? w.appName, detail: w.appName, appId: w.appId,
+      run: async () => { await call("window.activate", { id: w.id }); },
+      ...(canFloat && !w.fullscreen ? { beside: async () => { await call("over.attach", { id: w.id }); return ""; } } : {}),
+    })));
+    if (windowModule) out.push(
+      snap("left_half", "현재 창을 왼쪽 절반으로"), snap("right_half", "현재 창을 오른쪽 절반으로"), snap("maximize", "현재 창을 화면에 가득 채우기"), snap("center", "현재 창을 가운데로"),
+      { id: "restore", group: "창", label: "현재 창을 원래 위치로", run: async () => { await call("window.restore", { id: null }); } },
+      ...(canFloat ? [
+        { id: "over-attach", group: "창", label: "현재 앱을 Slide Over로 열기", run: async () => { await call("over.attach", { id: null }); return ""; } },
+        { id: "over-toggle", group: "창", label: "Slide Over 보기/가리기", run: async () => { await call("palette.toggle", {}); await call("over.toggle", {}); return ""; } },
+      ] : []),
+      { id: "slide", group: "창", label: "옆 패널 열기", run: async () => { await call("slide.toggle", { page: "windows" }); return ""; } },
+      { id: "dock", group: "창", label: "모든 앱 보기", run: async () => { await call("slide.toggle", { page: "dock" }); return ""; } },
+    );
+    out.push(
+      ...(mediaModule ? ([["play_pause", "음악 재생/일시 정지"], ["next", "다음 곡"], ["previous", "이전 곡"]] as const).map(([action, label]) => ({
+        id: `media-${action}`, group: "시스템", label, run: async () => { const t = (await call("media.control", { action })).track; return t?.title ? `${t.title} · ${t.artist}` : undefined; },
+      })) : []),
+      ...(mediaModule ? [{ id: "ambient", group: "시스템", label: "음악 배경화면 켜기/끄기", run: async () => { await call("ambient.toggle", {}); } }] : []),
+      ...(fileModule ? [{ id: "drop", group: "시스템", label: "파일 변환 열기", run: async () => { await call("drop.toggle", {}); return ""; } }] : []),
+      ...([5, 10, 25, 45].map((m): Item => ({ id: `timer-${m}`, group: "타이머", label: `${m}분 타이머 시작`, run: async () => { await call("timer.start", { plan: { kind: "countdown", seconds: m * 60 } }); } }))),
+      { id: "timer-stop", group: "타이머", label: "타이머 종료", run: async () => { await call("timer.reset", {}); } },
+      ...(windowModule ? [{ id: "progress", group: "타이머", label: "타이머와 AI 작업 보기", run: async () => { await call("slide.toggle", { page: "progress" }); return ""; } }] : []),
+      ...(windowModule ? [{ id: "recall", group: "시스템", label: "복사 기록 보기", run: async () => { await call("slide.toggle", { page: "recall" }); return ""; } }] : []),
+      { id: "dial", group: "시스템", label: "다이얼", run: async () => { await call("quick.toggle", { page: "dial" }); return ""; } },
+      { id: "slider", group: "시스템", label: "음량·밝기 슬라이더", run: async () => { await call("quick.toggle", { page: "slider" }); return ""; } },
+      { id: "mute", group: "시스템", label: "음소거", run: async () => {
+        const { audio } = await call("control.get", {});
+        if (audio?.muted == null) return "이 출력 장치는 음소거를 지원하지 않습니다.";
+        return (await call("control.set", { target: "mute", muted: !audio.muted })).audio?.muted ? "음소거했습니다." : "음소거를 해제했습니다.";
+      } },
+      { id: "pause", group: "시스템", label: "모든 기능 일시 정지", run: async () => { await call("app.pause", { paused: true }); return ""; } },
+    );
+    out.push(...links.map((l): Item => ({ id: l.id, group: "바로가기", label: l.label, detail: l.path ? "파일" : new URL(l.url).host, run: async () => { await call("links.open", { id: l.id }); } })));
+    if (query) out.push(...apps.map((a) => app(a, "앱")));
+    return out;
+  });
+
+  const shown = $derived.by(() => {
+    if (!query.trim()) return items;
+    return items
+      .map((item, i) => ({ item, i, s: score(query, `${item.label} ${item.detail ?? ""}`) }))
+      .filter((x): x is { item: Item; i: number; s: number } => x.s !== null)
+      .sort((a, b) => a.s - b.s || a.i - b.i)
+      .slice(0, 60)
+      .map((x) => x.item)
+      .concat(memories);
+  });
+  const launch = (a: AppInfo): Item => ({
+    id: `app-${a.id}`, group: "", label: a.name, appId: a.id, ...(a.running ? { detail: "실행 중" } : {}),
+    run: async () => ((await call("apps.launch", { id: a.id }))?.asked ? "" : undefined),
+    ...(canFloat ? { beside: async () => { await call("over.open_app", { id: a.id }); return ""; } } : {}),
+  });
+  const round = $derived.by((): Item[] => {
+    if (look !== "ring" || query) return [];
+    const wanted = [...new Set([...favourites, ...recent, ...apps.filter((a) => a.running).map((a) => a.id)])];
+    return wanted.map((id) => apps.find((a) => a.id === id)).filter((a): a is AppInfo => !!a).slice(0, 8).map(launch);
+  });
+  const slices = $derived(round.map((r): Slice => ({ id: r.id, label: r.label, app: r.appId })));
+  const COLUMNS = 7;
+  const all = $derived(look === "grid" && !query ? apps.map(launch) : []);
+  const active = $derived(round.length ? round : all.length ? all : shown);
+  function setLook(next: Look) { look = next; at = 0; localStorage.setItem("palette.look", next); input?.focus(); }
+  $effect(() => { void query; at = 0; });
+  /** The light stays with the chosen line, tile or orb. */
+  let spot = $state({ x: 0.5, y: 0.2 });
+  $effect(() => {
+    const i = at, n = round.length;
+    void active;
+    if (n) { const a = (i / n) * 2 * Math.PI - Math.PI / 2; spot = { x: 0.5 + 0.24 * Math.cos(a), y: 0.56 + 0.28 * Math.sin(a) }; return; }
+    const el = list?.querySelector(`#opt-${i}`);
+    el?.scrollIntoView({ block: "nearest" });
+    spot = placeOf(el) ?? { x: 0.5, y: 0.14 };
+  });
+
+  async function run(item: Item | undefined, aside = false) {
+    if (!item) return;
+    notice = "";
+    try {
+      const message = await (aside && item.beside ? item.beside() : item.run());
+      if (message) notice = message;
+      else if (message === undefined) await call("palette.toggle", {});
+    } catch (e) {
+      notice = e instanceof CommandError || e instanceof Error ? e.message : "실행하지 못했습니다.";
+    }
+  }
+  function onKey(e: KeyboardEvent) {
+    // While a Korean syllable is being composed, Enter and arrows belong to the input method.
+    if (e.isComposing || e.keyCode === 229) return;
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+    const tile = { ArrowDown: COLUMNS, ArrowRight: 1, ArrowUp: -COLUMNS, ArrowLeft: -1 }[e.key];
+    if (round.length && step) at = (at + step + round.length) % round.length;
+    else if (all.length && tile) at = Math.min(all.length - 1, Math.max(0, at + tile));
+    else if (e.key === "ArrowDown") at = Math.min(at + 1, shown.length - 1);
+    else if (e.key === "ArrowUp") at = Math.max(at - 1, 0);
+    else if (e.key === "Enter") void run(active[at], e.altKey);
+    else if (e.key === "Escape") { if (query) query = ""; else void call("palette.toggle", {}).catch(() => {}); }
+    else return;
+    e.preventDefault();
+  }
+</script>
+
+<svelte:window onkeydown={(e) => { if (e.key === "Escape" && !e.isComposing && e.target !== input) { e.preventDefault(); void call("palette.toggle", {}).catch(() => {}); } }} />
+<Ground hue="sky" x={spot.x} y={spot.y} rx={0.72} ry={0.7} rest={0.42} root={["top"]} />
+<!-- The field keeps the keyboard, whatever is pressed. -->
+<div class="palette" role="presentation" onmousedown={(e) => { if (e.target !== input) e.preventDefault(); }}>
+  <div class="head"><input bind:this={input} bind:value={query} onkeydown={onKey} type="text" placeholder="검색" spellcheck="false" autocomplete="off"
+    role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={active.length ? `${round.length ? "orb" : "opt"}-${at}` : undefined} aria-label="검색" />
+    <div class="seg" role="radiogroup" aria-label="보기 방식">{#each LOOKS as [id, name] (id)}<button type="button" role="radio" aria-checked={look === id} aria-label={name} title={name} onclick={() => setLook(id)}><Pix name={id} size={16} /></button>{/each}</div></div>
+  {#if round.length}
+    <div class="ring">
+      <Ring list {slices} bind:aim={at} hue="sky" name="즐겨찾기와 최근 앱" onwander={() => {}} onpick={(i, e) => run(round[i], e?.altKey)}>{#snippet core()}<div><b>{round[at]?.label ?? ""}</b>{#if round[at]?.detail}<small>{round[at]?.detail}</small>{/if}</div>{/snippet}</Ring>
+    </div>
+  {:else if all.length}
+    <div class="tiles" id="palette-list" role="listbox" aria-label="모든 앱" bind:this={list} style:--n={COLUMNS}>
+      {#each all as item, i (item.id)}
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div class="tile plate" role="option" tabindex="-1" id={`opt-${i}`} aria-selected={i === at} title={item.label} onpointermove={() => (at = i)} onclick={(e) => run(item, e.altKey)}><AppIcon id={item.appId ?? ""} name={item.label} size={50} /><span>{item.label}</span></div>
+      {/each}
+    </div>
+  {:else}
+  <div class="list" id="palette-list" role="listbox" aria-label="결과" bind:this={list}>
+    {#each shown as item, i (item.id)}
+      {#if !query && item.group !== shown[i - 1]?.group}<div class="heading" role="presentation">{item.group}</div>{/if}
+      <!-- Keyboard use goes through the search field, which keeps the focus. -->
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <div class="item plate" role="option" tabindex="-1" id={`opt-${i}`} aria-selected={i === at} onpointermove={() => (at = i)} onclick={(e) => run(item, e.altKey)}>
+        {#if item.appId}<AppIcon id={item.appId} name={item.label} size={24} />{:else}<span class="dot"><Pix name={PICS[item.group] ?? "right"} size={16} /></span>{/if}
+        <span class="label">{item.label}</span>
+        {#if item.detail}<small>{item.detail}</small>{/if}
+      </div>
+    {:else}
+      <p class="dim">검색 결과가 없습니다</p>
+    {/each}
+  </div>
+  {/if}
+  <footer>
+    <span role="status">{notice}</span>{#if !notice && active[at]?.beside}<span aria-hidden="true">{navigator.userAgent.includes("Mac") ? "⌥↩" : "Alt+Enter"} Slide Over로 열기</span>{/if}
+  </footer>
+</div>
+
+<style>
+  .palette { height: 100%; display: flex; flex-direction: column; } :global(:root[data-sheet="top"]) .palette { padding: 30px var(--end) 4px; }
+  .head { display: flex; flex: none; align-items: center; gap: 10px; padding: 14px 14px 10px; }
+  .seg { border-radius: 21px; } .seg button { display: grid; place-items: center; min-height: 36px; border-radius: 18px; } .seg button::before { border-radius: 18px; }
+  .ring { flex: 1; display: grid; place-items: center; min-height: 0; animation: open 160ms cubic-bezier(0.2, 0.78, 0.2, 1); }
+  @keyframes open { from { opacity: 0; scale: 0.94; } }
+  .tiles { display: grid; grid-template-columns: repeat(var(--n), 1fr); flex: 1; align-content: start; gap: 2px; min-height: 0; overflow-y: auto; padding: 4px 14px 10px; animation: open 160ms cubic-bezier(0.2, 0.78, 0.2, 1); }
+  .tile { display: grid; justify-items: center; gap: 6px; min-width: 0; padding: 11px 2px 9px; border-radius: 18px; } .tile.plate::before { border-radius: 18px; background: var(--hover); } .tile.plate[aria-selected="true"] { color: inherit; }
+  .tile span { max-width: 100%; overflow: hidden; font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+  input { height: 44px; flex: 1; min-width: 0; padding: 0 20px; border: 0; border-radius: 22px; background: var(--surface); font-size: 17px; user-select: text; -webkit-user-select: text; }
+  input:focus-visible { outline: none; }
+  .list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 8px; }
+  .heading { padding: 12px 14px 5px; font-size: 14px; font-weight: 700; }
+  .item { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 4px 14px; border-radius: 21px; }
+  .item::before { border-radius: 21px; }
+  .item[aria-selected="true"] small { color: inherit; opacity: 0.75; }
+  .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  small { flex: none; max-width: 45%; overflow: hidden; color: var(--dim); text-overflow: ellipsis; white-space: nowrap; }
+  .dot { width: 24px; height: 24px; flex: none; display: grid; place-items: center; }
+  p { padding: 16px 12px; }
+  footer { flex: none; padding: 6px 24px 14px; color: var(--dim); font-size: 12px; }
+</style>

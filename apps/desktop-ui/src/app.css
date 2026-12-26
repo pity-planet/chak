@@ -1,0 +1,294 @@
+@import "./look/light.css";
+/*
+ * One look for everything the app shows.
+ * Form:   every surface is black, like the frame of the screen it comes out of, with one light in it (look/light.ts).
+ * Things: what stands on it lies on plates of thin white, 20 round; what can be pressed is a pill.
+ * Words:  white. The one thing to do next is a white pill with black words.
+ */
+:root {
+  /* Room beside a form that hangs on the edge, for its hollows: END in blob.rs. */
+  --end: 31px;
+  --shell: #000000;
+  --side: #000000;
+  --surface: #ffffff17;
+  --line: #ffffff21;
+  --text: #ffffff;
+  --dim: #ffffffd6;
+  --hover: #ffffff1c;
+  --selected: #ffffff;
+  --on-selected: #0a0c11;
+  --good: #a9efb4;
+  --wait: #ffd48f;
+  --bad: #ffb6af;
+  --lit: var(--l5, #cfe8ff);
+  --focus: #ffffff;
+  --mark: #ffffff;
+  --on-mark: #0a0c11;
+  --neck: #262a33;
+  --wheel: #101319;
+  --knob: #ffffff24;
+  --pill: #ffffff;
+  /* Ground of a field to write in, on whatever it stands. */
+  --entry: color-mix(in srgb, currentColor, transparent 89%);
+  /* One point of text. It grows with the size of text that was chosen. */
+  --pt: calc(1rem / 13);
+  /* How everything moves that is not a drop: quick at first, then soft. */
+  --go: cubic-bezier(0.2, 0.78, 0.2, 1);
+  --panel-in: 240ms var(--go);
+  --press: 90ms ease-out;
+  font: 13px/1.45 -apple-system, "Segoe UI Variable Text", "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  color: var(--text);
+  background: var(--shell);
+  color-scheme: dark;
+}
+/* The same on paper, for those who choose it. What has a light in it stays black there, too. */
+:root[data-theme="light"] {
+  --shell: #efefee;
+  --side: #e6e6e5;
+  --surface: #ffffff;
+  --line: #00000014;
+  --text: #1b1c1e;
+  --dim: #5d6066;
+  --hover: #0000000a;
+  --selected: #1b1c1e;
+  --on-selected: #f3f3f0;
+  --good: #3f6b10;
+  --wait: #8a5300;
+  --bad: #a8322f;
+  --lit: var(--l3, #1c6fb0);
+  --ring: #00000073;
+  --heart: var(--l4, #2691c8);
+  --focus: #1b1c1e;
+  --mark: #1b1c1e;
+  --on-mark: #ffffff;
+  --neck: #e2e2e1;
+  --wheel: #f9f9f8;
+  --knob: #ffffff;
+  --pill: #1b1c1e;
+  color-scheme: light;
+}
+/* Looks of their own: one ink on one ground. Each sets every colour, so light and dark do not mix into them. */
+:root[data-palette="lcd"] {
+  --shell: #a9b68d; --side: #9eab82; --surface: #b4c09a; --line: #1e261766; --text: #1e2617; --dim: #2f3a24;
+  --hover: #1e26171f; --selected: #1e2617; --on-selected: #b4c09a; --good: #1e2617; --wait: #1e2617; --bad: #1e2617; --lit: #1e2617; --focus: #1e2617; --mark: #1e2617; --on-mark: #b4c09a; --neck: #1e2617; --wheel: #b4c09a; --knob: #b4c09a; --pill: #1e2617;
+  color-scheme: light;
+}
+:root[data-palette="amber"] {
+  --shell: #170b02; --side: #1f1204; --surface: #1f1003; --line: #ffb52e66; --text: #ffb52e; --dim: #d99a2b;
+  --hover: #ffb0001f; --selected: #ffb52e; --on-selected: #170b02; --good: #ffb52e; --wait: #ffb52e; --bad: #ffb52e; --lit: #ffb52e; --focus: #ffe2a6; --mark: #ffb52e; --on-mark: #170b02; --neck: #ffb52e; --wheel: #1f1003; --knob: #1f1003; --pill: #ffb52e;
+  color-scheme: dark;
+}
+:root[data-palette="blue"] {
+  --shell: #a9aec4; --side: #9da3bb; --surface: #b9bfd6; --line: #2523b866; --text: #2523b8; --dim: #2f2d9c;
+  --hover: #2523b81f; --selected: #2523b8; --on-selected: #dfe3f2; --good: #2523b8; --wait: #2523b8; --bad: #2523b8; --lit: #2523b8; --focus: #2523b8; --mark: #2523b8; --on-mark: #dfe3f2; --neck: #2523b8; --wheel: #b9bfd6; --knob: #b9bfd6; --pill: #2523b8;
+  color-scheme: light;
+}
+:root[data-palette="pixel"] {
+  --shell: #dfe2e8; --side: #d3d7de; --surface: #eef0f4; --line: #23252b55; --text: #23252b; --dim: #4b4f59;
+  --hover: #23252b14; --selected: #2460d8; --on-selected: #ffffff; --good: #156329; --wait: #8a4100; --bad: #a8231b; --lit: #2460d8; --focus: #2460d8; --mark: #c8321f; --on-mark: #ffffff; --neck: #23252b; --wheel: #eef0f4; --knob: #eef0f4; --pill: #ffd23f;
+  color-scheme: light;
+}
+:root:not([data-palette="neutral"])[data-palette] { font-family: ui-monospace, "SF Mono", "Cascadia Mono", "Apple SD Gothic Neo", "Malgun Gothic", monospace; }
+/* Square, all of it. Round stay only the things that turn, and dots. */
+:root:not([data-palette="neutral"])[data-palette] :not(.wheel, .disc, .disc *, i, img, canvas) { border-radius: 0; }
+:root:not([data-palette="neutral"])[data-palette] :is(button, .plate, .face)::before, :root:not([data-palette="neutral"])[data-palette] .face::after, :root:not([data-palette="neutral"])[data-palette] [role="switch"] i { border-radius: 0; }
+:root[data-text="large"] { font-size: 14.5px; }
+:root[data-text="larger"] { font-size: 16px; }
+:root[data-contrast="high"] {
+  --line: currentColor;
+  --dim: var(--text);
+}
+@media (prefers-contrast: more) {
+  :root, :root[data-theme], :root[data-palette] {
+    --line: currentColor;
+    --dim: var(--text);
+  }
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+#app {
+  /* On an element of its own: WebKit does not always repaint the page background when a colour changes. */
+  position: relative;
+  isolation: isolate;
+  background: var(--shell);
+}
+::placeholder {
+  color: var(--dim);
+  opacity: 1;
+}
+/* A list keeps the same margin on both sides, however long it is. Where one is in it shows only while it moves (alive.ts). */
+::-webkit-scrollbar {
+  display: none;
+}
+.roll { position: fixed; z-index: 80; width: 4px; border-radius: 2px; background: color-mix(in srgb, var(--text), transparent 45%); opacity: 0; pointer-events: none; transition: opacity 260ms; }
+.roll.on { opacity: 1; transition-duration: 60ms; }
+/* What is scrolled goes out softly at both ends instead of being cut off. Not in the plain looks, which know no half tones. */
+:root:is([data-palette="neutral"], :not([data-palette]))[data-page="slide"] :is(main, .scroll) { mask: linear-gradient(transparent, #000 4px calc(100% - 14px), transparent); }
+body {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+button,
+select,
+input {
+  font: inherit;
+  color: inherit;
+  cursor: default;
+}
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+/* A field to write in, the same everywhere. */
+input:is([type="text"], [type="password"], [type="number"], [type="date"], [type="time"]), textarea { min-width: 0; min-height: 34px; padding: 0 14px; border: 0; border-radius: 17px; background: var(--entry); color: inherit; font: inherit; user-select: text; -webkit-user-select: text; }
+textarea { padding: 10px 14px; line-height: 1.5; }
+/* A field that is being written in shows its caret; a thin line is enough. */
+input:not([type="checkbox"], [type="radio"], [type="range"]):focus-visible, textarea:focus-visible { outline-width: 1.5px; outline-offset: -1.5px; }
+:root[data-contrast="high"] :is(input, textarea):focus-visible { outline-width: 3px; }
+h1 {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  margin: 0 0 16px;
+}
+h2 {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  margin: 24px 0 8px;
+}
+p {
+  margin: 0;
+}
+.dim {
+  color: var(--dim);
+}
+.group {
+  background: var(--surface);
+  border: 0;
+  border-radius: 20px;
+}
+:root[data-contrast="high"] .group, :root:not([data-palette="neutral"])[data-palette] .group { border: 1.5px solid var(--text); }
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 46px;
+  padding: 8px 14px;
+}
+.row + .row {
+  border-top: 1px solid var(--line);
+}
+.row > .grow {
+  flex: 1;
+  min-width: 0;
+}
+.btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+  min-height: 30px;
+  padding: 4px 14px;
+  border-radius: 99px;
+  border: 1px solid transparent;
+  background: var(--fill, color-mix(in srgb, var(--text), transparent 87%));
+  transition: transform var(--press), background-color var(--press);
+}
+/* A sign beside the word stands on its line. */
+button.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text), transparent 78%);
+}
+/* The one thing to do next. */
+.btn.strong {
+  background: var(--selected);
+  color: var(--on-selected);
+  font-weight: 650;
+}
+.btn.strong:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--selected), transparent 14%);
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.btn:disabled {
+  opacity: 0.55;
+}
+/* Pop-up lists look like the other buttons, not like a web form. */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 26px !important;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%) !important;
+  background-position: right 14px center, right 9px center !important;
+  background-size: 5px 5px !important;
+  background-repeat: no-repeat !important;
+}
+:root[data-contrast="high"] .btn, :root[data-contrast="high"] :is(input, textarea, select) { border: 1px solid currentColor; }
+input[type="number"] { appearance: textfield; } input[type="number"]::-webkit-inner-spin-button { appearance: none; -webkit-appearance: none; margin: 0; }
+textarea { resize: none; }
+/* Lines that fold out: their sign is a hook at the end, as everywhere else. */
+summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; list-style: none; } summary::-webkit-details-marker { display: none; }
+summary::after { content: ""; flex: none; width: 7px; height: 7px; margin: 0 5px 4px; border: solid currentColor; border-width: 0 1.8px 1.8px 0; transform: rotate(45deg); transition: transform 160ms, margin 160ms; } details[open] > summary::after { margin-bottom: -4px; transform: rotate(-135deg); }
+/* The small signs at the end of a line: take away, change, move. */
+.x { display: grid; place-items: center; width: 28px; height: 28px; flex: none; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; } .x:hover:not(:disabled) { background: var(--hover); } .x:disabled { opacity: 0.35; }
+/* A plate that follows a line of controls. */
+:is(.line, .bar, .tools) + .group { margin-top: 8px; }
+/* What there is to know beyond the name. A screen reader says it, and whoever rests on the line sees it as a tip
+   (alive.ts). Lines show a sentence only where something is lost, leaves the computer or costs money. */
+.why, .spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.tip { position: fixed; z-index: 90; max-width: min(250px, calc(100vw - 24px)); padding: 8px 13px; border-radius: 14px; background: #fff; color: #0a0c11; font-size: 12px; font-weight: 500; line-height: 1.4; box-shadow: 0 6px 24px #0008; opacity: 0; pointer-events: none; transition: opacity 140ms; }
+.tip.on { opacity: 1; }
+.note { display: block; color: var(--dim); font-size: 12px; line-height: 1.4; }
+/* Boxes and dots to tick, in the ink of the page. */
+input:is([type="checkbox"], [type="radio"]) { appearance: none; -webkit-appearance: none; flex: none; width: 18px; height: 18px; margin: 0; border: 1.6px solid color-mix(in srgb, currentColor, transparent 34%); border-radius: 6px; background: center / 12px no-repeat; }
+input[type="radio"] { border-radius: 50%; }
+input:is([type="checkbox"], [type="radio"]):checked { border-color: transparent; background-color: var(--selected); box-shadow: inset 0 0 0 3.5px var(--selected), inset 0 0 0 9px var(--on-selected); }
+input[type="checkbox"]:checked { box-shadow: none; background-image: conic-gradient(from 0deg, transparent 0 100%); position: relative; }
+input[type="checkbox"]:checked::after { content: ""; position: absolute; left: 5px; top: 1.6px; width: 4.5px; height: 9px; border: solid var(--on-selected); border-width: 0 2px 2px 0; transform: rotate(42deg); }
+input:is([type="checkbox"], [type="radio"]):disabled { opacity: 0.4; }
+/* A groove with light in it up to the knob (alive.ts keeps --v). */
+input[type="range"] { appearance: none; -webkit-appearance: none; width: 148px; height: 24px; margin: 0; border-radius: 12px; background: none; }
+input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--l2, #4b5563), var(--l4, #93a4bd)) 0 0 / calc(10px + (100% - 20px) * var(--v, 0.5)) 100% no-repeat, color-mix(in srgb, var(--text), transparent 80%); }
+input[type="range"]::-webkit-slider-thumb { appearance: none; -webkit-appearance: none; width: 20px; height: 20px; margin-top: -7px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px var(--ring, transparent), 0 1px 4px #0007; transition: transform var(--press); }
+input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.12); }
+progress { appearance: none; -webkit-appearance: none; height: 6px; border: 0; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--text), transparent 80%); } progress::-webkit-progress-bar { background: none; } progress::-webkit-progress-value { border-radius: 3px; background: linear-gradient(90deg, var(--l3, #4b5563), var(--l5, #dfe8f7)); }
+/* The mark of what is chosen, wherever one of several things is chosen. It stretches over to the next (alive.ts). */
+.seg button, .plate { position: relative; z-index: 0; }
+.seg button::before, .plate::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 17px; background: var(--selected); opacity: 0; }
+.seg [aria-checked="true"]::before, .plate:is([aria-current]:not([aria-current="false"]), [aria-selected="true"], [aria-checked="true"])::before { opacity: 1; }
+.plate:is([aria-current]:not([aria-current="false"]), [aria-selected="true"], [aria-checked="true"]) { color: var(--on-selected); }
+/* The seven days, to switch on and off. */
+.weekdays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; } .weekdays button { height: 32px; padding: 0; border: 0; border-radius: 16px; background: var(--entry); } .weekdays [aria-pressed="true"] { background: var(--selected); color: var(--on-selected); font-weight: 650; }
+/* A short choice in one line. */
+.seg { display: inline-flex; flex: none; padding: 3px; border-radius: 17px; background: color-mix(in srgb, var(--text), transparent 87%); }
+.seg button { min-height: 28px; padding: 0 12px; border: 0; border-radius: 14px; background: none; white-space: nowrap; transition: color 160ms; }
+.seg [aria-checked="true"] { color: var(--on-selected); font-weight: 600; }
+:root[data-motion="reduced"] *, :root[data-motion="reduced"] *::before, :root[data-motion="reduced"] *::after {
+  transition-duration: 0.01ms !important;
+  transition-delay: 0s !important;
+  animation-duration: 0.01ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+  }
+}

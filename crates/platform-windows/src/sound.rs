@@ -1,0 +1,37 @@
+use ol_core::{platform::Audio, AppError, AppResult};
+use windows::Win32::{
+    Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
+    Media::Audio::{Endpoints::IAudioEndpointVolume, *},
+    System::Com::{StructuredStorage::PropVariantToStringAlloc, *},
+};
+pub fn access(level: Option<f64>, mute: Option<bool>) -> AppResult<Audio> {
+    crate::apps::shell(move |_| endpoint(level, mute).map_err(|_| AppError::internal("음량을 조절하지 못했습니다.")))
+}
+fn endpoint(level: Option<f64>, mute: Option<bool>) -> windows::core::Result<Audio> {
+    // SAFETY: all endpoint interfaces stay in the initialized apartment, with no event context.
+    unsafe {
+        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let device = devices.GetDefaultAudioEndpoint(eRender, eMultimedia)?;
+        let name = device
+            .OpenPropertyStore(STGM_READ)
+            .and_then(|store| store.GetValue(&PKEY_Device_FriendlyName))
+            .ok()
+            .and_then(|v| crate::apps::string(PropVariantToStringAlloc(&v)))
+            .unwrap_or_else(|| "기본 출력 장치".into());
+        let volume: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None)?;
+        if let Some(v) = level {
+            if !v.is_finite() {
+                return Err(windows::Win32::Foundation::E_INVALIDARG.into());
+            }
+            volume.SetMasterVolumeLevelScalar(v.clamp(0., 1.) as _, std::ptr::null())?;
+        }
+        if let Some(m) = mute {
+            volume.SetMute(m, std::ptr::null())?
+        }
+        Ok(Audio {
+            device: name,
+            level: Some(volume.GetMasterVolumeLevelScalar()?.into()),
+            muted: Some(volume.GetMute()?.as_bool()),
+        })
+    }
+}

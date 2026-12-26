@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>ko</string>
+<key>NSCameraUsageDescription</key><string>컴퓨터 화면에 표시된 연결 코드를 찍을 때 사용합니다.</string>
+<key>NSLocalNetworkUsageDescription</key><string>같은 Wi-Fi에 있는 내 컴퓨터를 찾아 조절할 때 사용합니다.</string>
+</dict></plist>

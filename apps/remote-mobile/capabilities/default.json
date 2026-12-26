@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The phone app may use its own commands and listen for their events. Nothing else.",
+  "windows": ["main"],
+  "permissions": ["allow-phone-visible", "allow-phone-state", "allow-phone-pair", "allow-phone-use", "allow-phone-leave", "allow-phone-forget", "allow-phone-call", "core:event:allow-listen", "core:event:allow-unlisten"]
+}

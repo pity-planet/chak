@@ -1,0 +1,4 @@
+{"timestamp": "2026-12-25T01:00:00Z", "type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"output_tokens": 10}, "total_token_usage": {"total_tokens": 10}}}}
+{"timestamp": "2026-12-25T01:00:00Z", "type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"output_tokens": 10}, "total_token_usage": {"total_tokens": 20}}}}
+{"timestamp": "2026-12-25T01:00:00Z", "type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"output_tokens": 10}, "total_token_usage": {"total_tokens": 20}}, "rate_limits": {"primary": {"used_percent": 21, "window_minutes": 300, "resets_at": 1798160600}, "secondary": {"used_percent": 97, "window_minutes": 10080, "resets_at": 1798160500}}}}
+{"timestamp": "2026-12-25T01:00:00Z", "type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"output_tokens": 10}}}}

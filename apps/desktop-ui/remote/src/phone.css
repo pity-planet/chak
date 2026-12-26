@@ -1,0 +1,18 @@
+/* The phone has room for one thing at a time and is held in the hand: bigger type and targets than the desktop. */
+:root { font-size: 16px; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+html, body, #app { overscroll-behavior: none; }
+.btn { min-height: 44px; padding: 8px 16px; border-radius: 22px; font-size: 16px; }
+textarea { width: 100%; min-height: 84px; padding: 12px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); color: inherit; font: inherit; font-size: 15px; resize: none; user-select: text; -webkit-user-select: text; }
+:root { font-size: 100%; }
+#app { height: 100dvh; overflow-wrap: anywhere; }
+#app * { overscroll-behavior: none; }
+#app button, #app summary { min-width: 44px; min-height: 44px; white-space: normal; }
+#app .btn, textarea { font-size: 1rem; }
+#app .btn:not(.strong):hover { background: var(--knob); }
+#app .btn.strong:hover { background: var(--selected); }
+#app button:active:not(:disabled) { opacity: .75; }
+:root[data-hidden] * { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  #app * { animation: none !important; transition: none !important; }
+  #app button:active { transform: none; }
+}

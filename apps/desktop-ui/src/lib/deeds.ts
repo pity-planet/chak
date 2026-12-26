@@ -1,0 +1,21 @@
+/** What the record of commands says in plain words. A command without words here is housekeeping of the app's own. */
+const WORDS: Record<string, string> = {
+  "agent.connect": "Claude Code 연결 변경", "agent.detail": "AI 작업 표시 설정 변경", "agent.notify": "AI 작업 알림 설정 변경", "agent.open": "AI 작업 창 열기",
+  "ai.configure": "AI 설정 변경", "ai.key": "API 키 변경", "ai.prepare": "AI에 보낼 글 준비", "ai.send": "AI에 보내기",
+  "ambient.photo": "음악 배경화면 사진 선택", "ambient.set": "음악 배경화면 설정 변경", "ambient.toggle": "음악 배경화면 켜기/끄기", "app.pause": "모든 기능 일시 정지/재개", "app.quit": "앱 종료", "apps.launch": "앱 열기",
+  "ask.answer": "확인 요청에 답하기", "atlas.add": "자료 추가", "atlas.add_link": "링크 추가", "atlas.edit": "자료 정보 편집", "atlas.export": "자료 목록 저장", "atlas.files": "자료를 파일 변환에 추가", "atlas.find_moved": "위치가 바뀐 자료 찾기", "atlas.folder": "폴더 추가", "atlas.open": "자료 열기", "atlas.remap": "자료 폴더 위치 변경", "atlas.remove": "보관함에서 삭제",
+  "bar.set": "Dock 설정 변경", "bureau.add": "문서 추가", "bureau.run": "문서 처리", "bureau.retry": "문서 처리 다시 시도", "bureau.cancel": "문서 처리 중지", "calendar.add": "일정 파일 추가", "calendar.remove": "일정 파일 제거", "control.set": "음량·밝기 조절",
+  "data.erase": "모든 데이터 삭제", "data.export": "데이터 내보내기", "desktop.step": "데스크톱 전환", "dock.set": "즐겨찾는 앱 변경",
+  "files.enqueue": "파일 변환", "files.pick": "파일 선택", "files.from_selection": "선택한 파일 가져오기", "flow.run": "폴더 자동 정리", "flow.save": "정리 규칙 저장", "flow.delete": "정리 규칙 삭제", "flow.enable": "정리 규칙 켜기/끄기", "flow.rename": "파일 이름 바꾸기", "flow.trash": "중복 파일을 휴지통으로 이동", "flow.undo": "폴더 자동 정리 되돌리기", "flow.retry": "폴더 자동 정리 다시 시도",
+  "guard.answer": "앱 열기 전 확인에 답하기", "guard.set": "열기 전 확인 설정 변경", "hotkeys.set": "단축키 변경", "items.put": "메모·할 일·일정 저장", "items.delete": "메모·할 일·일정 삭제", "items.restore": "삭제한 항목 복구", "jobs.cancel": "파일 변환 취소", "jobs.retry": "파일 변환 다시 시도",
+  "keys.sample": "Backspace 연습 폴더 만들기", "layout.save": "창 배치 저장", "layout.restore": "창 배치 열기", "layout.delete": "창 배치 삭제", "links.add": "바로가기 추가", "links.add_file": "바로가기 추가", "links.open": "바로가기 열기", "links.remove": "바로가기 삭제", "login.set": "로그인 시 자동으로 열기 변경", "media.connect": "음악 앱 연결 변경", "media.control": "음악 재생 조절", "modules.set": "기능 켜기/끄기", "notes.export": "메모 내보내기",
+  "over.attach": "창을 Slide Over로 열기", "over.open_app": "앱을 Slide Over로 열기", "over.toggle": "Slide Over 보기/가리기", "over.show": "Slide Over 열기", "over.next": "다음 Slide Over 앱", "over.remove": "Slide Over에서 제거", "permissions.open": "시스템 설정 열기", "pip.set": "화면에 카드 띄우기", "projects.restore": "프로젝트 열기", "projects.save": "프로젝트 저장", "projects.delete": "프로젝트 삭제", "projects.snapshot": "프로젝트 창 배치 저장", "projects.undo_places": "프로젝트 창 위치 되돌리기",
+  "recall.add_files": "복사 기록에 파일 추가", "recall.capture": "스크린샷 찍기", "recall.clear": "복사 기록 모두 삭제", "recall.delete": "복사 기록 삭제", "recall.export": "복사 기록 내보내기", "recall.migrate": "복사 기록 저장 위치 변경", "recall.set": "복사 기록 설정 변경", "recall.use": "복사 기록 사용", "remote.answer": "휴대폰 연결 요청에 답하기", "remote.invite": "휴대폰 연결 코드 만들기", "remote.listen": "휴대폰 연결 허용 변경", "remote.revoke": "휴대폰 연결 해제", "remote.revoke_all": "모든 휴대폰 연결 해제", "remote.scopes": "휴대폰 권한 변경",
+  "script.allow": "프로그램 허용", "script.forbid": "프로그램 허용 취소", "settings.set": "설정 변경", "shelf.press": "Dock에서 앱 열기", "timer.start": "타이머 시작", "timer.pause": "타이머 일시 정지", "timer.resume": "타이머 재개", "timer.reset": "타이머 종료", "usage.set": "사용 시간 설정 변경", "usage.clear": "사용 시간 기록 삭제", "weather.place": "날씨 도시 변경",
+  "window.snap": "창 배치", "window.restore": "창을 원래 위치로", "window.close": "창 닫기", "window.minimize": "창 최소화", "window.activate": "창 열기", "window.next_display": "창을 다음 화면으로", "window.register_edge_slot": "창을 옆에 붙이기", "window.release_slot": "옆에 붙인 창 해제", "window.release_all_slots": "옆에 붙인 창 모두 해제",
+  "workflow.save": "자동 실행 저장", "workflow.run": "자동 실행 시작", "workflow.stop": "자동 실행 중지", "workflow.delete": "자동 실행 삭제", "workflow.enable": "자동 실행 켜기/끄기", "workflow.undo": "자동 실행 되돌리기", "workflow.retry": "자동 실행 다시 시도",
+  "menubar.set": "메뉴 막대 변경",
+};
+const ENDS: Record<string, string> = { ok: "완료", PermissionDenied: "꺼져 있거나 권한이 없음", Unsupported: "지원하지 않음", InvalidInput: "잘못된 값", Conflict: "지금은 할 수 없음", NotFound: "찾을 수 없음", Timeout: "시간 초과", Cancelled: "취소됨", PartialFailure: "일부만 완료", SecurityDenied: "차단됨", Internal: "실패" };
+export const deed = (command: string): string | null => WORDS[command] ?? null;
+export const ending = (outcome: string): string => ENDS[outcome] ?? "실패";

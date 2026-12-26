@@ -1,0 +1,136 @@
+use ol_core::window::{Edge, Rect};
+
+pub fn target(area: Rect, edge: Edge, width: f64) -> Rect {
+    let width = width.min(area.w - 20.);
+    let x = if edge == Edge::Left { area.x + 10. } else { area.x + area.w - width - 10. };
+    Rect::new(x, area.y + 10., width, area.h - 20.)
+}
+
+pub fn ease(t: f64) -> f64 {
+    1. - (1. - t.clamp(0., 1.)).powi(3)
+}
+pub fn frame(from: f64, to: f64, ms: u128, reduce: bool) -> f64 {
+    if reduce || ms >= 200 {
+        to
+    } else {
+        from + (to - from) * ease(ms as f64 / 200.)
+    }
+}
+
+#[cfg(windows)]
+pub use native::*;
+#[cfg(windows)]
+mod native {
+    use super::*;
+    use crate::{
+        logic::adjust,
+        windows::{check, frames, lookup, place, ready},
+    };
+    use ol_core::{AppError, AppResult};
+    use std::time::{Duration, Instant};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    fn denied() -> AppError {
+        AppError::unsupported("이 앱은 Slide Over로 열 수 없습니다.")
+    }
+    pub fn topmost(id: &str) -> AppResult<bool> {
+        let (h, _) = lookup(id)?;
+        ready(h, id)?;
+        // SAFETY: validated foreign window, read only.
+        Ok(unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0)
+    }
+    pub fn set_topmost(id: &str, on: bool) -> AppResult<()> {
+        if topmost(id)? == on {
+            return Ok(());
+        }
+        let (h, _) = lookup(id)?;
+        // SAFETY: validated window, only changes stacking order.
+        unsafe {
+            SetWindowPos(
+                h,
+                Some(if on { HWND_TOPMOST } else { HWND_NOTOPMOST }),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            )
+        }
+        .map_err(|_| denied())?;
+        if topmost(id)? != on {
+            return Err(denied());
+        }
+        Ok(())
+    }
+    pub fn slide(id: &str, area: Rect, edge: Edge, width: f64, show: bool, reduce: bool) -> AppResult<Rect> {
+        let (h, w) = lookup(id)?;
+        let left = edge == Edge::Left;
+        let wanted = target(area, edge, width);
+        let mut r = if show {
+            let mut start = if w.resizable { wanted } else { Rect { w: w.bounds.w, h: w.bounds.h, ..wanted } };
+            start.x = if left { area.x - start.w - 24. } else { area.x + area.w + 24. };
+            if reduce {
+                start.x = target(area, edge, start.w).x;
+            }
+            let actual = place(id, start)?;
+            set_topmost(id, true)?;
+            actual
+        } else {
+            w.bounds
+        };
+        let from = r.x;
+        let to = if show {
+            if left {
+                area.x + 10.
+            } else {
+                area.x + area.w - r.w - 10.
+            }
+        } else if left {
+            area.x - r.w - 24.
+        } else {
+            area.x + area.w + 24.
+        };
+        let start = Instant::now();
+        loop {
+            let ms = start.elapsed().as_millis();
+            r.x = frame(from, to, ms, reduce);
+            check(h, id)?;
+            let (outer, visible) = frames(h).ok_or_else(denied)?;
+            let [x, y, _, _] = adjust(r, outer, visible).ok_or_else(denied)?;
+            // SAFETY: identity checked each frame and DWM offsets included.
+            unsafe {
+                SetWindowPos(h, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER)
+            }
+            .map_err(|_| denied())?;
+            if reduce || ms >= 200 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(12));
+        }
+        let actual = lookup(id)?.1.bounds;
+        if (actual.x - to).abs() > 3. || (actual.y - r.y).abs() > 3. {
+            return Err(denied());
+        }
+        Ok(actual)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sides() {
+        let area = Rect::new(-1600., 30., 1600., 900.);
+        assert_eq!(target(area, Edge::Left, 400.), Rect::new(-1590., 40., 400., 880.));
+        assert_eq!(target(area, Edge::Right, 400.).x, -410.);
+        assert_eq!(target(area, Edge::Right, 2000.).w, 1580.);
+    }
+    #[test]
+    fn timing() {
+        assert_eq!(ease(-1.), 0.);
+        assert_eq!(ease(2.), 1.);
+        assert_eq!(frame(800., 0., 100, false), 100.);
+        assert_eq!(frame(0., 800., 0, true), 800.);
+        assert_eq!(frame(0., 800., 210, false), 800.);
+    }
+}

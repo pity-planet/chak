@@ -1,0 +1,292 @@
+//! The shell window and the tray. The window is created on first use, so a start at login costs no webview.
+
+use crate::app::App;
+use crate::commands;
+use ol_core::{AppError, AppResult};
+use serde_json::{json, Value};
+use std::sync::Arc;
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::tray::TrayIconBuilder;
+use tauri::window::Color;
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
+
+const LABEL: &str = "main";
+
+fn ui(e: tauri::Error) -> AppError {
+    eprintln!("window error: {e}");
+    AppError::internal("창을 열지 못했습니다. 다시 시도하세요.")
+}
+
+/// Also while it is on its way.
+pub fn is_visible(app: &AppHandle) -> bool {
+    #[cfg(target_os = "macos")]
+    if fall::coming() {
+        return true;
+    }
+    app.get_webview_window(LABEL).is_some_and(|w| w.is_visible().unwrap_or(false))
+}
+
+/// The person is at this window: it is there and has the keyboard. On Windows the page takes the keyboard from its own
+/// window, so there it only has to be there.
+pub fn in_front(app: &AppHandle) -> bool {
+    app.get_webview_window(LABEL).is_some_and(|w| {
+        w.is_visible().unwrap_or(false)
+            && !w.is_minimized().unwrap_or(true)
+            && (cfg!(windows) || w.is_focused().unwrap_or(false))
+    })
+}
+
+/// The window falls as a drop out of our icon in the menu bar and is taken in there again.
+#[cfg(target_os = "macos")]
+mod fall {
+    use super::*;
+    use ol_core::window::{display_for, Rect};
+    use ol_platform_macos::drip::{self, Glow, Side, Way};
+    use ol_platform_macos::light::Hue;
+    use ol_platform_macos::on_main;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// This window, as `drip` knows it.
+    const KEY: isize = 3;
+    static COMING: AtomicBool = AtomicBool::new(false);
+
+    pub fn coming() -> bool {
+        COMING.load(Ordering::SeqCst)
+    }
+    fn way(app: &AppHandle, w: &WebviewWindow) -> Option<Way> {
+        let by = w.scale_factor().ok()?;
+        let (p, s) = (w.outer_position().ok()?.to_logical::<f64>(by), w.outer_size().ok()?.to_logical::<f64>(by));
+        let window = Rect::new(p.x, p.y, s.width, s.height);
+        let displays = app.state::<Arc<App>>().platform.list_displays().ok()?;
+        let screen = display_for(&window, &displays)?.frame;
+        let icon = app.tray_by_id("tray").and_then(|t| t.rect().ok().flatten()).map(|r| {
+            let (p, s) = (r.position.to_logical::<f64>(by), r.size.to_logical::<f64>(by));
+            p.x + s.width / 2.0
+        });
+        // On another screen than the icon it falls straight down.
+        let at = icon.filter(|x| (screen.x + 20.0..screen.x + screen.w - 20.0).contains(x));
+        let at = at.unwrap_or(window.x + window.w / 2.0);
+        let Color(r, g, b, _) = background(app, w).ok()?;
+        let ground = [r, g, b].map(|c| f64::from(c) / 255.0);
+        // As App.svelte has it behind the first page.
+        let glow =
+            crate::slide::lit(app).then_some(Glow { hue: Hue::Sky, at: (0.16, 0.16), reach: (0.86, 0.72), rest: 0.44 });
+        Some(Way { screen, side: Side::Top, at, window, radius: 10.0, ground, glow, level: 25, key: KEY })
+    }
+    fn front(app: &AppHandle, w: &WebviewWindow) -> tauri::Result<()> {
+        #[cfg(feature = "selftest")]
+        if crate::slide::looks_only() {
+            let window = w.ns_window()?;
+            if let Some(m) = ol_platform_macos::panel::main_thread() {
+                // SAFETY: Tauri's window lives as long as the app; this runs on the main thread.
+                unsafe { drip::front(m, window) };
+            }
+            return Ok(());
+        }
+        app.show()?;
+        w.show()?;
+        w.set_focus()
+    }
+    pub fn come(app: &AppHandle, w: &WebviewWindow) -> AppResult<()> {
+        if w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false) {
+            let _ = w.unminimize();
+            let (app, w) = (app.clone(), w.clone());
+            return on_main(move |_| {
+                drip::stop(KEY);
+                front(&app, &w).map_err(ui)
+            })?;
+        }
+        let Some(way) = way(app, w) else {
+            let (app, w) = (app.clone(), w.clone());
+            return on_main(move |_| front(&app, &w).map_err(ui))?;
+        };
+        COMING.store(true, Ordering::SeqCst);
+        let reduce = crate::slide::reduce_motion(app);
+        let (app, w) = (app.clone(), w.clone());
+        on_main(move |m| {
+            let show = move || {
+                if COMING.swap(false, Ordering::SeqCst) {
+                    if let Err(e) = front(&app, &w) {
+                        eprintln!("window error: {e}");
+                    }
+                }
+            };
+            drip::come(m, way, None, reduce, show, || {});
+        })
+    }
+    pub fn go(app: &AppHandle, w: &WebviewWindow) -> AppResult<()> {
+        let early = COMING.swap(false, Ordering::SeqCst);
+        let away = {
+            let (app, w) = (app.clone(), w.clone());
+            // Hiding the whole app is what gives the keyboard back to the app used before.
+            move || {
+                if let Err(e) = w.hide().and_then(|()| app.hide()) {
+                    eprintln!("window error: {e}");
+                }
+            }
+        };
+        // One that is called back before it arrived goes back from where it is.
+        let way = way(app, w).filter(|_| early || w.is_visible().unwrap_or(false));
+        let reduce = crate::slide::reduce_motion(app);
+        on_main(move |m| match way {
+            Some(way) => drip::go(m, way, None, reduce, away),
+            None => away(),
+        })
+    }
+}
+
+pub fn own_page(url: &tauri::Url) -> bool {
+    url.scheme() == "tauri" || (url.scheme() == "http" && url.host_str() == Some("tauri.localhost"))
+}
+
+/// The UI's own shell colour, so the first frame before the page paints is not a white flash.
+pub fn background(app: &AppHandle, window: &WebviewWindow) -> AppResult<Color> {
+    let saved = app.state::<Arc<App>>().store().setting("theme")?;
+    let dark = match saved.as_deref() {
+        Some("light") => false,
+        Some("system") => window.theme().is_ok_and(|t| t == tauri::Theme::Dark),
+        _ => true,
+    };
+    Ok(if dark { Color(0, 0, 0, 0xff) } else { Color(0xef, 0xef, 0xee, 0xff) })
+}
+
+fn create(app: &AppHandle, page: &str) -> AppResult<WebviewWindow> {
+    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(format!("index.html#{page}").into()))
+        .title("Operating Layer")
+        .inner_size(860.0, 620.0)
+        .min_inner_size(680.0, 440.0)
+        .center()
+        .visible(false)
+        // The only content is the bundled UI; links never leave through this webview.
+        .on_navigation(own_page);
+    #[cfg(target_os = "macos")]
+    let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+    let window = builder.build().map_err(ui)?;
+    #[cfg(target_os = "macos")]
+    {
+        let w = window.clone();
+        ol_platform_macos::on_main(move |m| {
+            if let Ok(w) = w.ns_window() {
+                // SAFETY: Tauri's window lives as long as the app; this runs on the main thread.
+                unsafe { ol_platform_macos::drip::come_along(m, w) };
+            }
+        })?;
+    }
+    window.set_background_color(Some(background(app, &window)?)).map_err(ui)?;
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let _ = hide(&handle);
+        }
+    });
+    Ok(window)
+}
+
+pub fn show(app: &AppHandle, page: Option<&str>) -> AppResult<()> {
+    let window = match app.get_webview_window(LABEL) {
+        Some(w) => {
+            if let Some(p) = page {
+                app.state::<Arc<App>>().bus.publish("surface.navigate", None, json!({ "page": p }));
+            }
+            w
+        }
+        None => create(app, page.unwrap_or("overview"))?,
+    };
+    #[cfg(target_os = "macos")]
+    fall::come(app, &window)?;
+    #[cfg(not(target_os = "macos"))]
+    {
+        window.show().map_err(ui)?;
+        window.set_focus().map_err(ui)?;
+    }
+    app.state::<Arc<App>>().bus.publish("surface.visibility", None, json!({ "visible": true }));
+    Ok(())
+}
+
+pub fn hide(app: &AppHandle) -> AppResult<()> {
+    if let Some(w) = app.get_webview_window(LABEL) {
+        #[cfg(target_os = "macos")]
+        fall::go(app, &w)?;
+        #[cfg(not(target_os = "macos"))]
+        w.hide().map_err(ui)?;
+        app.state::<Arc<App>>().bus.publish("surface.visibility", None, json!({ "visible": false }));
+    }
+    Ok(())
+}
+
+pub struct Tray {
+    pause: CheckMenuItem<Wry>,
+}
+
+impl Tray {
+    pub fn show_paused(&self, paused: bool) {
+        let _ = self.pause.set_checked(paused);
+    }
+}
+
+/// What the menu opens at once: its id and name there, the command and its arguments.
+const OPENS: [(&str, &str, &str, &str); 5] = [
+    ("panel", "옆 패널", "slide.toggle", "{}"),
+    ("search", "검색", "palette.toggle", "{}"),
+    ("dial", "다이얼", "quick.toggle", r#"{"page":"dial"}"#),
+    ("files", "파일 변환", "drop.toggle", "{}"),
+    ("music", "음악 배경화면 켜기/끄기", "ambient.toggle", "{}"),
+];
+
+/// The command behind an entry of the menu.
+fn chosen(id: &str, paused: bool) -> Option<(&'static str, Value)> {
+    Some(match id {
+        "settings" => ("surface.show", json!({})),
+        "pause" => ("app.pause", json!({ "paused": !paused })),
+        "release" => ("window.release_all_slots", json!({})),
+        "quit" => ("app.quit", json!({})),
+        _ => {
+            let (.., command, args) = OPENS.iter().find(|o| o.0 == id)?;
+            (*command, serde_json::from_str(args).ok()?)
+        }
+    })
+}
+
+pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let entry = |id: &str, name: &str| MenuItem::with_id(app, id, name, true, None::<&str>);
+    let settings = entry("settings", "설정…")?;
+    let opens = Submenu::new(app, "바로 열기", true)?;
+    for (id, name, ..) in OPENS {
+        opens.append(&entry(id, name)?)?;
+    }
+    let pause = CheckMenuItem::with_id(app, "pause", "모든 기능 일시 정지", true, false, None::<&str>)?;
+    let release = entry("release", "Slide Over 앱을 모두 원래 위치로")?;
+    let quit = entry("quit", "종료")?;
+    let line = PredefinedMenuItem::separator(app)?;
+    let line2 = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&settings, &opens, &line, &pause, &release, &line2, &quit])?;
+    TrayIconBuilder::with_id("tray")
+        .icon_templated(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
+        .tooltip("Operating Layer")
+        .menu(&menu)
+        .on_menu_event(|app, event| {
+            if let Some((command, args)) = chosen(event.id().as_ref(), app.state::<Arc<App>>().is_paused()) {
+                commands::run_in_background(app, command, args);
+            }
+        })
+        .build(app)?;
+    app.manage(Tray { pause });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_entry_of_the_menu_does_something() {
+        for (id, _, command, args) in OPENS {
+            // A name used twice would hide the second one, and arguments that cannot be read would do nothing.
+            assert_eq!(chosen(id, false), Some((command, serde_json::from_str(args).unwrap())), "{id}");
+        }
+        assert_eq!(chosen("dial", false).unwrap().1, json!({ "page": "dial" }));
+        assert_eq!(chosen("settings", false), Some(("surface.show", json!({}))));
+        assert_eq!(chosen("pause", true).unwrap().1, json!({ "paused": false }));
+        assert_eq!(chosen("nothing", false), None);
+    }
+}

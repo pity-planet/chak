@@ -1,0 +1,16 @@
+# 재배포 불가 참고 자료는 로컬에만 둔다 (해시는 references/MANIFEST.md)
+references/images/
+references/videos/
+target/
+node_modules/
+dist/
+.DS_Store
+*.log
+.toolchain/
+dist-remote/
+release/*.dmg
+node_modules
+
+# 화면 사진과 설치 파일은 이 컴퓨터에만 둔다
+EVIDENCE/
+release/

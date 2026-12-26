@@ -1,0 +1,22 @@
+[package]
+name = "ol-file"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+ol-core.workspace = true
+ol-jobs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
+lopdf = { version = "0.48", default-features = false }
+sha2 = "0.11"
+tempfile.workspace = true
+webp = { version = "0.3.1", default-features = false }
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
+
+[lints]
+workspace = true

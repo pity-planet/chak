@@ -1,0 +1,48 @@
+<script lang="ts">
+  /** Shortcuts: all of them, or only those of one page. */
+  import { onMount } from "svelte";
+  import { call, subscribe, type Hotkey } from "../lib/api";
+  import { keyCaps, toAccelerator } from "../lib/keys";
+  import Pix from "../look/Pix.svelte";
+  import type { Act } from "./index";
+  import { mac } from "./prefs.svelte";
+  let { act, only }: { act: Act; only?: readonly string[] | undefined } = $props();
+  let all = $state<Hotkey[]>([]);
+  let recording = $state<string | null>(null);
+  const shown = $derived(only ? all.filter((h) => only.includes(h.action)) : all);
+  onMount(() => {
+    const load = () => void call("hotkeys.list", {}).then((l) => (all = l), () => {});
+    load();
+    const stop = subscribe(({ type }) => { if (type === "hotkeys.changed" || type === "modules.changed") load(); }, load);
+    return () => void stop.then((f) => f());
+  });
+  const set = (action: string, accelerator: string | null) => act(async () => { all = await call("hotkeys.set", { action, accelerator }); });
+  /** While one is recorded every key belongs to it, Escape as well. */
+  function key(e: KeyboardEvent) {
+    if (!recording || e.isComposing) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (e.key === "Escape") { recording = null; return; }
+    const accelerator = toAccelerator(e), action = recording;
+    if (!accelerator) return;
+    recording = null;
+    void set(action, accelerator);
+  }
+</script>
+
+<svelte:window onkeydowncapture={key} />
+
+<div class="group">
+  {#each shown as h (h.action)}
+    <div class="row"><span class="grow">{h.label}{#if h.reason && h.accelerator}<span class="note">{h.reason}</span>{:else if mac && /^F\d+$/.test(h.accelerator ?? "")}<span class="note">맥북 키보드에서는 fn과 함께 누르세요</span>{/if}</span>
+      {#if h.accelerator && h.accelerator !== h.defaultAccelerator && h.defaultAccelerator}<button class="x quiet" type="button" aria-label={`${h.label} 단축키를 기본값으로`} title="기본값으로" onclick={() => set(h.action, h.defaultAccelerator)}><Pix name="recall" size={12} /></button>{/if}
+      {#if h.accelerator && recording !== h.action}<button class="x quiet" type="button" aria-label={`${h.label} 단축키 삭제`} title="삭제" onclick={() => set(h.action, null)}><Pix name="close" size={10} /></button>{/if}
+      <button class={["caps", { recording: recording === h.action }]} type="button" aria-label={`${h.label} 단축키 ${h.accelerator ? "변경" : "추가"}`} onclick={() => (recording = recording ? null : h.action)} onblur={() => (recording = null)}>{#if recording === h.action}<span role="status">새 단축키를 누르세요</span>{:else if h.accelerator}{#each keyCaps(h.accelerator, mac ? "macOS" : "Windows") as k, i (i)}<kbd>{k}</kbd>{/each}{:else}<Pix name="plus" size={11} />{/if}</button></div>
+  {/each}
+</div>
+
+<style>
+  .quiet { opacity: 0.45; transition: opacity 120ms; } .row:hover .quiet, .quiet:focus-visible { opacity: 0.9; }
+  .caps { display: flex; gap: 4px; align-items: center; min-height: 30px; padding: 2px 6px; border: 0; border-radius: 12px; background: none; } .caps:hover { background: var(--hover); }
+  kbd { min-width: 24px; padding: 2px 6px; border: 0; border-radius: 8px; background: color-mix(in srgb, var(--text), transparent 90%); font: inherit; text-align: center; }
+  .recording { padding: 2px 12px; background: var(--selected) !important; color: var(--on-selected); }
+</style>
