@@ -8,12 +8,34 @@
 - 이름은 Chak으로 정했지만 앱 안의 이름과 식별자는 아직 `Operating Layer`, `local.operatinglayer.desktop`입니다. 여기서 바꾸지 마세요. Mac 권한이 풀리므로 한 번에 바꿉니다.
 - Windows에 아직 없는 기능과 이유는 `crates/platform-windows/src/lib.rs`의 `UNAVAILABLE`에 있습니다. 트랙패드 제스처, 위젯 Dock, 인터넷 요청(날씨), 글자 인식이 큰 것입니다. 오른쪽 버튼 링은 이 목록에 없지만 마우스를 듣는 코드가 Mac에만 있으니 직접 확인하세요.
 
+## 최근에 바뀐 것 (0.4.3~0.4.8)
+- 공통 코드: 음악 배경화면의 장면(글래스, 색, 카드, 픽셀), 바탕(검정, 흰색), 노래 이름(크게, 카드, 없음)을 고를 수 있습니다. 화면 쪽 코드는 `apps/desktop-ui/src/look`에 있습니다.
+- `PlatformAdapter`에 `make_way`가 생겼습니다. 기본은 아무 일도 하지 않습니다. `Track.year`는 Windows에서 비어 있습니다.
+- Mac의 Slide Over에서 고친 문제들입니다. `over_win.rs`에도 같은 것이 있는지 5번에서 확인하세요.
+  - 불러낸 직후에 넣으면 앱이 스스로 다시 나타난다.
+  - 넣은 창의 앱을 OS가 앞으로 가져올 때, 부르지 않았는데 저절로 나온다.
+  - 넣은 뒤 키보드가 원래 쓰던 앱으로 돌아가지 않는다.
+  - 다른 창이나 이 앱의 설정 창을 가볍게 누르면 테두리가 깜빡인다. 전체 화면 앱 위에서도 확인한다.
+- 앱이 대신 누른 단축키는 보조 키를 꼭 놓아야 합니다. Mac에서 Control이 눌린 채로 남은 적이 있습니다. `SendInput`으로 Win, Ctrl을 누르는 곳을 확인하세요.
+- 음량을 0으로 내리면 음소거도 켜지게 했습니다. Windows는 직접 확인해야 합니다.
+
 ## 규칙
 - `CLAUDE.md`가 최상위 규칙입니다. 특히 실제로 확인하지 않은 것을 됐다고 하지 않습니다.
 - 시험은 항상 `--demo`로 합니다. 따로 저장하므로 실제 기록을 건드리지 않습니다. 파일을 옮기거나 지우는 시험은 새로 만든 임시 폴더에서만 합니다.
 - PC를 쓰는 사람의 실제 파일, 창 내용, 계정은 시험에 쓰지 않습니다. 저장소에 올리는 사진과 로그에 이름, 경로, 창 제목이 보이지 않게 합니다.
 - `windows` 브랜치에서 일하고, 끝나면 `main`으로 Pull Request를 엽니다. `main`에 바로 올리지 않습니다.
 - `crates/platform-macos`는 고치지 않습니다. 공통 코드를 고쳤으면 PR에 적어 Mac에서 다시 시험하게 합니다.
+
+## 가져오기
+저장소는 비공개입니다. PC 주인이 GitHub에 직접 로그인합니다.
+
+```powershell
+winget install --id GitHub.cli
+gh auth login
+gh repo clone pity-planet/chak
+cd chak
+git switch -c windows
+```
 
 ## 준비
 필요한 것: Windows 11 x64, Git, Rust(rustup), Node.js 26, Visual Studio Build Tools의 C++ 작업. WebView2는 Windows 11에 들어 있습니다. 설치 전에 PC 주인에게 무엇을 설치하는지 말하고 허락받으세요.
@@ -43,7 +65,7 @@ cd apps\desktop-host; ..\desktop-ui\node_modules\.bin\tauri.cmd build --bundles 
 2. 앱이 켜지고, 알림 영역에 아이콘이 있고, 설정 창이 열리고 깨끗이 꺼진다.
 3. 단축키: 검색(Ctrl+Shift+Space), 옆 패널(Alt+Shift+P), 오늘(Alt+Shift+T), F1.
 4. 창 배치와 되돌리기. 배율이 125%, 150%일 때와 화면이 둘일 때 위치가 맞는다.
-5. **Slide Over**: 메모장으로 시험. 넣기, 꺼내기, 앱이 강제로 꺼진 뒤 창이 제자리로 돌아오는지.
+5. **Slide Over**: 메모장으로 시험. 넣기, 꺼내기, 앱이 강제로 꺼진 뒤 창이 제자리로 돌아오는지. 위 ‘최근에 바뀐 것’의 문제도 함께 본다.
 6. 음량과 밝기, 음악 표시와 조절, 스크린샷, 파일 변환, 복사 기록.
 7. 탐색기에서 Backspace로 휴지통 보내기: 임시 폴더의 시험용 파일로만.
 8. 트랙패드 제스처: 정밀 터치패드의 원시 입력(Raw Input, HID)으로 만들 수 있는지 조사하고, 만들기 전에 방법을 적어 둔다.

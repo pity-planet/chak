@@ -214,9 +214,9 @@ define_class!(
                 if on || (p.x - from.x).hypot(p.y - from.y) > 4.0 {
                     if !on {
                         self.ivars().pulls.set(Some((from, true)));
-                        through(NSEventType::LeftMouseDown, self.from_top(from), 1);
+                        through(NSEventType::LeftMouseDown, self.down_from_top(from), 1);
                     }
-                    through(NSEventType::LeftMouseDragged, self.from_top(p), 1);
+                    through(NSEventType::LeftMouseDragged, self.down_from_top(p), 1);
                 }
                 return;
             }
@@ -248,7 +248,7 @@ define_class!(
             let Some((x, from, handle)) = self.ivars().down.take() else { return };
             let p = self.convertPoint_fromView(e.locationInWindow(), None);
             if self.ivars().pulls.replace(None).is_some_and(|(_, on)| on) {
-                through(NSEventType::LeftMouseUp, self.from_top(p), 1);
+                through(NSEventType::LeftMouseUp, self.down_from_top(p), 1);
                 return;
             }
             if handle {
@@ -387,10 +387,11 @@ define_class!(
 );
 
 impl CardView {
-    /// Replaces the syllable being put together in the shown app by its newer form.
-    fn from_top(&self, p: NSPoint) -> (f64, f64) {
+    /// Counted from the upper left corner, as the shown app does.
+    fn down_from_top(&self, p: NSPoint) -> (f64, f64) {
         (p.x, self.bounds().size.height - p.y)
     }
+    /// Replaces the syllable being put together in the shown app by its newer form.
     fn compose(&self, text: &str, unfinished: bool) {
         #[cfg(feature = "probe")]
         eprintln!("written {} letters, unfinished {unfinished}", text.chars().count());
@@ -979,7 +980,7 @@ fn look_elsewhere(m: MainThreadMarker, on: bool) {
             let (x, y) = crate::push::point(m, p);
             let hit = crate::windows::under(x, y);
             let elsewhere = is_elsewhere(hit, TARGET.with(Cell::get), HOME.with(Cell::get), p);
-            DOWN.set(Some(p).filter(|_| elsewhere));
+            DOWN.set(elsewhere.then_some(p));
         } else if DOWN.take().is_some_and(|d| (d.x - p.x).hypot(d.y - p.y) < 4.0) {
             tell(CardEvent::Elsewhere);
         }

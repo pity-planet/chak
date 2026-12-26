@@ -107,7 +107,7 @@ impl Push {
             if !std::mem::take(&mut self.inside) {
                 return Told::Nothing;
             }
-            self.left = Some(at).filter(|_| !self.open);
+            self.left = (!self.open).then_some(at);
             self.far = away;
             self.open = false;
             return Told::Gone;

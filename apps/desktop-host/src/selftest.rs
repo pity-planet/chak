@@ -575,7 +575,8 @@ fn full_test(app: &tauri::AppHandle) -> bool {
         pause(100);
         log.push(json!({ "held before": held, "held": ol_platform_macos::actions::held() }));
         let home = stack::desktop_now();
-        let edge = mac.list_displays().ok().and_then(|d| d.into_iter().next()).map_or(1e9, |d| d.frame.x + d.frame.w - 3.0);
+        let edge =
+            mac.list_displays().ok().and_then(|d| d.into_iter().next()).map_or(1e9, |d| d.frame.x + d.frame.w - 3.0);
         let Some(big) = first(&host).filter(|w| !w.fullscreen) else {
             log.push(json!({ "stopped": "the host has no window of its own" }));
             return end(log);
@@ -605,7 +606,9 @@ fn full_test(app: &tauri::AppHandle) -> bool {
         };
         let toggle = || run("over.toggle", json!({}));
         let was = json!(ids.iter().map(|i| first(i).map(|w| w.bounds)).collect::<Vec<_>>());
-        log.push(json!({ "home": home, "host": big.bounds, "before": was, "grown": grow(true), "full": spaces::is_full() }));
+        log.push(
+            json!({ "home": home, "host": big.bounds, "before": was, "grown": grow(true), "full": spaces::is_full() }),
+        );
         log.push(json!({ "front at first": probe::front() == Some(host_pid) }));
         for id in &ids {
             let mut hands: Vec<Value> = Vec::new();
@@ -639,7 +642,10 @@ fn full_test(app: &tauri::AppHandle) -> bool {
                     let text = std::fs::read_to_string(&frames).unwrap_or_default();
                     let all: Vec<Value> = serde_json::from_str(&text).unwrap_or_default();
                     // Any of its windows: which one became the card is not said.
-                    (all.first().and_then(|w| w["presses"].as_i64()).unwrap_or(-1), all.iter().filter_map(|w| w["text"].as_str()).collect::<String>())
+                    (
+                        all.first().and_then(|w| w["presses"].as_i64()).unwrap_or(-1),
+                        all.iter().filter_map(|w| w["text"].as_str()).collect::<String>(),
+                    )
                 };
                 for n in 1..=rounds.max(2) {
                     let Some(b) = first(id).map(|w| w.bounds) else { break };
@@ -753,7 +759,10 @@ fn rim_test(app: &tauri::AppHandle) -> bool {
         let count = std::sync::atomic::AtomicU32::new(0);
         let run = |name: &str, args: Value| {
             let n = count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            crate::commands::run(&app, &format!("rim-{own}-{n}"), "local-ui", name, args).result.err().map(|e| e.message)
+            crate::commands::run(&app, &format!("rim-{own}-{n}"), "local-ui", name, args)
+                .result
+                .err()
+                .map(|e| e.message)
         };
         run("modules.set", json!({ "id": "window", "enabled": true }));
         // On the left, away from what the person may have at the right edge right now.
@@ -803,9 +812,10 @@ fn rim_test(app: &tauri::AppHandle) -> bool {
                     }
                     back();
                     let b = t.bounds;
-                    let place = [(b.x + 90.0, b.y + 12.0), (b.x + 30.0, b.y + b.h - 8.0), (b.x + 90.0, b.y + b.h / 2.0)]
-                        .into_iter()
-                        .find(|p| probe::owner_at(p.0, p.1) == mac.owner(&t.id).ok());
+                    let place =
+                        [(b.x + 90.0, b.y + 12.0), (b.x + 30.0, b.y + b.h - 8.0), (b.x + 90.0, b.y + b.h / 2.0)]
+                            .into_iter()
+                            .find(|p| probe::owner_at(p.0, p.1) == mac.owner(&t.id).ok());
                     match place {
                         Some(p) => drop(card::click(p.0, p.1, 1)),
                         None => drop(mac.activate_window(&t.id)),
@@ -822,7 +832,9 @@ fn rim_test(app: &tauri::AppHandle) -> bool {
                 let _ = w.set_position(tauri::LogicalPosition::new(170.0, 50.0));
             });
             pause(1500);
-            log.push(json!({ "round": round, "pressed": "our own window comes", "by hand": shown, "then": watch(4.0) }));
+            log.push(
+                json!({ "round": round, "pressed": "our own window comes", "by hand": shown, "then": watch(4.0) }),
+            );
             // Above the windows the person may have open.
             for n in 0..3 {
                 // Any place of it that nothing covers, away from the card.
@@ -840,9 +852,9 @@ fn rim_test(app: &tauri::AppHandle) -> bool {
             let _ = crate::shell::hide(&app);
             pause(500);
             // The bare desktop, if there is any to be seen.
-            let bare = (0..60).map(|i| (20.0 + f64::from(i % 10) * 60.0, 60.0 + f64::from(i / 10) * 110.0)).find(|p| {
-                probe::shown_at(p.0, p.1) == 0
-            });
+            let bare = (0..60)
+                .map(|i| (20.0 + f64::from(i % 10) * 60.0, 60.0 + f64::from(i / 10) * 110.0))
+                .find(|p| probe::shown_at(p.0, p.1) == 0);
             back();
             if let Some(p) = bare {
                 let _ = card::click(p.0, p.1, 1);

@@ -196,7 +196,7 @@ pub fn make_way(pid: i32) {
     let next = on_screen(true).into_iter().find(|(p, r)| *p != own && *p != pid && r.w > 60.0 && r.h > 60.0);
     let done = match next {
         Some((p, r)) => front(p, number_of(p, &r).unwrap_or(0)),
-        None => crate::finder::pid().and_then(|p| front_alone(p)),
+        None => crate::finder::pid().and_then(front_alone),
     };
     let start = std::time::Instant::now();
     while done.is_some() && is_front() && start.elapsed().as_millis() < 300 {

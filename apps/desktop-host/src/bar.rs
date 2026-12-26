@@ -125,7 +125,7 @@ fn conflict(keep: bool, side: dock::Side) -> bool {
 }
 fn load_prefs(raw: Option<String>) -> Prefs {
     let value = raw.and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
-    let legacy = value.as_ref().map_or(true, |v| v.get("keep").is_none());
+    let legacy = value.as_ref().is_none_or(|v| v.get("keep").is_none());
     let mut p: Prefs = value.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
     if legacy && !p.on {
         p.select(true);

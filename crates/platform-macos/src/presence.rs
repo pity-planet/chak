@@ -21,7 +21,8 @@ pub fn idle_seconds() -> f64 {
 
 /// Whether a mouse button went down in the last seconds.
 pub fn pressed_within(seconds: f64) -> bool {
-    CGEventSource::seconds_since_last_event_type(CGEventSourceStateID::HIDSystemState, CGEventType::LeftMouseDown) < seconds
+    CGEventSource::seconds_since_last_event_type(CGEventSourceStateID::HIDSystemState, CGEventType::LeftMouseDown)
+        < seconds
 }
 
 fn hear(center: &NSNotificationCenter, name: &NSNotificationName, tell: impl Fn() + 'static) {
