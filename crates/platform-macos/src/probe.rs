@@ -671,6 +671,12 @@ pub fn on_top(pid: i32, x: f64, y: f64) -> bool {
     crate::windows::on_screen(false).into_iter().find(|(_, r)| inside(r)).is_some_and(|(owner, _)| owner == pid)
 }
 
+/// How many ordinary windows lie at a point. None means the desktop.
+pub fn shown_at(x: f64, y: f64) -> usize {
+    let inside = |r: &ol_core::window::Rect| x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
+    crate::windows::on_screen(true).into_iter().filter(|(_, r)| inside(r)).count()
+}
+
 /// Whose window lies on top at a point, for finding out why a test could not press there.
 pub fn owner_at(x: f64, y: f64) -> Option<i32> {
     let inside = |r: &ol_core::window::Rect| x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;

@@ -259,7 +259,15 @@ pub fn lift(pid: i32, at: &Rect, keeper: i32, raise: impl Fn()) -> bool {
     up && on_top(pid, at)
 }
 
-/// The app that has the keyboard.
+/// The app that has the keyboard. That may be this program, with one of its ordinary windows; its panels take the keyboard
+/// while the app of the person keeps its place.
 pub fn keeper() -> Option<i32> {
-    crate::windows::front_pid(i32::try_from(std::process::id()).unwrap_or(-1))
+    let own = i32::try_from(std::process::id()).unwrap_or(-1);
+    // Which of our windows has the keys does not tell: that may be the handle of the card.
+    let active = crate::displays::on_main(|m| objc2_app_kit::NSApplication::sharedApplication(m).isActive());
+    let ours = active.unwrap_or(false) && on_screen(true).first().is_some_and(|(p, _)| *p == own);
+    if ours {
+        return Some(own);
+    }
+    crate::windows::front_pid(own)
 }

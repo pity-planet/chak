@@ -731,6 +731,132 @@ fn full_test(app: &tauri::AppHandle) -> bool {
     true
 }
 
+#[cfg(target_os = "macos")]
+fn on_main_window(app: &tauri::AppHandle, what: impl Fn(&tauri::WebviewWindow)) -> bool {
+    use tauri::Manager as _;
+    app.get_webview_window("main").map(|w| what(&w)).is_some()
+}
+
+/// `--rim-test <out> <card app> <apps…>`: the card is out as the window itself, and the person presses other windows. For
+/// some seconds after each press it is written down whenever the rim, the picture or the window on top changes.
+#[cfg(target_os = "macos")]
+fn rim_test(app: &tauri::AppHandle) -> bool {
+    use ol_core::PlatformAdapter as _;
+    use ol_platform_macos::{card, probe, stack};
+    let args: Vec<String> = std::env::args().skip_while(|a| a != "--rim-test").skip(1).collect();
+    let [out, id, others @ ..] = args.as_slice() else { return false };
+    let (app, out, id, others) = (app.clone(), out.clone(), id.clone(), others.to_vec());
+    std::thread::spawn(move || {
+        pause(900);
+        let own = std::process::id().cast_signed();
+        let mac = ol_platform_macos::MacAdapter::default();
+        let count = std::sync::atomic::AtomicU32::new(0);
+        let run = |name: &str, args: Value| {
+            let n = count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            crate::commands::run(&app, &format!("rim-{own}-{n}"), "local-ui", name, args).result.err().map(|e| e.message)
+        };
+        run("modules.set", json!({ "id": "window", "enabled": true }));
+        // On the left, away from what the person may have at the right edge right now.
+        run("slide.set", json!({ "edge": "left", "overLeaves": false }));
+        for o in std::iter::once(&id).chain(&others) {
+            for w in mac.windows_of(o).unwrap_or_default() {
+                let _ = mac.place_window(&w.id, Rect::new(150.0, 180.0, 480.0, 380.0));
+            }
+        }
+        let mut log = vec![json!({ "opened": run("over.open_app", json!({ "id": id })) })];
+        pause(2500);
+        let Some(w) = mac.windows_of(&id).ok().and_then(|l| l.into_iter().next()) else {
+            let _ = std::fs::write(&out, "[]");
+            return app.exit(0);
+        };
+        let pid = mac.owner(&w.id).unwrap_or(0);
+        let at = w.bounds;
+        let watch = |seconds: f64| {
+            let (start, mut last, mut rows) = (Instant::now(), None, Vec::new());
+            while start.elapsed().as_secs_f64() < seconds {
+                let mine = probe::shown(own);
+                // The rim reaches further up than the card; it fades in and out.
+                let rim = mine.iter().any(|(l, r, a)| *l == 3 && r.y < at.y - 20.0 && r.h > at.h && *a > 0.5);
+                let now = (rim, card::is_visible(), stack::on_top(pid, &at));
+                if last != Some(now) {
+                    rows.push(json!({ "ms": start.elapsed().as_millis(), "rim": now.0, "picture": now.1, "window on top": now.2 }));
+                    last = Some(now);
+                }
+                pause(12);
+            }
+            rows
+        };
+        log.push(json!({ "at rest": watch(1.5), "card": at }));
+        let back = || {
+            if !crate::over::is_out(&app) {
+                run("over.toggle", json!({}));
+                pause(1500);
+            }
+        };
+        // Each of the windows in turn, twice, at the left end of its title bar where nothing is pressed.
+        for round in 0..2 {
+            for o in &others {
+                for n in 0..mac.windows_of(o).map_or(0, |l| l.len()) {
+                    let Some(t) = mac.windows_of(o).ok().and_then(|l| l.into_iter().nth(n)) else { continue };
+                    if t.id == w.id {
+                        continue;
+                    }
+                    back();
+                    let b = t.bounds;
+                    let place = [(b.x + 90.0, b.y + 12.0), (b.x + 30.0, b.y + b.h - 8.0), (b.x + 90.0, b.y + b.h / 2.0)]
+                        .into_iter()
+                        .find(|p| probe::owner_at(p.0, p.1) == mac.owner(&t.id).ok());
+                    match place {
+                        Some(p) => drop(card::click(p.0, p.1, 1)),
+                        None => drop(mac.activate_window(&t.id)),
+                    }
+                    log.push(json!({ "round": round, "pressed": o, "window": n, "by hand": place.is_some(), "place": b, "then": watch(4.0) }));
+                }
+            }
+            back();
+            // Our own window, which is an ordinary one.
+            let _ = crate::shell::show(&app, None);
+            pause(1800);
+            let shown = on_main_window(&app, |w| {
+                let _ = w.set_size(tauri::LogicalSize::new(500.0, 560.0));
+                let _ = w.set_position(tauri::LogicalPosition::new(170.0, 50.0));
+            });
+            pause(1500);
+            log.push(json!({ "round": round, "pressed": "our own window comes", "by hand": shown, "then": watch(4.0) }));
+            // Above the windows the person may have open.
+            for n in 0..3 {
+                // Any place of it that nothing covers, away from the card.
+                let frame = probe::shown(own).into_iter().find(|(l, r, _)| *l == 0 && r.w > 300.0).map(|(_, r, _)| r);
+                let place = frame.and_then(|r| {
+                    (0..40)
+                        .map(|i| (r.x + r.w - 30.0 - f64::from(i % 8) * 40.0, r.y + 12.0 + f64::from(i / 8) * 9.0))
+                        .find(|p| p.0 > at.x + at.w + 20.0 && probe::owner_at(p.0, p.1) == Some(own))
+                });
+                if let Some(p) = place {
+                    let _ = card::click(p.0, p.1, 1);
+                }
+                log.push(json!({ "round": round, "pressed": "our own window", "window": n, "by hand": place.is_some(), "place": frame, "then": watch(3.0), "ours in front": probe::front() == Some(own) }));
+            }
+            let _ = crate::shell::hide(&app);
+            pause(500);
+            // The bare desktop, if there is any to be seen.
+            let bare = (0..60).map(|i| (20.0 + f64::from(i % 10) * 60.0, 60.0 + f64::from(i / 10) * 110.0)).find(|p| {
+                probe::shown_at(p.0, p.1) == 0
+            });
+            back();
+            if let Some(p) = bare {
+                let _ = card::click(p.0, p.1, 1);
+                log.push(json!({ "round": round, "pressed": "desktop", "then": watch(4.0) }));
+            }
+        }
+        crate::over::release_all(&app);
+        pause(1200);
+        let _ = std::fs::write(&out, format!("{:#}\n", json!(log)));
+        app.exit(0);
+    });
+    true
+}
+
 /// `--ghost-apps <out> <rounds> <apps…>`: the same with apps the person has named. Only places and numbers of windows are
 /// looked at, never what is in them.
 #[cfg(target_os = "macos")]
@@ -6418,7 +6544,7 @@ pub fn start(app: &tauri::AppHandle, os: Arc<dyn PlatformAdapter>) -> bool {
     #[cfg(target_os = "macos")]
     draw_below_the_lock(app);
     #[cfg(target_os = "macos")]
-    if desk_test(app) || full_test(app) || ghost_apps(app) || ghost_test(app, &os) {
+    if desk_test(app) || rim_test(app) || full_test(app) || ghost_apps(app) || ghost_test(app, &os) {
         return true;
     }
     #[cfg(target_os = "macos")]

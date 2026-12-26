@@ -912,29 +912,47 @@ fn watch_clicks(m: MainThreadMarker) {
             t.get() < 4
         });
     };
-    let block = RcBlock::new(move |e: std::ptr::NonNull<NSEvent>| {
-        // SAFETY: valid for the call.
-        if unsafe { e.as_ref() }.r#type() == NSEventType::LeftMouseDown {
+    let pressed = move |down: bool| {
+        if down {
             look(|m| {
-                let Some(home) = HOME.with(Cell::get) else { return };
-                let (panel, _, picture) = card(m);
-                renew(&picture, from_appkit(home, m));
-                whole(true);
-                panel.orderFrontRegardless();
-                PRESSED.set(true);
+                stand_in(m);
+                // A tap may be over before the covering is noticed. Nobody would tell afterwards.
+                if NSEvent::pressedMouseButtons() == 0 {
+                    tell(CardEvent::Below);
+                } else {
+                    PRESSED.set(true);
+                }
             });
         } else if PRESSED.replace(false) {
             tell(CardEvent::Below);
         } else {
             look(|_| tell(CardEvent::Below));
         }
+    };
+    // SAFETY: valid for the call.
+    let is_down = |e: std::ptr::NonNull<NSEvent>| unsafe { e.as_ref() }.r#type() == NSEventType::LeftMouseDown;
+    let block = RcBlock::new(move |e| pressed(is_down(e)));
+    // The windows of this program are ordinary ones as well, and presses on them are only told in another way.
+    let ours = RcBlock::new(move |e: std::ptr::NonNull<NSEvent>| {
+        pressed(is_down(e));
+        e.as_ptr()
     });
     let mask = NSEventMask::LeftMouseDown | NSEventMask::LeftMouseUp;
     CLICKS.with_borrow_mut(|c| {
         if c.is_empty() {
             c.extend(NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &block));
+            // SAFETY: the block hands every event back as it is.
+            c.extend(unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &ours) });
         }
     });
+}
+/// The picture takes the place of the window at once, before anybody sees that it was covered.
+fn stand_in(m: MainThreadMarker) {
+    let Some(home) = HOME.with(Cell::get) else { return };
+    let (panel, _, picture) = card(m);
+    renew(&picture, from_appkit(home, m));
+    whole(true);
+    panel.orderFrontRegardless();
 }
 
 /// Notices a click on anything else as long as the card is out. Only where it was: a press that pulls something along
@@ -1009,7 +1027,8 @@ fn rim(m: MainThreadMarker) {
             let now = RIMMED.with_borrow(|r| {
                 r.as_ref().map(|r| {
                     let now = r.look(m);
-                    r.show(now == Seen::Whole, 0.1);
+                    // Covered by another app it is put on top again right away, so the rim need not go for that.
+                    r.show(matches!(now, Seen::Whole | Seen::Below), 0.1);
                     now
                 })
             });
@@ -1020,7 +1039,8 @@ fn rim(m: MainThreadMarker) {
             }
             let held = NSEvent::pressedMouseButtons() != 0;
             below.set(if now == Some(Seen::Below) && !held { below.get() + 1 } else { 0 });
-            if below.get() == 2 {
+            if below.get() == 1 {
+                stand_in(m);
                 tell(CardEvent::Below);
             }
             if now.is_none() {

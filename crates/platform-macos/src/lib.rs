@@ -17,7 +17,7 @@ mod net;
 mod presence;
 pub mod stack;
 pub use apps::parents;
-pub use presence::{watch_access, watch_accessibility};
+pub use presence::{pressed_within, watch_access, watch_accessibility};
 pub mod dock;
 pub mod dock_system;
 pub mod drag;
@@ -194,7 +194,8 @@ impl PlatformAdapter for MacAdapter {
             Some(keeper) if keeper != pid => stack::lift(pid, &w.bounds, keeper, || {
                 let _ = self.windows.raise(id);
             }),
-            _ => self.windows.raise(id).is_ok(),
+            // Asking is not enough: only what is really on top counts.
+            _ => self.windows.raise(id).is_ok() && stack::on_top(pid, &w.bounds),
         }
     }
     fn everywhere(&self, pid: i32, on: bool) -> bool {

@@ -226,7 +226,11 @@ fn stay_on_top(app: &AppHandle, over: &Over, i: &Item) {
     let often = {
         // An app that insists on being first must not make the two change places for ever.
         let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
-        last.retain(|t| t.elapsed() < Duration::from_secs(2));
+        // Who presses around a lot is no such app.
+        if ol_platform_macos::pressed_within(1.0) {
+            last.clear();
+        }
+        last.retain(|t| t.elapsed() < Duration::from_secs(8));
         last.push(Instant::now());
         last.len() > 5
     };

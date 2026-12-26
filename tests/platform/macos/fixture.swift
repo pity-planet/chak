@@ -13,7 +13,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_: Notification) {
         for (title, rect, minWidth) in [("Free", NSRect(x: 160, y: 220, width: 520, height: 380), 120.0),
-                                        ("Wide", NSRect(x: 420, y: 140, width: 760, height: 420), 700.0)] {
+                                        ("Wide", NSRect(x: 420, y: 140, width: 760, height: 420), CommandLine.arguments.contains("--slim") ? 300.0 : 700.0)] {
             let w = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             w.title = title
             w.isReleasedWhenClosed = false
