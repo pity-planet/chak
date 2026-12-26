@@ -187,7 +187,13 @@ fn hide_real(over: &Over, i: &Item, hidden: bool) -> AppResult<()> {
     }
     // The app stays in front although its window is gone; give the keyboard back to what the user sees, or the next
     // letters would go to another document of the same app.
-    os.yield_front(i.pid)
+    let done = os.yield_front(i.pid);
+    // When macOS brings the app to the front later, it gives the keys to its main window: not to the one nobody sees.
+    let others = os.windows_of(&i.app_id).unwrap_or_default();
+    if let Some(w) = others.iter().find(|w| w.id != i.window && !w.minimized && !w.fullscreen) {
+        let _ = os.make_main(&w.id);
+    }
+    done
 }
 
 /// Lets the real window take over at the card's place. Quietly stays with the card when macOS refuses, or when the
@@ -257,8 +263,10 @@ fn picture(app: &AppHandle, i: &Item) -> AppResult<()> {
 /// Brings the card of an app in. `keyboard` says whether the person asked for it or only came by.
 fn bring_in(app: &AppHandle, slot: u32, keyboard: bool) -> AppResult<()> {
     let over = of(app);
+    tell(&format!("bring in {slot}"));
     let one = over.alone();
     let r = come(app, &over, slot, keyboard);
+    tell(&format!("brought in {slot}"));
     let Err(e) = r else { return r.and_then(|soft| soft.map_or(Ok(()), Err)) };
     // Nothing may stay hidden or tucked away because of this.
     let gone = over.item(slot).is_ok_and(|i| is_closed(&over, &i));
@@ -314,7 +322,9 @@ fn come(app: &AppHandle, over: &Arc<Over>, slot: u32, keyboard: bool) -> AppResu
     // Out of sight while it is resized, so it does not jump across the screen. Before that it is written down where it
     // goes: if everything ends here, the next start finds it by its size.
     service.note_place(slot, wanted)?;
+    tell("before hiding");
     hide_real(over, &i, true)?;
+    tell("hidden");
     let parked = waiting_place(over).filter(|_| over.item(slot).is_ok_and(|i| i.parked.is_some()));
     let mut at = if let Some((x, y)) = parked {
         // Sized while out of sight; it moves here only once the card covers the place.
@@ -349,7 +359,9 @@ fn come(app: &AppHandle, over: &Arc<Over>, slot: u32, keyboard: bool) -> AppResu
         // Keys go to the app's main window, which need not be this one.
         let _ = os.make_main(&i.window);
     }
+    tell("before the card");
     card::slide_in(apart && keyboard, reduce(app))?;
+    tell("card in");
     hide_real(over, &i, false)?;
     // The window server lists it a moment after it reappears.
     let until = Instant::now() + Duration::from_millis(700);
@@ -446,6 +458,9 @@ fn put_away(app: &AppHandle, over: &Arc<Over>, i: &Item, reduce: bool) -> AppRes
     }
     let hidden = hide_real(over, i, true);
     let gone = card::slide_out(reduce);
+    // The first card that takes the keyboard brings this whole program to the front with it, although its panel asks for
+    // the opposite. The keyboard belongs to what is seen now.
+    let _ = over.app.platform.yield_front(i32::try_from(std::process::id()).unwrap_or(-1));
     over.app.platform.everywhere(i.pid, false);
     card::blind()?;
     over.announce();
@@ -599,9 +614,34 @@ fn on_event(app: &AppHandle, e: CardEvent) {
     }
 }
 
+/// For the tests: what happened when, and who was in front.
+fn tell(_what: &str) {
+    #[cfg(all(feature = "selftest", target_os = "macos"))]
+    {
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        let at = START.get_or_init(Instant::now).elapsed().as_millis();
+        eprintln!("{at} {_what} (front {:?})", ol_platform_macos::probe::front());
+    }
+}
+
+/// When another desktop came last.
+static CAME: Mutex<Option<Instant>> = Mutex::new(None);
+/// Another desktop has come just now. Told apart from `desktop_changed`, which may have to wait for its turn.
+pub fn desktop_came() {
+    *CAME.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+}
+/// On a new desktop macOS gives the front to one of the apps there by itself, a moment before or after it says that the
+/// desktop is there. Who clicks an app that lives on another desktop has it in front well before that.
+fn by_itself(front: Instant) -> bool {
+    std::thread::sleep(Duration::from_millis(200).saturating_sub(front.elapsed()));
+    let came = *CAME.lock().unwrap_or_else(PoisonError::into_inner);
+    came.is_some_and(|t| t > front || front - t < Duration::from_millis(1500))
+}
+
 /// Another app came to the front.
 pub fn front_changed(app: &AppHandle, pid: i32) {
     let over = of(app);
+    tell(&format!("front changed to {pid}"));
     let own = i32::try_from(std::process::id()).unwrap_or(-1);
     if pid == own || !over.has_apps() {
         return;
@@ -675,6 +715,7 @@ fn settle_here(app: &AppHandle, over: &Over, i: &Item) {
 
 /// Another desktop came to the front, by a swipe, a key or an app that went full screen.
 pub fn desktop_changed(app: &AppHandle) {
+    tell("desktop changed");
     let over = of(app);
     if !over.state().shown {
         return;
@@ -691,14 +732,18 @@ pub fn desktop_changed(app: &AppHandle) {
 }
 
 /// A window that waits past the edge can be chosen in its own app, from a menu or a list. Nobody may type into something
-/// unseen, so it comes back as the card. Watched only while that app is in front.
+/// unseen, so it comes back as the card. Watched only while that app is in front. When nobody chose it, the keyboard
+/// goes to what can be seen instead.
 fn call_back(app: &AppHandle, pid: i32, slot: u32) {
     static WATCHED: AtomicBool = AtomicBool::new(false);
     if WATCHED.swap(true, Ordering::SeqCst) {
         return;
     }
-    let (app, over) = (app.clone(), of(app));
+    let (app, over, front) = (app.clone(), of(app), Instant::now());
     std::thread::spawn(move || {
+        if by_itself(front) {
+            leave_waiting(&over, pid, slot);
+        }
         let chosen = loop {
             let Ok(i) = over.item(slot) else { break false };
             let front = over.app.platform.foreground_window().ok().flatten();
@@ -712,9 +757,28 @@ fn call_back(app: &AppHandle, pid: i32, slot: u32) {
         };
         WATCHED.store(false, Ordering::SeqCst);
         if chosen {
+            tell("called back");
             log(bring_in(&app, slot, true));
         }
     });
+}
+
+/// macOS brought an app to the front whose window waits past the edge: the keys go to another app.
+fn leave_waiting(over: &Over, pid: i32, slot: u32) {
+    let os = &over.app.platform;
+    // It says which window has the keys only a moment after it has come.
+    for _ in 0..6 {
+        let Ok(i) = over.item(slot) else { return };
+        let front = os.foreground_window().ok().flatten();
+        if i.parked.is_none() || front.as_ref().is_some_and(|f| f.app_id != i.app_id) {
+            return;
+        }
+        if front.is_some_and(|f| f.id == i.window) {
+            tell("came by itself");
+            log(os.yield_front(pid));
+        }
+        std::thread::sleep(Duration::from_millis(80));
+    }
 }
 
 /// The window that has left full screen. Usually it is the same one. Some apps make a new one for that, and then it has

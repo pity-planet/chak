@@ -78,7 +78,32 @@ fn shortcut(code: u16, flags: CGEventFlags) -> AppResult<()> {
         CGEvent::set_integer_value_field(Some(&e), CGEventField::EventSourceUserData, crate::keys_media::OURS);
         CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&e));
     }
+    let_go();
     Ok(())
+}
+/// After a shortcut that nobody pressed macOS goes on believing that Control or Command is held, until the person presses
+/// one of them. Made-up keys would be shortcuts by then, and clicks might open menus. So it is told that they are up.
+pub(crate) fn let_go() {
+    use objc2_core_graphics::CGEventType;
+    // Control and Command, left and right.
+    for code in [59, 62, 55, 54] {
+        let Some(e) = CGEvent::new_keyboard_event(None, code, false) else { return };
+        CGEvent::set_type(Some(&e), CGEventType::FlagsChanged);
+        CGEvent::set_flags(Some(&e), CGEventFlags::empty());
+        CGEvent::set_integer_value_field(Some(&e), CGEventField::EventSourceUserData, crate::keys_media::OURS);
+        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&e));
+    }
+}
+/// Whether macOS believes that Control or Command is held.
+#[cfg(feature = "probe")]
+pub fn held() -> u64 {
+    use objc2_core_graphics::{CGEventSource, CGEventSourceStateID};
+    let now = CGEventSource::flags_state(CGEventSourceStateID::HIDSystemState);
+    (now & (CGEventFlags::MaskControl | CGEventFlags::MaskCommand)).bits()
+}
+#[cfg(feature = "probe")]
+pub fn free() {
+    let_go();
 }
 pub fn spotlight() -> AppResult<()> {
     shortcut(49, CGEventFlags::MaskCommand)

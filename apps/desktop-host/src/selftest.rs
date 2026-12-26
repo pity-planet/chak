@@ -533,6 +533,204 @@ fn desk_test(app: &tauri::AppHandle) -> bool {
     true
 }
 
+/// `--full-test <out> <rounds> <host app> <folder of the fixtures or -> <apps…>`: the card over the full screen of another
+/// app, called, sent away, taken to the desktop and back, and while the other app grows and shrinks. The fixture is also
+/// pressed and written into; in any other app only places and numbers of windows are looked at.
+#[cfg(target_os = "macos")]
+fn full_test(app: &tauri::AppHandle) -> bool {
+    use ol_core::PlatformAdapter as _;
+    use ol_platform_macos::{card, probe, spaces, stack};
+    let args: Vec<String> = std::env::args().skip_while(|a| a != "--full-test").skip(1).collect();
+    let [out, rounds, host, frames, ids @ ..] = args.as_slice() else { return false };
+    let (app, out, host, frames, ids) = (app.clone(), out.clone(), host.clone(), frames.clone(), ids.to_vec());
+    let rounds: usize = rounds.parse().unwrap_or(1);
+    std::thread::spawn(move || {
+        pause(900);
+        let own = std::process::id().cast_signed();
+        let mac = ol_platform_macos::MacAdapter::default();
+        let count = std::sync::atomic::AtomicU32::new(0);
+        let run = |name: &str, args: Value| {
+            let n = count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            crate::commands::run(&app, &format!("full-{own}-{n}"), "local-ui", name, args)
+                .result
+                .err()
+                .map(|e| e.message)
+        };
+        let first = |id: &str| mac.windows_of(id).ok().and_then(|l| l.into_iter().next());
+        let seen = |pid: i32| {
+            probe::shown(pid)
+                .iter()
+                .filter(|(l, r, a)| (0..25).contains(l) && *a > 0.02 && r.w > 60.0 && r.h > 60.0)
+                .map(|(l, r, _)| json!([l, r.x, r.y, r.w, r.h]))
+                .collect::<Vec<_>>()
+        };
+        let mut log: Vec<Value> = Vec::new();
+        let end = |log: Vec<Value>| {
+            let _ = std::fs::write(&out, format!("{:#}\n", json!(log)));
+            app.exit(0);
+        };
+        run("modules.set", json!({ "id": "window", "enabled": true }));
+        let held = ol_platform_macos::actions::held();
+        ol_platform_macos::actions::free();
+        pause(100);
+        log.push(json!({ "held before": held, "held": ol_platform_macos::actions::held() }));
+        let home = stack::desktop_now();
+        let edge = mac.list_displays().ok().and_then(|d| d.into_iter().next()).map_or(1e9, |d| d.frame.x + d.frame.w - 3.0);
+        let Some(big) = first(&host).filter(|w| !w.fullscreen) else {
+            log.push(json!({ "stopped": "the host has no window of its own" }));
+            return end(log);
+        };
+        let host_pid = mac.owner(&big.id).unwrap_or(0);
+        let grow = |on: bool| {
+            let _ = mac.activate_window(&big.id);
+            pause(400);
+            let r = mac.set_full_screen(&big.id, on);
+            let start = Instant::now();
+            while spaces::is_full() != on && start.elapsed() < Duration::from_secs(6) {
+                pause(100);
+            }
+            pause(1500);
+            r.err().map(|e| e.message)
+        };
+        let to = |full: bool| {
+            // The full screen lies to the right of the desktop it came from.
+            let start = Instant::now();
+            let mut wrong = None;
+            while spaces::is_full() != full && start.elapsed() < Duration::from_secs(8) {
+                wrong = spaces::step(full).err().map(|e| e.message);
+                pause(1300);
+            }
+            pause(500);
+            wrong.filter(|_| spaces::is_full() != full)
+        };
+        let toggle = || run("over.toggle", json!({}));
+        let was = json!(ids.iter().map(|i| first(i).map(|w| w.bounds)).collect::<Vec<_>>());
+        log.push(json!({ "home": home, "host": big.bounds, "before": was, "grown": grow(true), "full": spaces::is_full() }));
+        log.push(json!({ "front at first": probe::front() == Some(host_pid) }));
+        for id in &ids {
+            let mut hands: Vec<Value> = Vec::new();
+            let mut drawn = card::FRAMES.load(std::sync::atomic::Ordering::Relaxed);
+            let mut chosen: Option<String> = None;
+            let mut look = |what: &str, wants_out: bool, wants_full: bool, wrong: Option<String>| {
+                // The one that became the card: another window of the app may be the first one later.
+                chosen = chosen.take().or_else(|| first(id).map(|w| w.id));
+                let w = chosen.as_ref().and_then(|c| mac.window(c).ok());
+                let pid = w.as_ref().and_then(|w| mac.owner(&w.id).ok()).unwrap_or(0);
+                let (at, here) = w.as_ref().map_or((None, false), |w| (Some(w.bounds), mac.is_here(&w.id)));
+                let on_top = at.and_then(|b| probe::owner_at(b.x + b.w / 2.0, b.y + b.h / 2.0));
+                let now = card::FRAMES.load(std::sync::atomic::Ordering::Relaxed);
+                log.push(json!({
+                    "app": id, "what": what, "wants out": wants_out, "wants full": wants_full, "wrong": wrong,
+                    "out": crate::over::is_out(&app), "full": spaces::is_full(), "at home": stack::desktop_now() == home,
+                    "picture": card::is_visible(), "new frames": now - drawn, "here": here,
+                    "top": if on_top == Some(own) { "ours" } else if on_top == Some(pid) { "app" } else { "other" },
+                    "has keys": card::has_keys(), "above": at.is_some_and(|b| stack::on_top(pid, &b)),
+                    "front": match probe::front() { Some(p) if p == pid => "app", Some(p) if p == host_pid => "host", Some(p) if p == own => "ours", _ => "other" },
+                    "windows": seen(pid).into_iter().filter(|w| at.is_some_and(|b| w[1] == b.x && w[2] == b.y) && at.is_some_and(|b| b.x < edge)).collect::<Vec<_>>(), "own": seen(own), "at": at,
+                }));
+                drawn = now;
+            };
+            let e = run("over.open_app", json!({ "id": id }));
+            pause(2200);
+            look("put in over full screen", true, true, e);
+            if frames != "-" {
+                let frames = format!("{frames}/{}.json", id.split('.').nth(3).unwrap_or_default());
+                let witness = || {
+                    let text = std::fs::read_to_string(&frames).unwrap_or_default();
+                    let all: Vec<Value> = serde_json::from_str(&text).unwrap_or_default();
+                    // Any of its windows: which one became the card is not said.
+                    (all.first().and_then(|w| w["presses"].as_i64()).unwrap_or(-1), all.iter().filter_map(|w| w["text"].as_str()).collect::<String>())
+                };
+                for n in 1..=rounds.max(2) {
+                    let Some(b) = first(id).map(|w| w.bounds) else { break };
+                    let before = witness();
+                    let _ = card::click(b.x + 80.0, b.y + b.h - 76.0, 1);
+                    pause(700);
+                    let after = witness();
+                    let _ = card::click(b.x + 100.0, b.y + b.h - 122.0, 1);
+                    pause(600);
+                    // Only while the card has the keys: nothing may be written into the app below.
+                    let ours = card::has_keys();
+                    probe::type_text("a1", &card::has_keys);
+                    pause(600);
+                    hands.push(json!({ "pressed": after.0 - before.0, "listens": ours, "typed": witness().1, "wants typed": "a1".repeat(n), "still full": spaces::is_full() }));
+                }
+                look("after pressing and writing", true, true, None);
+            }
+            for _ in 0..rounds {
+                for stay in [1300, 420, 120] {
+                    let e = toggle();
+                    pause(1300);
+                    look("put away in full screen", false, true, e);
+                    let e = toggle();
+                    pause(stay);
+                    if stay > 1000 {
+                        look("called in full screen", true, true, e);
+                    }
+                }
+                pause(1500);
+                look("called in a hurry", true, true, None);
+                let e = to(false);
+                look("to the desktop with it", true, false, e);
+                let e = to(true);
+                look("back into full screen with it", true, true, e);
+                let e = toggle();
+                pause(1300);
+                look("put away before going", false, true, e);
+                let e = to(false);
+                look("to the desktop without it", false, false, e);
+                let e = toggle();
+                pause(1500);
+                look("called on the desktop", true, false, e);
+                let e = toggle();
+                pause(1300);
+                look("put away on the desktop", false, false, e);
+                let e = to(true);
+                look("into full screen without it", false, true, e);
+                let e = toggle();
+                pause(1500);
+                look("called again there", true, true, e);
+                let e = grow(false);
+                look("the other app got small", true, false, e);
+                let e = grow(true);
+                look("the other app got large", true, true, e);
+            }
+            if rounds == 0 {
+                let e = to(false);
+                look("to the desktop with it", true, false, e);
+                let e = to(true);
+                look("back into full screen with it", true, true, e);
+            }
+            let e = toggle();
+            pause(1300);
+            look("put away at the end", false, true, e);
+            log.append(&mut hands);
+        }
+        // From one app of the stack to the next.
+        if ids.len() > 1 {
+            let e = toggle();
+            pause(1500);
+            for _ in 0..ids.len() {
+                let e = run("over.next", json!({}));
+                pause(1700);
+                log.push(json!({ "next": e, "out": crate::over::is_out(&app), "picture": card::is_visible(), "full": spaces::is_full(), "which": run_list(&app) }));
+            }
+            let _ = e;
+        }
+        // Let go of while in full screen, which is how it ends when the program is quit there.
+        crate::over::release_all(&app);
+        pause(1500);
+        let left = seen(own);
+        let still = spaces::is_full();
+        let shrunk = grow(false);
+        pause(800);
+        log.push(json!({ "released": true, "held": ol_platform_macos::actions::held(), "own": left, "stayed full": still, "shrunk": shrunk, "host": first(&host).map(|w| w.bounds),
+            "after": ids.iter().map(|i| first(i).map(|w| w.bounds)).collect::<Vec<_>>(), "at home": stack::desktop_now() == home }));
+        end(log);
+    });
+    true
+}
+
 /// `--ghost-apps <out> <rounds> <apps…>`: the same with apps the person has named. Only places and numbers of windows are
 /// looked at, never what is in them.
 #[cfg(target_os = "macos")]
@@ -6220,7 +6418,7 @@ pub fn start(app: &tauri::AppHandle, os: Arc<dyn PlatformAdapter>) -> bool {
     #[cfg(target_os = "macos")]
     draw_below_the_lock(app);
     #[cfg(target_os = "macos")]
-    if desk_test(app) || ghost_apps(app) || ghost_test(app, &os) {
+    if desk_test(app) || full_test(app) || ghost_apps(app) || ghost_test(app, &os) {
         return true;
     }
     #[cfg(target_os = "macos")]

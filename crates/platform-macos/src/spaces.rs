@@ -93,6 +93,7 @@ pub fn step(forward: bool) -> AppResult<()> {
         );
         CGEvent::post(CGEventTapLocation::HIDEventTap, Some(e));
     }
+    crate::actions::let_go();
     let switched = rx.recv_timeout(Duration::from_millis(1500)).is_ok();
     on_main(move |_| {
         let observer = observer;

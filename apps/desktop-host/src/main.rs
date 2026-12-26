@@ -102,6 +102,7 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
         {
             let app = handle.clone();
             ol_platform_macos::spaces::watch(move || {
+                over::desktop_came();
                 let app = app.clone();
                 std::thread::spawn(move || {
                     bar::desktop_changed(&app);

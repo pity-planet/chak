@@ -71,6 +71,10 @@ struct Frame(CFRetained<IOSurfaceRef>);
 // SAFETY: an IOSurface is a cross-process, thread-safe buffer; only ownership moves to the main thread.
 unsafe impl Send for Frame {}
 
+/// How many pictures have been put on the card since the start.
+#[cfg(feature = "probe")]
+pub static FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 struct FeedState {
     turn: u64,
     listener: CardListener,
@@ -99,6 +103,8 @@ define_class!(
                 DispatchQueue::main().exec_async(move || {
                     let frame = frame;
                     if TURN.with(Cell::get) == turn {
+                        #[cfg(feature = "probe")]
+                        FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         paint(&frame.0);
                     }
                 });
@@ -289,6 +295,8 @@ define_class!(
         }
         #[unsafe(method(keyDown:))]
         fn key_down(&self, e: &NSEvent) {
+            #[cfg(feature = "probe")]
+            eprintln!("key {} to {}, modifiers {:?}", e.keyCode(), TARGET.with(Cell::get), e.modifierFlags());
             let plain = !e.modifierFlags().intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Control);
             if plain {
                 // Syllables are put together here: an app in the background would only get loose letters.
@@ -384,6 +392,8 @@ impl CardView {
         (p.x, self.bounds().size.height - p.y)
     }
     fn compose(&self, text: &str, unfinished: bool) {
+        #[cfg(feature = "probe")]
+        eprintln!("written {} letters, unfinished {unfinished}", text.chars().count());
         let old = self.ivars().marked.replace(if unfinished { text.to_owned() } else { String::new() });
         let same = old.chars().zip(text.chars()).take_while(|(a, b)| a == b).count();
         let pid = TARGET.with(Cell::get);
@@ -1299,6 +1309,12 @@ pub fn remove() -> AppResult<()> {
 pub fn is_visible() -> bool {
     on_main(|_| CARD.with_borrow(|c| c.as_ref().is_some_and(|c| c.panel.isVisible()) && !STRIP.with(Cell::get)))
         .unwrap_or(false)
+}
+
+/// Whether the card has the keyboard. It takes it without its program coming to the front.
+#[cfg(feature = "probe")]
+pub fn has_keys() -> bool {
+    on_main(|_| CARD.with_borrow(|c| c.as_ref().is_some_and(|c| c.panel.isKeyWindow()))).unwrap_or(false)
 }
 
 /// A real click at a point of the screen, for repeating the press that brought the window forward.
