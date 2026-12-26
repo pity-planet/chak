@@ -36,9 +36,12 @@ pub struct FileId {
 }
 
 pub fn app() -> Option<Element> {
+    pid().map(Element::app)
+}
+pub(crate) fn pid() -> Option<i32> {
     let id = NSString::from_str("com.apple.finder");
     let list = NSRunningApplication::runningApplicationsWithBundleIdentifier(&id);
-    list.firstObject().map(|a| Element::app(a.processIdentifier()))
+    list.firstObject().map(|a| a.processIdentifier())
 }
 
 /// The file a list item stands for. Finder hands out file-reference URLs, which are resolved here.

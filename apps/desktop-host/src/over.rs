@@ -174,6 +174,7 @@ fn hide_real(over: &Over, i: &Item, hidden: bool) -> AppResult<()> {
     // Not knowing counts as several: hiding the app could take other documents along.
     let one = os.windows_of(&i.app_id).is_ok_and(|l| !ol_platform_macos::has_several(&i.app_id, l.len()));
     if one {
+        os.make_way(i.pid);
         return os.hide_app(&i.window, true);
     }
     let w = os.window(&i.window)?;

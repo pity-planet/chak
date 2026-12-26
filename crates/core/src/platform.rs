@@ -176,6 +176,9 @@ pub trait PlatformAdapter: Send + Sync {
     fn yield_front(&self, _pid: i32) -> AppResult<()> {
         Ok(())
     }
+    /// Before this app is hidden: hands the front to an app on the desktop that is seen. Otherwise the system picks the one
+    /// used before, and takes the person to its desktop.
+    fn make_way(&self, _pid: i32) {}
     /// Windows of one app, on every desktop as far as the system tells.
     fn windows_of(&self, _app_id: &str) -> AppResult<Vec<WindowInfo>> {
         missing()

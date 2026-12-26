@@ -167,13 +167,29 @@ pub fn read() -> AppResult<Audio> {
     state(device()?)
 }
 
+/// What has to happen to the mute along with a new level: `None` leaves it alone. The lowest level of an output can still
+/// be heard, so nought is silent only together with the mute, and up from there it is audible again. Somebody who has
+/// muted a level above that keeps the silence.
+fn mute_with(before: Option<f64>, muted: Option<bool>, to: f64) -> Option<bool> {
+    match (to <= 0.0, muted?) {
+        (true, false) => Some(true),
+        (false, true) if before.is_some_and(|b| b <= 0.0) => Some(false),
+        _ => None,
+    }
+}
+
 pub fn set_level(level: f64) -> AppResult<Audio> {
     if !level.is_finite() {
         return Err(AppError::invalid("음량 값이 올바르지 않습니다."));
     }
     let id = device()?;
+    let (before, to) = (state(id)?, level.clamp(0.0, 1.0));
     // SAFETY: Float32 property.
-    unsafe { set(id, &MAIN_VOLUME, level.clamp(0.0, 1.0) as f32)? };
+    unsafe { set(id, &MAIN_VOLUME, to as f32)? };
+    if let Some(on) = mute_with(before.level, before.muted, to) {
+        // SAFETY: UInt32 property.
+        unsafe { set(id, &MUTE, u32::from(on))? };
+    }
     state(id)
 }
 
@@ -188,12 +204,37 @@ pub fn set_muted(muted: bool) -> AppResult<Audio> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn nought_is_silent_and_a_mute_of_ones_own_stays() {
+        assert_eq!(mute_with(Some(0.1), Some(false), 0.0), Some(true));
+        assert_eq!(mute_with(Some(0.0), Some(false), 0.0), Some(true));
+        assert_eq!(mute_with(Some(0.0), Some(true), 0.06), Some(false));
+        assert_eq!(mute_with(Some(0.0), Some(true), 0.0), None);
+        assert_eq!(mute_with(Some(0.5), Some(true), 0.4), None);
+        assert_eq!(mute_with(Some(0.5), Some(false), 0.4), None);
+        // An output without a mute has none to set.
+        assert_eq!(mute_with(Some(0.5), None, 0.0), None);
+    }
+
+    /// Real device, and only where it stands at nought already: then nothing can be heard of this.
+    #[test]
+    #[ignore = "changes the mute of the output"]
+    fn nought_mutes_the_real_output() {
+        let before = read().unwrap();
+        assert!(before.level.is_some_and(|l| l <= 0.0), "only at nought: {before:?}");
+        assert_eq!(set_level(0.0).unwrap().muted, Some(true));
+    }
+
     /// Real device. Only touches the level while the output is muted anyway, and puts it back.
     #[test]
     fn level_round_trip_on_a_muted_device() {
         let Ok(before) = read() else { return };
         assert!(!before.device.is_empty());
         let (Some(level), Some(true)) = (before.level, before.muted) else { return };
+        // Up from nought it would be heard.
+        if level <= 0.0 {
+            return;
+        }
         let target = if level > 0.5 { 0.25 } else { 0.75 };
         let changed = set_level(target).unwrap();
         let back = set_level(level).unwrap();

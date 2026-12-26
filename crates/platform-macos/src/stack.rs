@@ -90,6 +90,26 @@ fn spaces_of(d: &Desktops, number: u32) -> Vec<u64> {
 pub(crate) fn on_a_desktop(number: u32) -> bool {
     desktops().is_none_or(|d| !spaces_of(d, number).is_empty())
 }
+/// For tests: the desktop that is seen now, and the desktops an app has windows on.
+#[cfg(feature = "probe")]
+pub fn desktop_now() -> u64 {
+    type Active = unsafe extern "C" fn(i32) -> u64;
+    let Some(d) = desktops() else { return 0 };
+    // SAFETY: a plain look-up in a library that is loaded, and a question with a number for its answer.
+    unsafe {
+        let sky = dlopen(c"/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight".as_ptr(), 2);
+        let f = dlsym(sky, c"SLSGetActiveSpace".as_ptr());
+        if f.is_null() {
+            return 0;
+        }
+        std::mem::transmute::<*mut c_void, Active>(f)((d.me)())
+    }
+}
+#[cfg(feature = "probe")]
+pub fn desktops_of(pid: i32) -> Vec<Vec<u64>> {
+    let Some(d) = desktops() else { return Vec::new() };
+    numbers_of(pid).into_iter().map(|n| spaces_of(d, n)).filter(|s| !s.is_empty()).collect()
+}
 /// Apps that are on all desktops because of us, with the desktop they came from.
 static GUESTS: Mutex<Option<HashMap<i32, u64>>> = Mutex::new(None);
 
@@ -160,6 +180,36 @@ fn front(pid: i32, number: u32) -> Option<()> {
     let mut psn = Psn::default();
     // SAFETY: a live process number.
     unsafe { ((api.psn)(pid, &mut psn) == 0 && (api.front)(&mut psn, number, 0x200) == 0).then_some(()) }
+}
+
+/// Before an app is hidden: whoever has a window on the desktop that is seen comes to the front, and on an empty one the
+/// Finder, without any of its windows. When macOS chooses by itself it takes the app that was used before, wherever that is,
+/// and the person along with it.
+pub fn make_way(pid: i32) {
+    use objc2_app_kit::NSWorkspace;
+    let is_front =
+        || NSWorkspace::sharedWorkspace().frontmostApplication().is_some_and(|a| a.processIdentifier() == pid);
+    if !is_front() {
+        return;
+    }
+    let own = i32::try_from(std::process::id()).unwrap_or(-1);
+    let next = on_screen(true).into_iter().find(|(p, r)| *p != own && *p != pid && r.w > 60.0 && r.h > 60.0);
+    let done = match next {
+        Some((p, r)) => front(p, number_of(p, &r).unwrap_or(0)),
+        None => crate::finder::pid().and_then(|p| front_alone(p)),
+    };
+    let start = std::time::Instant::now();
+    while done.is_some() && is_front() && start.elapsed().as_millis() < 300 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+/// The app gets the keyboard, and its windows stay where they are.
+fn front_alone(pid: i32) -> Option<()> {
+    const NO_WINDOWS: u32 = 0x400;
+    let api = api()?;
+    let mut psn = Psn::default();
+    // SAFETY: a live process number.
+    unsafe { ((api.psn)(pid, &mut psn) == 0 && (api.front)(&mut psn, 0, NO_WINDOWS) == 0).then_some(()) }
 }
 
 /// Some apps, and macOS on every desktop but the first, hang small windows of their own into the title bar of a window.

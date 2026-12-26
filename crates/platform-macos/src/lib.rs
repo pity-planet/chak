@@ -315,6 +315,9 @@ impl PlatformAdapter for MacAdapter {
     fn shift_window(&self, id: &str, x: f64, y: f64) -> AppResult<()> {
         self.windows.shift(id, x, y)
     }
+    fn make_way(&self, pid: i32) {
+        stack::make_way(pid);
+    }
     fn yield_front(&self, pid: i32) -> AppResult<()> {
         windows::yield_front(pid)
     }

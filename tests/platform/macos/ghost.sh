@@ -14,7 +14,8 @@ finish_demo 100 r.json >/dev/null
 python3 -I - "$t/r.json" <<'PY'
 import json, sys
 rows = json.load(open(sys.argv[1]))
-own = lambda r: sorted(tuple(round(v) for v in w[:5]) for w in r["own"])
+# 메뉴 막대의 아이콘(25)은 옆 아이콘이 바뀌면 조금씩 옮겨지므로 세지 않는다.
+own = lambda r: sorted(tuple(round(v) for v in w[:5]) for w in r["own"] if not (w[0] == 25 and w[2] == 0))
 bad = 0
 rest = own(rows[1])
 for r in rows[1:]:

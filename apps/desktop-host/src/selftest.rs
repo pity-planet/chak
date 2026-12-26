@@ -413,6 +413,126 @@ fn over_test(app: &tauri::AppHandle, os: &Arc<dyn PlatformAdapter>) -> bool {
     });
     true
 }
+/// `--desk-test <out> <rounds> <apps…>`: the card while the person goes from desktop to desktop. Needs two of them. After
+/// every step it is written down whether the window is there and on top, what else can be seen, and which desktop it is.
+#[cfg(target_os = "macos")]
+fn desk_test(app: &tauri::AppHandle) -> bool {
+    use ol_core::PlatformAdapter as _;
+    use ol_platform_macos::{probe::shown, spaces, stack};
+    let args: Vec<String> = std::env::args().skip_while(|a| a != "--desk-test").skip(1).collect();
+    let [out, rounds, ids @ ..] = args.as_slice() else { return false };
+    let (app, out, ids) = (app.clone(), out.clone(), ids.to_vec());
+    let rounds: usize = rounds.parse().unwrap_or(1);
+    std::thread::spawn(move || {
+        pause(900);
+        let own = std::process::id().cast_signed();
+        let mac = ol_platform_macos::MacAdapter::default();
+        let count = std::sync::atomic::AtomicU32::new(0);
+        let run = |name: &str, args: Value| {
+            let n = count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            crate::commands::run(&app, &format!("desk-{own}-{n}"), "local-ui", name, args)
+                .result
+                .err()
+                .map(|e| e.message)
+        };
+        let first = |id: &str| mac.windows_of(id).ok().and_then(|l| l.into_iter().next());
+        let seen = |pid: i32| {
+            shown(pid)
+                .iter()
+                .filter(|(l, r, a)| (0..25).contains(l) && *a > 0.02 && r.w > 60.0 && r.h > 60.0)
+                .map(|(l, r, _)| json!([l, r.x, r.y, r.w, r.h]))
+                .collect::<Vec<_>>()
+        };
+        run("modules.set", json!({ "id": "window", "enabled": true }));
+        let home = stack::desktop_now();
+        let mut log = vec![json!({ "home": home })];
+        // A program of ours with a window on the other desktop, so that somebody is there already.
+        let there = std::env::var("OL_THERE").ok().and_then(|dir| {
+            spaces::step(true).ok()?;
+            pause(1200);
+            let child = std::process::Command::new(format!("{dir}/fixture"))
+                .args([&format!("{dir}/frames.json"), "--demo", "--single"])
+                .spawn()
+                .ok();
+            pause(1800);
+            let _ = spaces::step(false);
+            pause(1500);
+            child
+        });
+        for id in &ids {
+            let wrong = run("over.open_app", json!({ "id": id }));
+            pause(1700);
+            let Some(pid) = first(id).and_then(|w| mac.owner(&w.id).ok()) else {
+                log.push(json!({ "app": id, "wrong": wrong, "what": "no window" }));
+                continue;
+            };
+            let mut look = |what: &str, wants_out: bool, wants_home: bool, wrong: Option<String>| {
+                let w = first(id);
+                let here = w.as_ref().is_some_and(|w| mac.is_here(&w.id));
+                log.push(json!({
+                    "app": id, "what": what, "wants out": wants_out, "wants home": wants_home, "wrong": wrong,
+                    "out": crate::over::is_out(&app), "here": here,
+                    "top": w.is_some_and(|w| stack::on_top(pid, &w.bounds)), "picture": ol_platform_macos::card::is_visible(),
+                    "at home": stack::desktop_now() == home, "front": ol_platform_macos::probe::front() == Some(pid), "windows": seen(pid), "own": seen(own), "lies on": stack::desktops_of(pid),
+                }));
+            };
+            let step = |forward: bool| spaces::step(forward).err().map(|e| e.message);
+            look("put in", true, true, wrong);
+            for _ in 0..rounds {
+                let e = step(true);
+                pause(1700);
+                look("went on with it", true, false, e);
+                let e = run("over.toggle", json!({}));
+                pause(1300);
+                look("put away there", false, false, e);
+                let e = run("over.toggle", json!({}));
+                pause(1500);
+                look("called there", true, false, e);
+                let e = step(false);
+                pause(1700);
+                look("came back with it", true, true, e);
+                let e = run("over.toggle", json!({}));
+                pause(1300);
+                look("put away at home", false, true, e);
+                let e = step(true);
+                pause(1700);
+                look("went on without it", false, false, e);
+                let e = run("over.toggle", json!({}));
+                pause(1500);
+                look("called on the other", true, false, e);
+                // There and back before anything has settled, and put away in the middle of it.
+                let e = step(false);
+                pause(250);
+                let f = run("over.toggle", json!({}));
+                pause(1900);
+                look("put away while going back", false, true, e.or(f));
+                let e = run("over.toggle", json!({}));
+                pause(1500);
+                look("called at home", true, true, e);
+            }
+            let e = run("over.toggle", json!({}));
+            pause(1300);
+            look("put away at the end", false, true, e);
+        }
+        crate::over::release_all(&app);
+        pause(1200);
+        while stack::desktop_now() != home && spaces::step(false).is_ok() {
+            pause(1500);
+        }
+        for id in &ids {
+            let pid = first(id).and_then(|w| mac.owner(&w.id).ok()).unwrap_or(0);
+            log.push(json!({ "released": id, "at": first(id).map(|w| w.bounds), "lies on": stack::desktops_of(pid) }));
+        }
+        if let Some(mut c) = there {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        let _ = std::fs::write(&out, format!("{:#}\n", json!(log)));
+        app.exit(0);
+    });
+    true
+}
+
 /// `--ghost-apps <out> <rounds> <apps…>`: the same with apps the person has named. Only places and numbers of windows are
 /// looked at, never what is in them.
 #[cfg(target_os = "macos")]
@@ -6100,7 +6220,7 @@ pub fn start(app: &tauri::AppHandle, os: Arc<dyn PlatformAdapter>) -> bool {
     #[cfg(target_os = "macos")]
     draw_below_the_lock(app);
     #[cfg(target_os = "macos")]
-    if ghost_apps(app) || ghost_test(app, &os) {
+    if desk_test(app) || ghost_apps(app) || ghost_test(app, &os) {
         return true;
     }
     #[cfg(target_os = "macos")]
