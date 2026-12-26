@@ -20,7 +20,9 @@
   });
   type Change = Parameters<typeof call<"ambient.set">>[1];
   const set = (c: Change) => act(async () => { await call("ambient.set", c); });
-  const SCENES: [AmbientState["prefs"]["scene"], string][] = [["glass", "글래스"], ["cards", "카드"], ["pixels", "픽셀"]];
+  const SCENES: [AmbientState["prefs"]["scene"], string][] = [["color", "색"], ["glass", "글래스"], ["cards", "카드"], ["pixels", "픽셀"]];
+  const GROUNDS: [AmbientState["prefs"]["ground"], string][] = [["dark", "검정"], ["light", "흰색"]];
+  const WORDS: [AmbientState["prefs"]["words"], string][] = [["large", "크게"], ["card", "카드"], ["none", "없음"]];
   const DETAILS: [AmbientState["prefs"]["detail"], string][] = [["coarse", "굵게"], ["medium", "보통"], ["fine", "촘촘하게"]];
   const FRAMES: [AmbientState["prefs"]["framing"], string][] = [["wide", "작게"], ["medium", "보통"], ["close", "크게"]];
   const SEASONS: [AmbientState["prefs"]["season"], string][] = [["none", "없음"], ["spring", "봄"], ["summer", "여름"], ["autumn", "가을"], ["winter", "겨울"], ["auto", "자동"]];
@@ -54,9 +56,11 @@
   <div class="headline"><h2>음악 배경화면</h2><span class="grow"></span><Switch checked={s.prefs.on} label="음악 배경화면" onchange={(on) => set({ on })} /></div>
   <div class="scenes" role="radiogroup" aria-label="배경화면 종류">{#each SCENES as [id, name] (id)}{const one = $derived(shown(id))}<button type="button" role="radio" aria-checked={s.prefs.scene === id} aria-label={name} onclick={() => set({ scene: id })}><span class="face">{#if one}<Tune s={one} still />{/if}</span><small>{name}</small></button>{/each}</div>
   <div class="group">
+    <div class="row"><span class="grow">바탕{#if s.prefs.scene === "glass"}<span class="note" id="ground-why">글래스는 검은 바탕만 있습니다</span>{/if}</span><div class="seg" role="radiogroup" aria-label="바탕" aria-describedby={s.prefs.scene === "glass" ? "ground-why" : undefined}>{#each GROUNDS as [id, name] (id)}<button type="button" role="radio" disabled={s.prefs.scene === "glass"} aria-checked={s.prefs.scene === "glass" ? id === "dark" : s.prefs.ground === id} onclick={() => set({ ground: id })}>{name}</button>{/each}</div></div>
+    <div class="row"><span class="grow">노래 이름</span><div class="seg" role="radiogroup" aria-label="노래 이름">{#each WORDS as [id, name] (id)}<button type="button" role="radio" aria-checked={s.prefs.words === id} onclick={() => set({ words: id })}>{name}</button>{/each}</div></div>
     <div class="row"><span class="grow">재생 중에만 표시</span><Switch checked={s.prefs.onlyPlaying} label="재생 중에만 표시" onchange={(onlyPlaying) => set({ onlyPlaying })} /></div>
     <div class="row"><span class="grow">음악 소리에 맞춰 움직이기<span class="note" id="sound-why">{s.soundMissing ?? (s.prefs.sound && s.soundSilent ? "소리가 전달되지 않습니다. 시스템 설정 > 개인정보 보호 및 보안 > 화면 및 시스템 오디오 녹음에서 허용하세요." : "음악 앱의 소리 크기만 확인합니다. 녹음하거나 저장하지 않습니다.")}</span></span><Switch checked={s.prefs.sound} disabled={!!s.soundMissing} label="음악 소리에 맞춰 움직이기" describedby="sound-why" onchange={(sound) => set({ sound })} /></div>
-    <div class="row"><span class="grow">앨범 이미지 크기</span><div class="seg" role="radiogroup" aria-label="앨범 이미지 크기">{#each FRAMES as [id, name] (id)}<button type="button" role="radio" aria-checked={s.prefs.framing === id} onclick={() => set({ framing: id })}>{name}</button>{/each}</div></div>
+    {#if s.prefs.scene !== "color"}<div class="row"><span class="grow">앨범 이미지 크기</span><div class="seg" role="radiogroup" aria-label="앨범 이미지 크기">{#each FRAMES as [id, name] (id)}<button type="button" role="radio" aria-checked={s.prefs.framing === id} onclick={() => set({ framing: id })}>{name}</button>{/each}</div></div>{/if}
     {#if s.prefs.scene === "pixels"}<div class="row"><span class="grow">앨범 픽셀</span><div class="seg" role="radiogroup" aria-label="앨범 픽셀">{#each DETAILS as [id, name] (id)}<button type="button" role="radio" aria-checked={s.prefs.detail === id} onclick={() => set({ detail: id })}>{name}</button>{/each}</div></div>{/if}
     <label class="row"><span class="grow">계절 효과</span><select class="btn" value={s.prefs.season} onchange={(e) => set({ season: e.currentTarget.value as AmbientState["prefs"]["season"] })}>{#each SEASONS as [id, name] (id)}<option value={id}>{name}</option>{/each}</select></label>
     <div class="row"><span class="grow">배경에 넣을 사진</span>
@@ -69,7 +73,7 @@
 <style>
   .grow { flex: 1; }
   .headline { display: flex; align-items: center; gap: 10px; margin: 22px 0 10px; } .headline h2 { margin: 0; }
-  .scenes { display: grid; margin-bottom: 14px; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .scenes { display: grid; margin-bottom: 14px; grid-template-columns: repeat(4, 1fr); gap: 10px; }
   .scenes button { display: grid; gap: 6px; padding: 0; border: 0; background: none; color: inherit; text-align: center; }
   .face { position: relative; aspect-ratio: 1.42; overflow: hidden; border-radius: 16px; } .face::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--selected); border-radius: 16px; opacity: 0; transition: opacity 160ms; } .scenes [aria-checked="true"] .face::after { opacity: 1; }
   small { font-size: 12px; } .scenes [aria-checked="true"] small { font-weight: 650; }

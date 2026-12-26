@@ -336,11 +336,15 @@ export type SelectionContext =
 export interface Link { id: string; label: string; url: string; path?: string }
 
 export type PlayerId = "apple_music" | "spotify" | "system";
-export interface Track { state: "playing" | "paused" | "stopped"; title: string; artist: string; album: string; seconds: number | null; position: number | null }
+export interface Track { state: "playing" | "paused" | "stopped"; title: string; artist: string; album: string; year: number | null; seconds: number | null; position: number | null }
 export interface AmbientState {
   prefs: {
     on: boolean;
-    scene: "glass" | "cards" | "pixels";
+    scene: "glass" | "color" | "cards" | "pixels";
+    /** What it stands on; the glass is always dark. */
+    ground: "dark" | "light";
+    /** How the song is named: large on the screen, small in the card of the buttons, or not at all. */
+    words: "large" | "card" | "none";
     framing: "wide" | "medium" | "close";
     display: string | null;
     onlyPlaying: boolean;

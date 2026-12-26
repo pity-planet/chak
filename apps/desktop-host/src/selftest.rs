@@ -2909,13 +2909,14 @@ fn over_test(_: &tauri::AppHandle, _: &Arc<dyn PlatformAdapter>) -> bool {
     false
 }
 
-/// `--rest-test <today|timer|dock|dock-timer|scene|closed|let-go> <cover>`: brings one state about and leaves it alone, so that
+/// `--rest-test <today|timer|dock|dock-timer|scene|closed|let-go> <cover> [selector of parts to leave out]`: brings one state about and leaves it alone, so that
 /// what it costs to do nothing can be measured from outside (scripts/perf_rest.py).
 #[cfg(target_os = "macos")]
 fn rest_test(app: &tauri::AppHandle) -> bool {
     use tauri::Manager;
-    let args: Vec<String> = std::env::args().skip_while(|a| a != "--rest-test").skip(1).take(2).collect();
-    let [state, cover] = args.as_slice() else { return false };
+    let args: Vec<String> = std::env::args().skip_while(|a| a != "--rest-test").skip(1).take(3).collect();
+    let [state, cover, without @ ..] = args.as_slice() else { return false };
+    let without = without.first().cloned().unwrap_or_default();
     let (app, state, cover) = (app.clone(), state.clone(), std::path::PathBuf::from(cover));
     std::thread::spawn(move || {
         pause(900);
@@ -2941,6 +2942,12 @@ fn rest_test(app: &tauri::AppHandle) -> bool {
         );
         if state == "scene" {
             ambient.pose_song(&cover);
+            pause(1500);
+            let _ = ol_platform_macos::on_main(ol_platform_macos::backdrop::forward);
+            // What parts of it cost: they are taken out of the page before it is measured.
+            if let Some(w) = app.get_webview_window("ambient").filter(|_| !without.is_empty()) {
+                let _ = w.eval(format!("document.querySelectorAll({}).forEach((e) => e.remove())", json!(without)));
+            }
         }
         let bar = state.starts_with("dock");
         run(
@@ -4711,6 +4718,17 @@ fn gallery(app: &tauri::AppHandle) -> bool {
                 pause(750);
                 picture(probe::window_of(pid), &format!("scene-{scene}-{framing}-{detail}"));
             }
+            for (scene, ground) in
+                [("color", "dark"), ("color", "light"), ("cards", "light"), ("pixels", "light"), ("glass", "light")]
+            {
+                for words in ["large", "card", "none"] {
+                    let set = json!({ "scene": scene, "ground": ground, "words": words, "framing": "medium", "detail": "fine" });
+                    run("ambient.set", set);
+                    pause(700);
+                    picture(probe::window_of(pid), &format!("scene-{scene}-on-{ground}-{words}"));
+                }
+            }
+            run("ambient.set", json!({ "ground": "dark", "words": "large" }));
             // The figure of the song under a pointer that is made up, pulled, and as the next song comes.
             run("ambient.set", json!({ "scene": "glass", "framing": "medium" }));
             pause(700);
@@ -4749,6 +4767,11 @@ fn gallery(app: &tauri::AppHandle) -> bool {
             for (n, ms) in [(1, 60), (2, 170), (3, 600)] {
                 pause(ms);
                 picture(probe::window_of(pid), &format!("scene-clock-next-{n}"));
+            }
+            for scene in ["cards", "color", "pixels"] {
+                run("ambient.set", json!({ "scene": scene, "framing": "medium" }));
+                pause(900);
+                picture(probe::window_of(pid), &format!("scene-{scene}-long"));
             }
             run("ambient.set", json!({ "on": false }));
         }

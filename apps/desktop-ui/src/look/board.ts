@@ -70,17 +70,16 @@ export class Board {
   }
 }
 
-/** How a dot is lit: how large it is, how bright, and how much it glows. `x` is its place from left to right in columns.
+/** How a dot is lit: how large it is, and how bright. `x` is its place from left to right in columns.
     `edge` is where the light has come to there, `loud` the sound under it, `beat` the beat, `near` how close the pointer
     is, from 0 to 1. */
-export function shine(x: number, edge: number, loud: number, beat: number, near: number): { r: number; a: number; glow: number } {
+export function shine(x: number, edge: number, loud: number, beat: number, near: number): { r: number; a: number } {
   const filled = Math.min(1, Math.max(0, edge - x + 0.5));
   // The foremost dots are the hottest, and a beat runs back from them.
   const head = Math.exp(-((edge - x) ** 2) / 7) * (edge > 0 ? 1 : 0);
   return {
     r: 0.35 + filled * (0.035 + 0.075 * loud) + head * (0.03 + 0.06 * beat) + near * 0.09,
-    a: 0.3 + 0.62 * filled + 0.08 * head + 0.16 * near * (1 - filled),
-    glow: filled * (0.2 + 0.3 * loud + 0.2 * beat) + head * (0.5 + 0.3 * beat) + near * 0.25,
+    a: 0.38 + 0.54 * filled + 0.08 * head + 0.16 * near * (1 - filled),
   };
 }
 

@@ -28,14 +28,30 @@ macro_rules! choice {
     };
 }
 choice!(Scene {
-    /// The light of the app behind fluted glass. Earlier versions had rooms, then spreading colours instead.
+    /// The light of the app behind fluted glass. The first versions had rooms instead.
     #[default]
-    #[serde(alias = "glow", alias = "day_studio", alias = "night_studio", alias = "record_focus")]
+    #[serde(alias = "day_studio", alias = "night_studio", alias = "record_focus")]
     Glass,
+    /// Nothing but the colours of the cover, spread over the whole desktop.
+    #[serde(alias = "glow")]
+    Color,
     /// Covers as a fan of cards over a wheel.
     Cards,
     /// The cover in rounded squares.
     Pixels
+});
+choice!(Words {
+    /// How the song is named: written large on the screen, small in the card of the buttons, or not at all.
+    #[default]
+    Large,
+    Card,
+    None
+});
+choice!(Ground {
+    /// What the scene stands on. The glass is always dark.
+    #[default]
+    Dark,
+    Light
 });
 choice!(Framing {
     Wide,
@@ -65,6 +81,8 @@ choice!(Season {
 pub struct Prefs {
     pub on: bool,
     pub scene: Scene,
+    pub ground: Ground,
+    pub words: Words,
     pub framing: Framing,
     /// `None` means the primary display.
     pub display: Option<String>,
@@ -84,6 +102,8 @@ impl Default for Prefs {
         Self {
             on: false,
             scene: Scene::default(),
+            ground: Ground::default(),
+            words: Words::default(),
             framing: Framing::default(),
             display: None,
             only_playing: false,
@@ -304,9 +324,15 @@ impl Ambient {
         let again = self.current().is_some();
         let track = Track {
             state: PlayState::Playing,
-            title: if again { "다음 노래" } else { "가상의 노래" }.into(),
+            title: if again {
+                "오래 기다린 끝에 만난 제목이 아주 긴 노래 (Live)"
+            } else {
+                "가상의 노래"
+            }
+            .into(),
             artist: "시험용 밴드".into(),
             album: "없는 앨범".into(),
+            year: Some(if again { 2026 } else { 1998 }),
             seconds: Some(if again { 725.0 } else { 214.0 }),
             position: Some(if again { 2.0 } else { 83.0 }),
             key: String::new(),
@@ -346,7 +372,7 @@ impl Ambient {
         json!({
             "prefs": {
                 "on": prefs.on, "scene": prefs.scene, "framing": prefs.framing, "display": prefs.display,
-                "onlyPlaying": prefs.only_playing, "detail": prefs.detail, "season": prefs.season,
+                "onlyPlaying": prefs.only_playing, "detail": prefs.detail, "ground": prefs.ground, "words": prefs.words, "season": prefs.season,
                 "connected": prefs.connected, "hasPhoto": prefs.photo.is_some(),
                 "sound": prefs.sound, "history": prefs.history,
             },
@@ -407,8 +433,11 @@ impl Ambient {
             if !other && old.is_some_and(|o| less(&o.track) == less(&track) && !moved(o)) {
                 return;
             }
-            if unplaced && !other {
-                track.position = old.and_then(|o| o.track().position);
+            if !other {
+                track.year = track.year.or(old.and_then(|o| o.track.year));
+                if unplaced {
+                    track.position = old.and_then(|o| o.track().position);
+                }
             }
             n.tracks.insert(slot(id), Known { id, track: track.clone(), at: Instant::now() });
             n.current = Some(id);
@@ -438,6 +467,7 @@ impl Ambient {
         {
             let mut n = self.now();
             let Some(k) = n.tracks.get_mut(&slot(id)).filter(|k| same(&k.track, &t)) else { return };
+            k.track.year = t.year.or(k.track.year);
             (k.track.position, k.track.seconds, k.at) = (t.position, t.seconds.or(k.track.seconds), Instant::now());
         }
         self.announce();
@@ -1104,6 +1134,8 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             display: Option<String>,
             only_playing: Option<bool>,
             detail: Option<Detail>,
+            ground: Option<Ground>,
+            words: Option<Words>,
             season: Option<Season>,
             sound: Option<bool>,
             history: Option<bool>,
@@ -1119,6 +1151,8 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         p.framing = a.framing.unwrap_or(p.framing);
         p.only_playing = a.only_playing.unwrap_or(p.only_playing);
         p.detail = a.detail.unwrap_or(p.detail);
+        p.ground = a.ground.unwrap_or(p.ground);
+        p.words = a.words.unwrap_or(p.words);
         p.season = a.season.unwrap_or(p.season);
         p.sound = a.sound.unwrap_or(p.sound);
         p.history = a.history.unwrap_or(p.history);
@@ -1188,13 +1222,19 @@ mod tests {
         assert!(!p.on && p.connected.is_empty() && p.photo.is_none() && !p.sound);
     }
     #[test]
-    fn earlier_settings_stay_and_earlier_scenes_are_glass() {
-        for old in ["glow", "day_studio", "night_studio", "record_focus", "glass"] {
+    fn earlier_settings_stay_and_earlier_scenes_are_known() {
+        for (old, now) in [
+            ("glow", Scene::Color),
+            ("day_studio", Scene::Glass),
+            ("night_studio", Scene::Glass),
+            ("record_focus", Scene::Glass),
+            ("glass", Scene::Glass),
+        ] {
             let p: Prefs = serde_json::from_value(
                 json!({ "on": true, "scene": old, "lyrics": "wall", "connected": ["apple_music"] }),
             )
             .unwrap();
-            assert_eq!((p.scene, p.detail), (Scene::Glass, Detail::Fine));
+            assert_eq!((p.scene, p.detail, p.ground), (now, Detail::Fine, Ground::Dark));
             assert!(p.on && p.history && !p.sound && p.connected == [PlayerId::AppleMusic]);
         }
         assert_eq!(json!(Scene::Glass), "glass");

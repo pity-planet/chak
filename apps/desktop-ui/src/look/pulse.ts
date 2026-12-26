@@ -34,7 +34,7 @@ export class Pulse {
 }
 
 /** Pictures a second: enough for sound, and enough for light that only drifts. */
-export const QUICK = 30, SLOW = 12;
+export const QUICK = 30, SLOW = 6;
 
 /**
  * Calls `draw` until it is stopped, with the seconds since the last time and as often as `rate` says. In between nothing
@@ -49,7 +49,8 @@ export function run(draw: (seconds: number) => void, rate: () => number = () => 
     wait = window.setTimeout(() => (frame = requestAnimationFrame(turn)), Math.max(0, (Math.round(now / gap) + 1) * gap - now - 6));
   };
   const turn = (now: number) => {
-    draw(Math.min(0.1, Math.max(0, now - last) / 1000));
+    // After a pause it goes on from where it was, and does not catch up.
+    draw(Math.min(0.25, Math.max(0, now - last) / 1000));
     last = now;
     if (!stopped) next();
   };

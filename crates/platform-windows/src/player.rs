@@ -37,6 +37,7 @@ fn track(s: &Session) -> Result<Track> {
         title: props.Title()?.to_string_lossy(),
         artist: props.Artist()?.to_string_lossy(),
         album: props.AlbumTitle()?.to_string_lossy(),
+        year: None,
         seconds: time.as_ref().and_then(|t| t.EndTime().ok()).map(|v| v.duration as f64 / 1e7).filter(|s| *s > 0.),
         position: time.and_then(|t| t.Position().ok()).map(|v| v.duration as f64 / 1e7).filter(|s| *s >= 0.),
         key: String::new(),

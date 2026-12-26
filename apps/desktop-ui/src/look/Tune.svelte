@@ -14,27 +14,36 @@
   /** The playing song on black: the light of the app behind fluted glass, a fan of covers over a wheel, or the cover as lit
       squares. The words stand on one pane of frosted glass. */
   import type { AmbientState, Playlist } from "../lib/api";
-  import { look, PLAIN, SIDES, type Look } from "./cover";
+  import { look, PLAIN, SIDES, type Look, type Rgb } from "./cover";
   import { Glass, RIBS } from "./glass";
   import { css, type Name } from "./light";
   import Pix, { type Pic } from "./Pix.svelte";
   import { Pulse, run } from "./pulse";
   import { lit } from "./song";
   import SongClock from "./SongClock.svelte";
+  import { ACROSS, wash } from "./wash";
   let { s, covers = [], moving = false, position = null, exact = () => position, aim = null, held = false, still = false, pulse = new Pulse(), hands = null }: { s: AmbientState; covers?: string[]; moving?: boolean; position?: number | null; exact?: () => number | null; aim?: number | null; held?: boolean; still?: boolean; pulse?: Pulse; hands?: Hands | null } = $props();
   const scene = $derived(s.prefs.scene);
+  /** On white; the glass has no such side. */
+  const pale = $derived(s.prefs.ground === "light" && scene !== "glass");
+  const words = $derived(s.prefs.words);
+  /** The light of the app is only there where it is dark. */
+  const lamped = $derived(!pale && scene !== "color");
   const track = $derived(s.track && s.track.state !== "stopped" && s.track.title ? s.track : null);
   const share = $derived(track?.seconds && position !== null ? Math.min(1, position / track.seconds) : 0);
   let from = $state.raw<Look>(PLAIN);
   $effect(() => { const c = s.cover, side = SIDES[s.prefs.detail] ?? 56; if (!c) { from = PLAIN; return; } void look(c, side).then((l) => { if (s.cover === c) from = l; }, () => (from = PLAIN)); });
   const SEASONS: Record<string, Name> = { spring: "rose", summer: "teal", autumn: "ember", winter: "sky" };
   const side = $derived(SEASONS[s.tint] ?? null);
+  /** The season takes the place of the second colour. */
+  const TINTS: Record<string, Rgb> = { spring: [243, 166, 196], summer: [88, 201, 177], autumn: [224, 122, 49], winter: [158, 194, 240] };
+  const colours = $derived.by(() => { const t = TINTS[s.tint]; return t ? [from.colours[0] ?? t, t, ...from.colours.slice(2)] : from.colours; });
   const fan = $derived([...(s.cover ? [s.cover] : []), ...covers].slice(0, 5));
   /** Places beside the cover that no earlier cover fills yet get a card of light. */
   const bare = $derived(fan.length === 0 ? [0, 1, -1] : fan.length === 1 ? [1, -1] : fan.length === 2 ? [-1] : []);
 
   // ---- the moving pictures: the light, and the squares
-  let root = $state<HTMLElement>(), pane = $state<HTMLElement>(), squares = $state<HTMLCanvasElement>();
+  let root = $state<HTMLElement>(), pane = $state<HTMLElement>(), squares = $state<HTMLCanvasElement>(), wide = $state<HTMLCanvasElement>();
   let glass = $state.raw<Glass | null>(null);
   let size = $state({ w: 0, h: 0 }), box = $state({ w: 0, h: 0 });
   /** The ribs without the place of the pane, which is one smooth piece. */
@@ -55,6 +64,8 @@
   }
   function draw() {
     glass?.draw(pulse);
+    const paint = wide?.getContext("2d", { alpha: false });
+    if (paint) wash(paint, colours, pulse.phase, pulse.level, pale);
     const pen = squares?.getContext("2d");
     if (!pen) return;
     const n = from.side, image = pen.createImageData(n, n);
@@ -65,7 +76,7 @@
   $effect(() => {
     const g = glass;
     // What the picture is made of; the squares are drawn along with it.
-    void [squares, from, box.w, box.h, s.prefs.framing];
+    void [squares, wide, pale, from, colours, box.w, box.h, s.prefs.framing];
     if (g && size.w && size.h && root) {
       g.hues(from.hue, side);
       const r = root.getBoundingClientRect(), b = pane?.getBoundingClientRect(), round = size.h * 0.032;
@@ -89,8 +100,9 @@
   <span class={["key", id, { on, down: hands?.down === id, over: hands?.over === id }]} data-spot={id}><Pix {name} size={id === "play" ? 17 : 14} /></span>
 {/snippet}
 
-<div class={["tune", scene, s.prefs.framing, { moving, still, plain: !glass, framed: s.photo && s.prefs.hasPhoto && !still }]} style:--l1={css(from.hue, 0.16)} style:--l2={css(from.hue, 0.3)} style:--l3={css(from.hue, 0.46)} style:--l4={css(from.hue, 0.66)} style:--l5={css(from.hue, 0.93)} style:--ribs={RIBS} bind:this={root} bind:clientWidth={size.w} bind:clientHeight={size.h} aria-hidden="true">
-  <canvas class="lamp" {@attach lamp}></canvas>
+<div class={["tune", scene, s.prefs.framing, `words-${words}`, { moving, still, pale, plain: lamped && !glass, framed: s.photo && s.prefs.hasPhoto && !still }]} style:--l1={css(from.hue, 0.16)} style:--l2={css(from.hue, 0.3)} style:--l3={css(from.hue, 0.46)} style:--l4={css(from.hue, 0.66)} style:--l5={css(from.hue, 0.93)} style:--ribs={RIBS} bind:this={root} bind:clientWidth={size.w} bind:clientHeight={size.h} aria-hidden="true">
+  {#if lamped}<canvas class="lamp" {@attach lamp}></canvas>{/if}
+  {#if scene === "color"}<canvas class="lamp wash" width={ACROSS} height={Math.max(1, Math.round((ACROSS * size.h) / Math.max(1, size.w)))} bind:this={wide}></canvas>{/if}
   {#if scene === "glass"}<div class="ribs" style:clip-path={hole}></div>{/if}
   {#if scene === "cards"}
     <div class="disc"></div>
@@ -99,14 +111,17 @@
   {:else if scene === "pixels"}
     <canvas class={["squares", { tight: from.side > 40 }]} style:--cut={from.side} width={from.side} height={from.side} bind:this={squares}></canvas>
   {/if}
-  <div class="grain"></div>
+  {#if !pale}<div class="grain"></div>{/if}
 
-  <div class="pane" data-area bind:this={pane} bind:clientWidth={box.w} bind:clientHeight={box.h}>
-    <div class="song">
+  {#if words === "large" && track}
+    <div class="names"><b>{track.title}</b><b class="soft">{track.artist}</b>{#if track.album || track.year}<p><b>{track.album}</b>{#if track.year}<b>{track.year}</b>{/if}</p>{/if}</div>
+  {/if}
+  {#if words !== "none" && (words === "card" || hands)}<div class="pane" data-area bind:this={pane} bind:clientWidth={box.w} bind:clientHeight={box.h}>
+    {#if words === "card"}<div class="song">
       {#if scene === "glass" && s.cover}{#key s.cover}<img src={s.cover} alt="" />{/key}{/if}
       <p><b>{track?.title ?? "음악"}</b><small>{track?.artist ?? ""}</small></p>
-    </div>
-    {#if scene === "pixels"}<div class="ticks">{#each { length: 41 } as _, i (i)}<i class={{ hot: track && i <= Math.round(share * 40) }}></i>{/each}</div>
+    </div>{/if}
+    {#if words !== "card"}<!-- Only the buttons. -->{:else if scene === "pixels"}<div class="ticks">{#each { length: 41 } as _, i (i)}<i class={{ hot: track && i <= Math.round(share * 40) }}></i>{/each}</div>
     {:else if scene === "glass"}<div class="way"><i style:width={`${share * 100}%`}></i></div>{/if}
     {#if hands}
       <div class={["keys", { busy: hands.busy }]}>
@@ -118,7 +133,8 @@
       {#if hands.lists}<div class="lists" data-area>{#each hands.lists.slice(0, 8) as l (l.id)}<span class={{ down: hands.down === `list:${l.id}`, over: hands.over === `list:${l.id}` }} data-spot={`list:${l.id}`}>{l.name}</span>{:else}<span>플레이리스트가 없습니다</span>{/each}</div>{/if}
     {/if}
   </div>
-  {#if track?.seconds}<div class="total"><SongClock {track} {exact} {pulse} hue={from.hue} {moving} {still} today={s.today} {aim} {held} /></div>{/if}
+  {/if}
+  {#if track?.seconds && (scene !== "color" || words !== "none")}<div class="total"><SongClock {track} {exact} {pulse} {moving} {still} today={s.today} {aim} {held} {pale} /></div>{/if}
   {#if s.photo && s.prefs.hasPhoto && !still}<img class="photo" src={s.photo} alt="" />{/if}
 </div>
 
@@ -151,7 +167,7 @@
   .total { position: absolute; right: 7cqw; bottom: 11cqh; z-index: 4; --high: 15cqh; } .cards .total { right: 0; left: 0; bottom: 7cqh; display: grid; justify-items: center; --high: 9.5cqh; } .pixels .total { --high: 11.5cqh; bottom: 10cqh; } .wide .total { --high: 12cqh; } .wide.cards .total { --high: 9.5cqh; } .close.glass .total { --high: 18cqh; }
 
   .disc, .wheel { position: absolute; left: 50%; top: 69cqh; width: 72cqh; height: 72cqh; margin-left: -36cqh; border-radius: 50%; } .disc { background: linear-gradient(#0009, #000000d9 40%); box-shadow: inset 0 0 0 1px var(--edge), 0 -2cqh 6cqh #0007; }
-  .wheel svg { width: 100%; height: 100%; } line { stroke: #fff; stroke-width: 1; opacity: 0.55; } .wheel i { position: absolute; left: 50%; top: 0; width: 0.5cqh; height: 5.4cqh; margin-left: -0.25cqh; border-radius: 1cqh; background: #fff; box-shadow: 0 0 2cqh var(--l5); }
+  .wheel svg { width: 100%; height: 100%; will-change: transform; } line { stroke: #fff; stroke-width: 1; opacity: 0.55; } .wheel i { position: absolute; left: 50%; top: 0; width: 0.5cqh; height: 5.4cqh; margin-left: -0.25cqh; border-radius: 1cqh; background: #fff; box-shadow: 0 0 2cqh var(--l5); }
   .fan { position: absolute; left: 50%; top: 13cqh; width: 0; height: 40cqh; } .wide .fan { top: 17cqh; height: 33cqh; } .close .fan { top: 9cqh; height: 46cqh; }
   .card { position: absolute; left: 0; top: 0; height: 100%; aspect-ratio: 0.9; overflow: hidden; border-radius: 3.2cqh; background: radial-gradient(90% 70% at 50% 100%, var(--l5), var(--l4) 28%, var(--l3) 52%, var(--l1) 82%, #000); box-shadow: 0 3cqh 7cqh #000a; transform: translateX(calc(-50% + var(--n) * 88%)) rotate(calc(var(--n) * 13deg)) translateY(calc(max(var(--n), -1 * var(--n)) * 3cqh)); transition: transform 420ms cubic-bezier(0.2, 0.78, 0.2, 1); } .card img { width: 100%; height: 100%; } .card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--edge), inset 0 1px 0 #ffffff4d; }
 
@@ -162,5 +178,22 @@
   .wide .squares { --side: 52cqh; top: 15cqh; } .close .squares { --side: 70cqh; top: 6cqh; }
 
   .photo { position: absolute; right: 7cqw; top: 11cqh; z-index: 5; width: 20cqh; height: 20cqh; border-radius: 2.8cqh; box-shadow: 0 2cqh 5cqh #0009; } .cards .photo { right: 3cqw; top: auto; bottom: 12cqh; } .pixels .photo { right: auto; left: 7cqw; }
+  /* The song written large in the upper left, and its buttons alone below. */
+  .names { position: absolute; left: 7cqw; top: 11cqh; z-index: 11; max-width: 50cqw; text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; text-shadow: 0 0.4cqh 3cqh #00000059; } .names b { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; font-size: 8.6cqh; font-weight: 780; letter-spacing: -0.035em; line-height: 1.1; } .names .soft { -webkit-line-clamp: 1; line-clamp: 1; opacity: 0.78; }
+  .names p { display: grid; gap: 0.5cqh; margin-top: 2.6cqh; } .names p b { -webkit-line-clamp: 1; line-clamp: 1; font-size: 4cqh; font-weight: 720; letter-spacing: -0.02em; line-height: 1.2; } .wide .names b { font-size: 6.6cqh; } .close .names b { font-size: 10.4cqh; } .names p b, .wide .names p b, .close .names p b { font-size: 4cqh; }
+  .words-large .pane { width: auto; padding: 1.4cqh 2cqh; border-radius: 5cqh; } .words-large .keys { gap: 6px; }
+  /* What it has to say takes the place of the buttons for a moment, so that nothing moves. */
+  .words-large .note { position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; background: #17191d; } .pale.words-large .note { background: #fff; }
+  .pixels .names { max-width: 44cqw; } .pixels.close .names { max-width: 38cqw; } .words-large:not(.cards) .photo { right: auto; left: 7cqw; top: auto; bottom: 27cqh; width: 16cqh; height: 16cqh; }
+  /* The fan needs the middle, so here they stand beside the wheel, above their buttons. */
+  .cards .names { left: 3cqw; top: auto; bottom: 24cqh; max-width: 22cqw; } .cards .names b { font-size: 4.4cqh; } .cards .names p { margin-top: 1.2cqh; } .cards .names p b { font-size: 2.7cqh; }
+  /* On white, as the first scenes were: paper, a white wheel, dark words. */
+  .pale { background: #f1f1ef; color: #17191d; --edge: #00000014; } .pale .pane { background: #ffffffd9; box-shadow: 0 2cqh 6cqh #0000001a; } .pale .song small { color: #17191db8; } .pale .song img { box-shadow: 0 1cqh 3cqh #0003; }
+  .color:not(.pale) .pane { background: #00000033; }
+  .pale .names { text-shadow: none; }
+  .pale .disc { background: #fbfbfa; box-shadow: 0 -1cqh 6cqh #00000012; } .pale line { stroke: #17191d; opacity: 0.4; } .pale .wheel i { background: #e0201b; box-shadow: none; }
+  .pale .card { box-shadow: 0 3cqh 7cqh #0000002e; background: radial-gradient(90% 70% at 50% 100%, var(--l5), color-mix(in srgb, var(--l5), #fff 45%) 45%, color-mix(in srgb, var(--l5), #fff 78%)); }
+  .pale .ticks i { background: #17191d38; } .pale .ticks .hot { background: #17191d; } .pale .key.play { background: #17191d14; } .pale .key.on { background: #17191d; color: #fff; } .pale .key.over:not(.on) { background: #17191d1a; } .pale .key.down { background: #17191d33; }
+  .pale .lists { background: #fffffff2; } .pale .lists .over { background: #17191d14; } .pale .lists .down { background: #17191d2b; } .pale .photo { box-shadow: 0 2cqh 5cqh #0003; }
   @media (prefers-reduced-motion: reduce) { .song img { animation: none; } .card, .key { transition: none; } }
 </style>

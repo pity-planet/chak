@@ -121,7 +121,11 @@ set k to \"\"
 try
 set k to KEY of t
 end try
-return s & linefeed & (name of t) & linefeed & (artist of t) & linefeed & (album of t) & linefeed & ((duration of t) as text) & linefeed & (p as text) & linefeed & k";
+set y to \"\"
+try
+set y to YEAR
+end try
+return s & linefeed & (name of t) & linefeed & (artist of t) & linefeed & (album of t) & linefeed & ((duration of t) as text) & linefeed & (p as text) & linefeed & k & linefeed & (y as text)";
 
 /// What is tried to get music out of a player that has none loaded, in this order. Each is handed title, artist, playlist
 /// and the names Apple's own list of favourites goes by.
@@ -253,7 +257,9 @@ end repeat
 return \"refused\"";
 
 fn now_of(id: PlayerId) -> String {
-    NOW.replace("KEY", if id == PlayerId::Spotify { "spotify url" } else { "persistent ID" })
+    // Spotify has no word for the year.
+    let (key, year) = if id == PlayerId::Spotify { ("spotify url", "\"\"") } else { ("persistent ID", "year of t") };
+    NOW.replace("KEY", key).replace("YEAR", year)
 }
 
 /// One playlist to a line: what the player calls it, a tab, and its name.
@@ -274,14 +280,29 @@ fn only_music(id: PlayerId) -> AppResult<()> {
     Err(AppError::unsupported("즐겨찾기와 플레이리스트는 Apple Music에서만 사용할 수 있습니다."))
 }
 
-/// Seven lines: state, title, artist, album, length, position, key. Spotify counts the length in milliseconds.
+/// Eight lines: state, title, artist, album, length, position, key, year. Spotify counts the length in milliseconds.
 fn parse(id: PlayerId, text: &str) -> Track {
     let mut l = text.lines();
     let mut next = || l.next().unwrap_or_default().trim().to_owned();
-    let (state, title, artist, album, length, position, key) = (next(), next(), next(), next(), next(), next(), next());
+    let (state, title, artist, album) = (next(), next(), next(), next());
+    let (length, position, key, year) = (next(), next(), next(), next());
     let number = |s: &str| s.replace(',', ".").parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0);
     let seconds = number(&length).map(|n| if id == PlayerId::Spotify { n / 1000.0 } else { n });
-    Track { state: state_of(&state), title, artist, album, seconds, position: number(&position), key }
+    Track {
+        state: state_of(&state),
+        title,
+        artist,
+        album,
+        year: year_of(&year),
+        seconds,
+        position: number(&position),
+        key,
+    }
+}
+
+/// Music says 0 when it does not know.
+fn year_of(text: &str) -> Option<u16> {
+    text.parse().ok().filter(|y| (1000..3000).contains(y))
 }
 
 fn from_notification(id: PlayerId, n: &NSNotification) -> Option<Track> {
@@ -301,6 +322,7 @@ fn from_notification(id: PlayerId, n: &NSNotification) -> Option<Track> {
         title: text("Name"),
         artist: text("Artist"),
         album: text("Album"),
+        year: number("Year").and_then(|y| year_of(&y.to_string())),
         seconds: length.map(|ms| ms / 1000.0),
         position,
         key,
@@ -529,6 +551,10 @@ mod tests {
             (t.state, t.title.as_str(), t.seconds, t.position),
             (PlayState::Playing, "노래", Some(215.0), Some(12.5))
         );
+        for (said, year) in [("1998", Some(1998)), ("0", None), ("", None), ("missing value", None)] {
+            let text = format!("playing\na\nb\nc\n200\n0\n0011223344556677\n{said}");
+            assert_eq!(parse(PlayerId::AppleMusic, &text).year, year);
+        }
         let t = parse(PlayerId::AppleMusic, "paused\na\nb\nc\nmissing value\n0");
         assert_eq!((t.state, t.seconds, t.position), (PlayState::Paused, None, Some(0.0)));
         assert_eq!(parse(PlayerId::Spotify, "").state, PlayState::Stopped);

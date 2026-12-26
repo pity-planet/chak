@@ -279,6 +279,17 @@ pub fn is_seen(_: MainThreadMarker) -> bool {
     })
 }
 
+/// For measuring: in front of the scene of another copy of this program, which would cover it.
+#[cfg(feature = "probe")]
+pub fn forward(_: MainThreadMarker) {
+    LAYER.with_borrow(|l| {
+        if let Some(w) = l {
+            w.setLevel(w.level() + 1);
+            w.orderFrontRegardless();
+        }
+    });
+}
+
 pub fn remove(m: MainThreadMarker) {
     hide(m);
     if let Some(w) = LAYER.take() {

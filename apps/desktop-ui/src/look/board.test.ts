@@ -33,15 +33,15 @@ test("the light glides after a jump and follows without delay while the song goe
   b.step(1 / 30, 0.501);
   expect(b.front).toBe(0.501);
 });
-test("what has been played is brighter than what is to come, and the head glows most", () => {
+test("what has been played is brighter than what is to come, and the head is largest", () => {
   const [past, head, rest] = [2, 10, 18].map((x) => shine(x, 10, 0.4, 0, 0));
   expect(past!.a).toBeGreaterThan(rest!.a * 2);
-  expect(head!.glow).toBeGreaterThan(past!.glow);
-  expect(rest!.glow).toBeLessThan(0.01);
+  expect(head!.r).toBeGreaterThan(rest!.r);
+  expect(past!.a).toBeGreaterThan(rest!.a + 0.5);
   // Dots never touch each other, however loud it is.
   expect(shine(10, 10, 1, 1, 1).r).toBeLessThan(0.66);
-  // Nothing glows before the song has begun.
-  expect(shine(0, 0, 0, 0, 0).glow).toBeLessThan(0.2);
+  // Nothing is lit before the song has begun.
+  expect(shine(2, 0, 0, 0, 0).a).toBeLessThan(0.4);
 });
 test("only the last five seconds beat", () => {
   expect([ending(60), ending(0), ending(NaN)]).toEqual([0, 0, 0]);

@@ -29,6 +29,8 @@ pub struct Track {
     pub title: String,
     pub artist: String,
     pub album: String,
+    /// When it came out, where the player says so.
+    pub year: Option<u16>,
     pub seconds: Option<f64>,
     pub position: Option<f64>,
     /// What the player itself calls the song. Only ever handed back to it.
