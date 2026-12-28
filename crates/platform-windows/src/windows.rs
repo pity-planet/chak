@@ -332,6 +332,20 @@ pub fn unfold(id: &str) -> AppResult<()> {
         Err(failed())
     }
 }
+/// Whether two processes run the same file, which has to be known for both.
+pub fn same_program(a: u32, b: u32) -> bool {
+    let file = |pid: u32| {
+        let mut path = vec![0; 32768];
+        let mut n = path.len() as u32;
+        // SAFETY: a handle that may only ask, and a buffer of the size given.
+        unsafe {
+            let p = Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?);
+            QueryFullProcessImageNameW(*p, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n).ok()?;
+        }
+        Some(wide(&path[..n as usize]).to_lowercase())
+    };
+    a != 0 && b != 0 && file(a).is_some_and(|f| file(b) == Some(f))
+}
 /// The app in front, also when it has no window that could be moved.
 pub fn front_app() -> Option<String> {
     // SAFETY: a handle that is only asked about, and a buffer of the size given.

@@ -141,6 +141,9 @@ extern "system" fn keyboard(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         if code == 0 {
             let event = &*(l.0 as *const KBDLLHOOKSTRUCT);
             let injected = event.flags.0 & (LLKHF_INJECTED.0 | LLKHF_LOWER_IL_INJECTED.0) != 0;
+            // A test has no hand to press a real key with.
+            #[cfg(feature = "probe")]
+            let injected = injected && std::env::var_os("OL_TEST_KEYS").is_none();
             if event.vkCode == u32::from(VK_BACK.0)
                 && !injected
                 && TAP.with(|slot| {
@@ -218,13 +221,17 @@ fn worker(cache: Cache, enabled: Arc<AtomicBool>, rx: Receiver<Instant>, listene
         let ok = hooks.iter().all(|h| !h.is_invalid());
         if ready.send(ok).is_ok() && ok {
             let mut last: Option<Snapshot> = None;
+            // The one before it. A key pressed while a new one is taken still means this one.
+            let mut older: Option<Snapshot> = None;
             while enabled.load(SeqCst) {
                 let mut msg = MSG::default();
                 while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                     DispatchMessageW(&msg);
                 }
                 if let Ok(token) = rx.try_recv() {
-                    if let Some(expected) = last.take().filter(|s: &Snapshot| s.checked == token && !DIRTY.get()) {
+                    let meant = [last.take(), older.take()].into_iter().flatten().find(|s| s.checked == token);
+                    if let Some(expected) = meant {
+                        // Looks at everything anew before it moves anything.
                         let result = execute(expected, enabled.clone());
                         if enabled.load(SeqCst) {
                             listener(result)
@@ -242,6 +249,7 @@ fn worker(cache: Cache, enabled: Arc<AtomicBool>, rx: Receiver<Instant>, listene
                     DIRTY.set(true);
                 }
                 if DIRTY.replace(false) {
+                    older = last.take();
                     last = snapshot();
                     if !DIRTY.get() {
                         if let Ok(mut slot) = cache.lock() {
@@ -328,7 +336,8 @@ fn snapshot() -> Option<Snapshot> {
         let mut shell = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
         GetWindowThreadProcessId(GetShellWindow(), Some(&mut shell));
-        if !logic::explorer_pid(pid, shell) {
+        // Folders may have a process of their own beside the one of the desktop, but it is the same program.
+        if !logic::explorer_pid(pid, shell) && !crate::windows::same_program(pid, shell) {
             return None;
         }
         let f = focus(h)?;
@@ -384,7 +393,6 @@ fn execute(expected: Snapshot, enabled: Arc<AtomicBool>) -> TrashOutcome {
     if !snapshot()
         .is_some_and(|now| now.front == expected.front && now.focus == expected.focus && now.files == expected.files)
         || expected.checked.elapsed().as_millis() >= 900
-        || DIRTY.get()
     {
         return TrashOutcome::Left("changed");
     }
