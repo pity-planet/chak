@@ -2,11 +2,14 @@
 
 이 문서는 Windows PC의 Claude(또는 사람)가 처음 읽는 인수인계입니다. Mac 쪽 작업은 다른 PC의 다른 세션에서 하고, 두 세션은 이 저장소로만 이야기를 주고받습니다.
 
+## Mac 세션이 먼저 볼 것
+Windows에서 고친 내용은 `windows` 브랜치와 Pull Request 1번에 있습니다. 합치기 전에 `docs/windows/REPORT.md`의 ‘Mac에서 다시 시험할 공통 코드’ 표를 차례로 시험하세요. Windows에서 공통 코드를 고칠 때마다 그 표에 적습니다.
+
 ## 지금 상태
 - 앱은 Tauri 2 + Rust + Svelte 5입니다. Mac에서는 매일 쓰는 상태입니다.
-- **Windows 코드는 타입 검사만 통과했고 한 번도 실행한 적이 없습니다.** `crates/platform-windows`와 `apps/desktop-host/src/over_win.rs`가 전부입니다. 처음 실행하면 문제가 많이 나오는 것이 정상입니다.
+- Windows에서도 켜지고 ‘순서’의 6번까지 실제로 확인했습니다. 무엇을 봤고 무엇을 못 봤는지는 `docs/windows/REPORT.md`에 있습니다.
 - 이름은 Chak으로 정했지만 앱 안의 이름과 식별자는 아직 `Operating Layer`, `local.operatinglayer.desktop`입니다. 여기서 바꾸지 마세요. Mac 권한이 풀리므로 한 번에 바꿉니다.
-- Windows에 아직 없는 기능과 이유는 `crates/platform-windows/src/lib.rs`의 `UNAVAILABLE`에 있습니다. 트랙패드 제스처, 위젯 Dock, 인터넷 요청(날씨), 글자 인식이 큰 것입니다. 오른쪽 버튼 링은 이 목록에 없지만 마우스를 듣는 코드가 Mac에만 있으니 직접 확인하세요.
+- Windows에 아직 없는 기능과 이유는 `crates/platform-windows/src/lib.rs`의 `UNAVAILABLE`에 있습니다. 트랙패드 제스처와 위젯 Dock이 큰 것입니다. 오른쪽 버튼 링은 이 목록에 없지만 마우스를 듣는 코드가 Mac에만 있으니 직접 확인하세요.
 
 ## 최근에 바뀐 것 (0.4.3~0.6.0)
 - 공통 코드: 음악 배경화면의 장면(글래스, 색, 카드, 픽셀), 바탕(검정, 흰색), 노래 이름(크게, 카드, 없음)을 고를 수 있습니다. 화면 쪽 코드는 `apps/desktop-ui/src/look`에 있습니다.
