@@ -141,6 +141,15 @@ pub fn list() -> AppResult<Vec<AppInfo>> {
 fn with_item<T: Send + 'static>(id: &str, f: impl Fn(&IShellItem) -> AppResult<T> + Send + 'static) -> AppResult<T> {
     let wanted = id.to_owned();
     shell(move |deadline| {
+        // Asked for by its name it is there at once. Going through all apps takes long, and a page asks for many.
+        if !wanted.contains(['\\', '/', ':']) {
+            // SAFETY: a live, terminated name; the item stays in this apartment.
+            let item: ::windows::core::Result<IShellItem> =
+                unsafe { SHCreateItemFromParsingName(&HSTRING::from(format!("shell:AppsFolder\\{wanted}")), None) };
+            if let Ok(item) = item {
+                return f(&item);
+            }
+        }
         let mut result = None;
         enumerate(deadline, |id, item, _| {
             if id != wanted {

@@ -18,7 +18,11 @@ use ol_core::{
     window::{Rect, WindowInfo},
     AppError, AppResult, ErrorCode,
 };
-use std::{thread::sleep, time::Duration};
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    thread::sleep,
+    time::Duration,
+};
 fn missing() -> AppError {
     AppError::new(ErrorCode::NotFound, "창을 찾지 못했습니다.")
 }
@@ -221,9 +225,40 @@ pub fn app_of(pids: &[i32]) -> Option<String> {
     pids.iter().find_map(|p| all.iter().find(|w| owner(w) == Some(*p)).map(|w| w.app_id.clone()))
 }
 
+/// The window of another app that was last in front.
+static LAST: AtomicUsize = AtomicUsize::new(0);
+pub fn came(h: HWND) {
+    if inspect(h).is_some() {
+        LAST.store(h.0 as usize, Ordering::Relaxed);
+    }
+}
+
+/// Only who is in front may hand that on, so this has to come before a window of ours is hidden.
+pub fn give_back() {
+    // SAFETY: handles are only compared and looked up by the system.
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+        let last = HWND(LAST.load(Ordering::Relaxed) as _);
+        if pid == std::process::id() && IsWindowVisible(last).as_bool() && !IsIconic(last).as_bool() {
+            let _ = SetForegroundWindow(last);
+        }
+    }
+}
+
+/// The window the person works in. A panel of ours has to take the keyboard here, but it is not what "the current window"
+/// means to who opened it.
 pub fn foreground() -> AppResult<Option<WindowInfo>> {
     // SAFETY: no pointers.
-    Ok(inspect(unsafe { GetForegroundWindow() }).filter(|w| w.focused))
+    unsafe {
+        let h = GetForegroundWindow();
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if pid == std::process::id() && GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 {
+            return Ok(inspect(HWND(LAST.load(Ordering::Relaxed) as _)).filter(|w| !w.minimized));
+        }
+        Ok(inspect(h).filter(|w| w.focused))
+    }
 }
 
 pub fn lookup(id: &str) -> AppResult<(HWND, WindowInfo)> {

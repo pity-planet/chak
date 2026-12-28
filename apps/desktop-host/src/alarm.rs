@@ -565,32 +565,59 @@ fn show(app: &AppHandle, n: Note, token: Option<u64>) {
     {
         #[cfg(windows)]
         {
-            let h = app.clone();
-            let labels = n.buttons.iter().map(|b| b.0.to_owned()).collect();
-            let actions = n.buttons.clone();
-            let answer = move |i: usize| {
+            let alarms = app.state::<Arc<Alarms>>();
+            if alarms.state().ringing.as_ref().map(|r| r.token) != token {
+                return;
+            }
+            let labels: Vec<String> = n.buttons.iter().map(|b| b.0.to_owned()).collect();
+            let answer = |h: &AppHandle, actions: &[(&'static str, &'static str, Value)], i: usize| {
                 if let Some((_, command, args)) = actions.get(i).filter(|b| !b.1.is_empty()) {
-                    crate::commands::run_in_background(&h, command, args.clone());
+                    crate::commands::run_in_background(h, command, args.clone());
                 }
             };
-            let alarms = app.state::<Arc<Alarms>>();
-            let state = alarms.state();
-            if state.ringing.as_ref().map(|r| r.token) != token {
-                return;
-            }
-            if ol_platform_windows::overlay::alarm(
-                format!("{}\r\n{}", n.title, n.text),
-                n.hold.unwrap_or(LONGEST as f64),
-                labels,
-                answer,
-            )
-            .is_ok()
-            {
-                return;
-            }
+            let (icon, hue) = match n.about {
+                About::Alarm => ("pager", "coral"),
+                About::Timer => ("timer", "ember"),
+                About::Rest => ("games", "lime"),
+                About::Trouble => ("close", "steel"),
+            };
+            let said = crate::air::Said {
+                icon,
+                hue,
+                title: n.title.clone(),
+                text: n.text.clone(),
+                buttons: labels.clone(),
+                hold: n.hold,
+            };
+            let (h, actions) = (app.clone(), n.buttons.clone());
+            let heard = Box::new(move |i: Option<usize>| {
+                if let Some(i) = i {
+                    answer(&h, &actions, i);
+                }
+            });
+            // Without its page the same stands in a plain window, so that nothing that rings goes unseen.
+            let (h, actions) = (app.clone(), n.buttons);
+            let plain = move || {
+                let shown = {
+                    let h = h.clone();
+                    ol_platform_windows::overlay::alarm(
+                        format!("{}\r\n{}", n.title, n.text),
+                        n.hold.unwrap_or(LONGEST as f64),
+                        labels,
+                        move |i| answer(&h, &actions, i),
+                    )
+                };
+                if shown.is_err() {
+                    let _ = slide::show(&h, Some(n.page), false);
+                }
+            };
+            crate::air::say(app, said, heard, plain);
         }
-        let _ = (token, n.about, n.title, n.text, n.buttons, n.hold);
-        let _ = slide::show(app, Some(n.page), false);
+        #[cfg(not(windows))]
+        {
+            let _ = (token, n.about, n.title, n.text, n.buttons, n.hold);
+            let _ = slide::show(app, Some(n.page), false);
+        }
     }
 }
 /// Says that something could not be done, and why. For what was asked without a page of ours in front.
@@ -621,6 +648,7 @@ pub fn quiet(_app: &AppHandle) {
         let alarms = _app.state::<Arc<Alarms>>();
         let state = alarms.state();
         if state.ringing.is_none() {
+            crate::air::quiet(_app);
             ol_platform_windows::overlay::quiet();
         }
     }

@@ -12,6 +12,7 @@
   import State from "./lib/State.svelte";
   import Twice from "./lib/Twice.svelte";
   import Bar from "./look/Bar.svelte";
+  import { liquid } from "./look/liquid";
   import Ground from "./look/Ground.svelte";
   import { pageHue } from "./look/hues";
   import { back } from "./look/alive";
@@ -71,8 +72,8 @@
 
   /** Hangs on the edge of the screen, with room above and below for the hollows it flows out of (flow.rs). */
   const mac = navigator.userAgent.includes("Mac");
-  const sheet = $derived(mac && !isSpecial(page) && prefs.mode === "docked");
-  $effect(() => { const d = document.documentElement.dataset; if (sheet) d["sheet"] = prefs.edge; else if (mac && (page === "now" || page === "palette" || page === "shot" || page === "confirm" || page === "challenge")) d["sheet"] = "top"; else delete d["sheet"]; });
+  const sheet = $derived(!isSpecial(page) && prefs.mode === "docked");
+  $effect(() => { const d = document.documentElement.dataset; if (sheet) d["sheet"] = prefs.edge; else if ((page === "now" || page === "palette" || page === "shot" || page === "confirm" || page === "challenge")) d["sheet"] = "top"; else delete d["sheet"]; });
   $effect(() => paint(settings));
   // What went wrong stays until the next thing is done.
   let bad = $state(false);
@@ -173,7 +174,10 @@
         if (perf) painted();
       }
     }, () => void refresh());
+    // On the Mac the window server lets the panel flow.
+    const still = mac ? null : liquid();
     return () => {
+      still?.();
       void stop.then((f) => f());
     };
   });

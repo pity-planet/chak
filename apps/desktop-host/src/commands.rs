@@ -217,6 +217,14 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
         shell::hide(&h)?;
         Ok(json!({ "visible": false }))
     });
+    // Where the system draws no title bar, the page has the buttons of the window.
+    for (name, minimize) in [("surface.minimize", true), ("surface.grow", false)] {
+        let h = handle.clone();
+        r.register(read(name), move |_, args| {
+            parse_args::<NoArgs>(args)?;
+            shell::size(&h, minimize).map(|()| Value::Null)
+        });
+    }
     let h = handle.clone();
     r.register(CommandSpec { sources: UI_AND_HOTKEY, ..write("surface.toggle") }, move |_, args| {
         parse_args::<NoArgs>(args)?;
@@ -435,6 +443,8 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
     crate::shot::register(&mut r, handle);
     #[cfg(windows)]
     {
+        crate::air::register(&mut r, handle);
+        crate::slide::register_surface(&mut r);
         for &(_, _, reason, names) in ol_platform_windows::UNAVAILABLE {
             for &name in names {
                 let spec = if name.ends_with(".get")

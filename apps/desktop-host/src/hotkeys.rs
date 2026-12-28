@@ -244,6 +244,12 @@ impl Hotkeys {
             if row.active {
                 continue;
             }
+            // A chord that could only answer that it does nothing is left to other apps.
+            #[cfg(windows)]
+            if let Some(reason) = ol_platform_windows::unavailable(def.command) {
+                row.reason = Some(reason.into());
+                continue;
+            }
             let Some(acc) = &row.accelerator else {
                 row.reason = Some("단축키가 없습니다.".into());
                 continue;

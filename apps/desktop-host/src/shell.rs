@@ -21,7 +21,7 @@ fn ui(e: tauri::Error) -> AppError {
 
 /// Also while it is on its way.
 pub fn is_visible(app: &AppHandle) -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     if fall::coming() {
         return true;
     }
@@ -137,6 +137,57 @@ mod fall {
     }
 }
 
+/// The same on Windows, where our icon is at the lower edge: the drop is a page of its own, and the window takes its place.
+#[cfg(windows)]
+mod fall {
+    use super::*;
+    use crate::air::{self, Side, Way};
+    use ol_platform_windows::overlay;
+    use std::sync::atomic::AtomicBool;
+
+    static COMING: AtomicBool = AtomicBool::new(false);
+    pub fn coming() -> bool {
+        COMING.load(Ordering::SeqCst)
+    }
+    fn way(app: &AppHandle, w: &WebviewWindow) -> Option<Way> {
+        let window = overlay::place(w.hwnd().ok()?.0 as isize)?;
+        let screen = air::screen_of(app, &window)?;
+        let s = screen.frame;
+        let icon = app.tray_by_id("tray").and_then(|t| t.rect().ok().flatten()).map(|r| {
+            let (p, z) = (r.position.to_physical::<f64>(1.0), r.size.to_physical::<f64>(1.0));
+            p.x + z.width / 2.0
+        });
+        // On another screen than the icon it falls straight.
+        let at = icon.filter(|x| (s.x + 40.0..s.x + s.w - 40.0).contains(x)).unwrap_or(window.x + window.w / 2.0);
+        let glow = Some(("sky", (0.16, 0.16), (0.86, 0.72), 0.44));
+        Some(Way { screen, side: Side::Bottom, at, window, radius: 8.0, glow })
+    }
+    pub fn come(app: &AppHandle, w: &WebviewWindow) -> AppResult<()> {
+        let front = || w.show().and_then(|()| w.unminimize()).and_then(|()| w.set_focus()).map_err(ui);
+        let there = w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false);
+        let Some(way) = way(app, w).filter(|_| !there && !crate::slide::reduce_motion(app)) else { return front() };
+        // Opened once more while it falls: it is on its way already.
+        if COMING.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        air::come(app, &way);
+        // Not when it was called back meanwhile.
+        if COMING.swap(false, Ordering::SeqCst) {
+            front()?;
+        }
+        Ok(())
+    }
+    pub fn go(app: &AppHandle, w: &WebviewWindow) -> AppResult<()> {
+        let early = COMING.swap(false, Ordering::SeqCst);
+        let seen = w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false);
+        overlay::give_back();
+        if let Some(way) = way(app, w).filter(|_| (early || seen) && !crate::slide::reduce_motion(app)) {
+            air::go(app, &way);
+        }
+        w.hide().map_err(ui)
+    }
+}
+
 pub fn own_page(url: &tauri::Url) -> bool {
     url.scheme() == "tauri" || (url.scheme() == "http" && url.host_str() == Some("tauri.localhost"))
 }
@@ -163,6 +214,9 @@ fn create(app: &AppHandle, page: &str) -> AppResult<WebviewWindow> {
         .on_navigation(own_page);
     #[cfg(target_os = "macos")]
     let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+    // The light of the page goes up to its upper edge; the buttons are on the page (look/Frame.svelte).
+    #[cfg(windows)]
+    let builder = builder.decorations(false);
     let window = builder.build().map_err(ui)?;
     #[cfg(target_os = "macos")]
     {
@@ -201,9 +255,9 @@ pub fn show(app: &AppHandle, page: Option<&str>) -> AppResult<()> {
         }
         None => create(app, page.unwrap_or("overview"))?,
     };
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     fall::come(app, &window)?;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         window.show().map_err(ui)?;
         window.set_focus().map_err(ui)?;
@@ -214,9 +268,9 @@ pub fn show(app: &AppHandle, page: Option<&str>) -> AppResult<()> {
 
 pub fn hide(app: &AppHandle) -> AppResult<()> {
     if let Some(w) = app.get_webview_window(LABEL) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         fall::go(app, &w)?;
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         w.hide().map_err(ui)?;
         app.state::<Arc<App>>().bus.publish("surface.visibility", None, json!({ "visible": false }));
         let (app, visit) = (app.clone(), VISITS.load(Ordering::SeqCst));
@@ -231,6 +285,19 @@ pub fn hide(app: &AppHandle) -> AppResult<()> {
         });
     }
     Ok(())
+}
+
+/// Puts the window into the taskbar, or makes it as large as the screen and back.
+pub fn size(app: &AppHandle, minimize: bool) -> AppResult<()> {
+    let Some(w) = app.get_webview_window(LABEL) else { return Ok(()) };
+    if minimize {
+        w.minimize()
+    } else if w.is_maximized().unwrap_or(false) {
+        w.unmaximize()
+    } else {
+        w.maximize()
+    }
+    .map_err(ui)
 }
 
 pub struct Tray {

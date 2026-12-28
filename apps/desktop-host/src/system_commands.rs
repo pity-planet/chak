@@ -234,7 +234,7 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
     });
 
     let (h, a) = (handle.clone(), app.clone());
-    r.register(CommandSpec { sources: UI_AND_HOTKEY, ..system(write("palette.toggle")) }, move |_, args| {
+    let palette = move |_: &ol_core::CallContext, args: Value| {
         parse_args::<NoArgs>(args)?;
         // Taken before the palette gets the keyboard, and only when the user allowed it.
         let picked = if h.state::<Slide>().prefs().read_selection {
@@ -244,7 +244,11 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
         };
         h.state::<Picked>().set(picked);
         Ok(json!({ "visible": slide::toggle(&h, Some("palette"))? }))
-    });
+    };
+    // Without the ring under the pointer, the search offers what can be done with the selection.
+    #[cfg(windows)]
+    r.register(CommandSpec { sources: UI_AND_HOTKEY, ..system(write("ring.help")) }, palette.clone());
+    r.register(CommandSpec { sources: UI_AND_HOTKEY, ..system(write("palette.toggle")) }, palette);
     let h = handle.clone();
     r.register(CommandSpec { sources: UI_AND_HOTKEY, ..system(write("quick.toggle")) }, move |_, args| {
         #[derive(Deserialize)]

@@ -1,0 +1,399 @@
+//! The panel on Windows: a clear window whose page cuts itself to the form and lets it flow (`look/liquid.ts`). Here the
+//! window gets its place before the form comes, and is taken away once the form is back in the edge. A form that stands
+//! free falls there as a drop (`air`).
+
+use super::*;
+use crate::air;
+use ol_platform_windows::overlay::{self, Spot};
+use std::sync::atomic::AtomicU64;
+use std::sync::Condvar;
+use std::thread::sleep;
+use std::time::Duration;
+use tauri::WindowEvent;
+
+/// Until the form is back in the edge, and until it has settled after it came.
+const BACK: Duration = Duration::from_millis(265);
+const SETTLED: Duration = Duration::from_millis(1000);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Card,
+    Circle,
+    Quarter,
+    Bulge,
+    Sheet,
+    Hang,
+}
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Card => "card",
+            Self::Circle => "circle",
+            Self::Quarter => "quarter",
+            Self::Bulge => "bulge",
+            Self::Sheet => "sheet",
+            Self::Hang => "hang",
+        }
+    }
+    fn of(place: Place, edge: Option<Edge>) -> Self {
+        match (place, edge) {
+            (Place::Ring, _) if !RING_OPEN.load(Ordering::Relaxed) => Self::Circle,
+            (Place::Pointer, _) | (Place::Corner, None) => Self::Circle,
+            (Place::Corner, Some(_)) => Self::Quarter,
+            (Place::Strip, Some(_)) => Self::Bulge,
+            (Place::Side, Some(_)) => Self::Sheet,
+            (Place::Now | Place::Center | Place::Question | Place::Canvas, _) => Self::Hang,
+            _ => Self::Card,
+        }
+    }
+    fn free(self) -> bool {
+        matches!(self, Self::Card | Self::Circle)
+    }
+}
+#[derive(Debug, Clone, PartialEq)]
+struct Up {
+    kind: Kind,
+    edge: Option<Edge>,
+    at: Rect,
+    screen: Display,
+}
+#[derive(Default)]
+struct Talk {
+    ready: bool,
+    now: Value,
+}
+
+/// Raised by every show and hide, so that an older one ends.
+static TURN: AtomicU64 = AtomicU64::new(0);
+/// On its way back into the edge, still to be seen; and falling, not yet to be seen.
+static LEAVING: AtomicBool = AtomicBool::new(false);
+static COMING: AtomicBool = AtomicBool::new(false);
+static UP: Mutex<Option<Up>> = Mutex::new(None);
+static TALK: Mutex<Talk> = Mutex::new(Talk { ready: false, now: Value::Null });
+static HEARD: Condvar = Condvar::new();
+
+fn held<T>(m: &'static Mutex<T>) -> MutexGuard<'static, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+fn window(app: &AppHandle) -> Option<(WebviewWindow, isize)> {
+    let w = app.get_webview_window(LABEL)?;
+    let h = w.hwnd().ok()?.0 as isize;
+    Some((w, h))
+}
+fn next() -> u64 {
+    TURN.fetch_add(1, Ordering::SeqCst) + 1
+}
+fn is_now(turn: u64) -> bool {
+    TURN.load(Ordering::SeqCst) == turn
+}
+
+/// What the page is told to do, and when it asks for it.
+fn tell(app: &AppHandle, turn: u64, way: &str, up: &Up, fresh: bool, whole: bool, reduce: bool) {
+    let k = up.screen.scale;
+    let flow = json!({
+        "turn": turn, "way": way, "kind": up.kind.name(), "edge": up.edge, "w": up.at.w / k, "h": up.at.h / k,
+        "page": app.state::<Slide>().page(), "fresh": fresh, "whole": whole, "reduce": reduce,
+    });
+    held(&TALK).now = flow.clone();
+    app.state::<Arc<App>>().bus.publish("slide.flow", None, flow);
+}
+pub fn register(r: &mut ol_core::Router) {
+    r.register(crate::commands::read("slide.flow"), |_, args| {
+        ol_core::parse_args::<crate::commands::NoArgs>(args)?;
+        let mut t = held(&TALK);
+        t.ready = true;
+        let now = t.now.clone();
+        drop(t);
+        HEARD.notify_all();
+        Ok(now)
+    });
+}
+
+pub fn install(app: &AppHandle, w: &WebviewWindow) -> AppResult<()> {
+    *held(&TALK) = Talk::default();
+    let h = w.hwnd().map_err(ui)?.0 as isize;
+    app.run_on_main_thread(move || overlay::bare(h)).map_err(ui)?;
+    let app = app.clone();
+    w.on_window_event(move |e| match e {
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) => moved(&app),
+        WindowEvent::Focused(false) if !LEAVING.load(Ordering::SeqCst) => {
+            let slide = app.state::<Slide>();
+            let stays = match place_of(&slide.page()) {
+                // The ring has to survive the trip to the Explorer, and a drawing is not thrown away because of a click.
+                Place::Ring | Place::Canvas => true,
+                Place::Side => slide.prefs().pinned,
+                _ => free().is_some(),
+            };
+            if !stays {
+                let app = app.clone();
+                std::thread::spawn(move || super::hide(&app));
+            }
+        }
+        _ => {}
+    });
+    Ok(())
+}
+/// Where a pull or a resize by hand ends counts, not every step of it.
+fn moved(app: &AppHandle) {
+    static LATEST: AtomicU64 = AtomicU64::new(0);
+    let floats = free().is_some()
+        || app.state::<Slide>().prefs().mode == Mode::Floating
+            && held(&UP).as_ref().is_some_and(|u| u.kind == Kind::Card)
+            && place_of(&app.state::<Slide>().page()) == Place::Side;
+    if !floats {
+        return;
+    }
+    let turn = LATEST.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        // Still held as long as the button is down, however long it rests.
+        loop {
+            sleep(Duration::from_millis(250));
+            if LATEST.load(Ordering::SeqCst) != turn {
+                return;
+            }
+            if !overlay::pressed() {
+                break;
+            }
+        }
+        let Some(r) = window(&app).and_then(|(_, h)| overlay::place(h)).filter(|_| is_visible(&app)) else { return };
+        if free().is_some() {
+            super::let_go(&app, r);
+        } else {
+            if let Some(u) = held(&UP).as_mut() {
+                u.at = r;
+            }
+            let _ = app.state::<Slide>().change(&app, |p| p.floating = Some(r));
+        }
+    });
+}
+
+pub fn is_visible(app: &AppHandle) -> bool {
+    COMING.load(Ordering::SeqCst)
+        || !LEAVING.load(Ordering::SeqCst) && window(app).is_some_and(|(w, _)| w.is_visible().unwrap_or(false))
+}
+
+/// The way of a form that stands free, from the edge it is nearest to.
+fn way(app: &AppHandle, up: &Up) -> air::Way {
+    let page = app.state::<Slide>().page();
+    let ring = up.kind == Kind::Circle;
+    let glow = match place_of(&page) {
+        Place::Corner => None,
+        Place::Pointer => Some(("sky", (0.5, 0.21), (0.78, 0.78), 0.5)),
+        Place::Ring if ring => Some(("teal", (0.5, 0.21), (0.78, 0.78), 0.5)),
+        Place::Ring => Some(("teal", (0.24, 0.05), (1.25, 0.5), 0.42)),
+        _ => Some((hue_of(&page), (0.22, 0.03), (1.25, 0.5), if page == "today" { 0.3 } else { 0.42 })),
+    };
+    let (side, at) = air::nearest(&up.screen.frame, &up.at);
+    let radius = if ring { up.at.w / up.screen.scale / 2.0 } else { 20.0 };
+    air::Way { screen: up.screen.clone(), side, at, window: up.at, radius, glow }
+}
+
+/// What of the window is there for the pointer once the form has settled: the form, and nothing of the room beside it.
+fn spots(up: &Up) -> Vec<Spot> {
+    let (w, h, k) = (up.at.w, up.at.h, up.screen.scale);
+    let (e, left) = (END_ROOM * k, up.edge == Some(Edge::Left));
+    // A little more than the form, so that its soft rim is not cut.
+    let at_side = |depth: f64, y: f64, tall: f64| {
+        Spot::Box(Rect::new(if left { 0.0 } else { w - depth }, y - k, depth, tall + 2.0 * k))
+    };
+    match up.kind {
+        Kind::Sheet => vec![at_side(w, e, h - 2.0 * e), at_side(e, 0.0, h)],
+        Kind::Hang => {
+            vec![Spot::Box(Rect::new(e - k, 0.0, w - 2.0 * (e - k), h)), Spot::Box(Rect::new(0.0, 0.0, w, e))]
+        }
+        Kind::Bulge => vec![at_side(w - (EDGE_ROOM - 2.0) * k, e, h - 2.0 * e), at_side(14.0 * k, 0.0, h)],
+        Kind::Quarter => vec![at_side(w - (CORNER_ROOM - 18.0) * k, 0.0, h - (CORNER_ROOM - 18.0) * k)],
+        Kind::Circle => vec![Spot::Round(Rect::new(-k, -k, w + 2.0 * k, h + 2.0 * k))],
+        Kind::Card => vec![Spot::Box(Rect::new(0.0, 0.0, w, h))],
+    }
+}
+
+pub fn show(
+    app: &AppHandle,
+    to: Rect,
+    edge: Option<Edge>,
+    keyboard: bool,
+    reduce: bool,
+    place: Place,
+) -> AppResult<()> {
+    let Some((w, h)) = window(app) else { return Ok(()) };
+    let screen = match air::screen_of(app, &to) {
+        Some(d) => d,
+        None => display_in_use(app)?,
+    };
+    let up = Up { kind: Kind::of(place, edge), edge, at: to, screen };
+    // Nothing is shown before its page is there: a clear window without one would only swallow clicks.
+    {
+        let t = held(&TALK);
+        let _ = HEARD.wait_timeout_while(t, Duration::from_millis(3000), |t| !t.ready);
+    }
+    let turn = next();
+    let seen = w.is_visible().unwrap_or(false);
+    // One that is just going turns around.
+    LEAVING.store(false, Ordering::SeqCst);
+    let mut whole = false;
+    if up.kind.free() && !seen && !reduce {
+        COMING.store(true, Ordering::SeqCst);
+        *held(&UP) = Some(up.clone());
+        whole = air::come(app, &way(app, &up));
+        if !is_now(turn) {
+            return Ok(());
+        }
+        COMING.store(false, Ordering::SeqCst);
+    }
+    overlay::put(h, to)?;
+    overlay::whole(h);
+    let old = held(&UP).replace(up.clone());
+    let fresh = !seen || old.is_none_or(|old| old.kind != up.kind || old.edge != up.edge);
+    if whole {
+        // Drawn before anybody sees it, or the last form would be there for a moment.
+        tell(app, turn, "come", &up, fresh, whole, reduce);
+        sleep(Duration::from_millis(30));
+    }
+    if keyboard {
+        w.show().map_err(ui)?;
+        w.set_focus().map_err(ui)?;
+    } else {
+        overlay::show(h)?;
+    }
+    if !whole {
+        tell(app, turn, "come", &up, fresh, whole, reduce);
+    }
+    std::thread::spawn(move || {
+        sleep(SETTLED);
+        if is_now(turn) {
+            overlay::cut(h, &spots(&up));
+        }
+    });
+    Ok(())
+}
+
+fn away(w: &WebviewWindow, h: isize) {
+    // Tauri only takes away what it has shown itself.
+    let _ = w.hide();
+    overlay::hide(h);
+}
+pub fn hide(app: &AppHandle, _: Option<Edge>, reduce: bool) -> AppResult<()> {
+    let Some((w, h)) = window(app).filter(|_| is_visible(app)) else { return Ok(()) };
+    let Some(up) = held(&UP).clone() else { return Ok(()) };
+    let turn = next();
+    if COMING.swap(false, Ordering::SeqCst) {
+        // Called back before it arrived.
+        air::go(app, &way(app, &up));
+        announce(app, false);
+        return Ok(());
+    }
+    LEAVING.store(true, Ordering::SeqCst);
+    // At once, so that no key pressed meanwhile ends up in a panel that is just going.
+    overlay::give_back();
+    if up.kind.free() && !reduce {
+        air::go(app, &way(app, &up));
+    } else {
+        overlay::whole(h);
+        tell(app, turn, "go", &up, false, false, reduce);
+        sleep(if reduce { Duration::from_millis(70) } else { BACK });
+    }
+    if is_now(turn) {
+        away(&w, h);
+        tell(app, next(), "none", &up, false, false, false);
+        LEAVING.store(false, Ordering::SeqCst);
+        announce(app, false);
+    }
+    Ok(())
+}
+/// The slider goes back into its edge and comes out of the other one. It stays there unseen in between, so that no key
+/// pressed meanwhile ends up in another app.
+pub fn cross(app: &AppHandle, to: Rect, edge: Edge, keyboard: bool, reduce: bool) -> AppResult<()> {
+    let (turn, up) = (next(), held(&UP).clone());
+    if let (Some(up), Some((_, h))) = (up, window(app)) {
+        overlay::whole(h);
+        tell(app, turn, "go", &up, false, false, reduce);
+        sleep(if reduce { Duration::from_millis(70) } else { BACK });
+        if !is_now(turn) {
+            return Ok(());
+        }
+    }
+    held(&UP).take();
+    announce(app, true);
+    show(app, to, Some(edge), keyboard, reduce, Place::Strip)
+}
+pub fn carry(app: &AppHandle, to: Rect) -> AppResult<()> {
+    let Some((w, h)) = window(app) else { return Ok(()) };
+    let screen = match air::screen_of(app, &to) {
+        Some(d) => d,
+        None => display_in_use(app)?,
+    };
+    let up = Up { kind: Kind::Circle, edge: None, at: to, screen };
+    overlay::put(h, to)?;
+    overlay::whole(h);
+    tell(app, next(), "come", &up, true, true, false);
+    *held(&UP) = Some(up);
+    w.start_dragging().map_err(ui)
+}
+/// Exclusive full screen always wins on Windows; there is nothing to set.
+pub fn over_fullscreen(_: &AppHandle, _on: bool) -> AppResult<()> {
+    Ok(())
+}
+pub fn vanish(app: &AppHandle) -> AppResult<()> {
+    let turn = next();
+    if let (Some((w, h)), Some(up)) = (window(app), held(&UP).take()) {
+        LEAVING.store(true, Ordering::SeqCst);
+        tell(app, turn, "none", &up, false, false, false);
+        away(&w, h);
+        LEAVING.store(false, Ordering::SeqCst);
+        COMING.store(false, Ordering::SeqCst);
+    }
+    Ok(())
+}
+pub fn corner(_: &AppHandle, areas: Vec<(Rect, Rect, Edge)>, _: &Prefs) -> AppResult<()> {
+    let area = areas.into_iter().next();
+    if area.is_some() {
+        return Err(AppError::unsupported("화면 모서리에서 열기는 아직 Windows에서 사용할 수 없습니다."));
+    }
+    Ok(())
+}
+pub fn drag(app: &AppHandle) -> AppResult<()> {
+    window(app).map_or(Ok(()), |(w, _)| w.start_dragging().map_err(ui))
+}
+pub fn edge_strip(app: &AppHandle, areas: Vec<(Rect, Rect, Edge)>, p: &Prefs) -> AppResult<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let click = p.edge_calls == Calls::Click;
+    static GENERATION: AtomicU64 = AtomicU64::new(0);
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    if areas.is_empty() {
+        return Ok(());
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut inside = None;
+        let mut down = false;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(if click { 24 } else { 70 }));
+            if GENERATION.load(Ordering::SeqCst) != generation {
+                break;
+            }
+            let Ok(p) = app.cursor_position() else { continue };
+            let near = areas.iter().find(|(_, r, edge)| {
+                let x = if *edge == Edge::Left { r.x } else { r.x + r.w - 1. };
+                (p.x - x).abs() < 2. && p.y >= r.y && p.y < r.y + r.h
+            });
+            let near = near.map(|(.., edge)| *edge);
+            if ol_platform_windows::shot::busy() {
+                inside = near;
+                down = true;
+                continue;
+            }
+            let pressed = click && ol_platform_windows::overlay::pressed();
+            let trigger = if click { pressed && !down } else { near != inside };
+            down = pressed;
+            if let Some(edge) = near.filter(|_| trigger) {
+                if let Err(e) = touched(&app, edge) {
+                    crate::alarm::trouble(&app, "Slide Over", &e.message);
+                }
+            }
+            inside = near;
+        }
+    });
+    Ok(())
+}

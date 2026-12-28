@@ -2,6 +2,8 @@
 
 mod agenda;
 mod ai;
+#[cfg(windows)]
+mod air;
 mod alarm;
 mod ambient_commands;
 mod app;
@@ -93,7 +95,10 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
         handle.manage(menubar::Menubar::default());
     }
     #[cfg(windows)]
-    handle.manage(Arc::new(over::Over::new(&state)));
+    {
+        handle.manage(Arc::new(over::Over::new(&state)));
+        handle.manage(Arc::new(air::Air::default()));
+    }
     handle.manage(Arc::new(agenda::Connected::new(&state)));
     handle.manage(Arc::new(focus::Focus::new(&state)));
     #[cfg(target_os = "macos")]

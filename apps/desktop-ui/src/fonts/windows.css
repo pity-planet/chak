@@ -1,0 +1,9 @@
+/* On Windows the words stand in Pretendard, drawn after the fonts of the Mac: there the system has nothing that looks
+   like them. SIL Open Font License 1.1, see LICENSE.txt. The build for the Mac takes none.css instead. */
+@font-face {
+  font-family: "Pretendard Variable";
+  src: url("./PretendardVariable.woff2") format("woff2-variations");
+  font-weight: 45 920;
+  font-display: block;
+}
+:root { font-family: "Pretendard Variable", "Segoe UI Variable Text", "Malgun Gothic", sans-serif; }

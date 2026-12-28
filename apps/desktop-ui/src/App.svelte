@@ -15,6 +15,7 @@
   import Gate from "./today/Gate.svelte";
   import Today from "./Today.svelte";
   import { along, find, GROUPS, isPage, pageOf, PAGES, SETTINGS, type Act, type Hit, type PageId } from "./settings/index";
+  import Frame from "./look/Frame.svelte";
   import { mac } from "./settings/prefs.svelte";
 
   type Body = () => Promise<{ default: Component<{ act: Act }> }>;
@@ -185,6 +186,7 @@
 <svelte:window onkeydown={onWindowKey} />
 
 <Ground hue={pageHue(page)} x={spot.x * 1.4} y={spot.y} rx={0.86} ry={0.72} rest={0.44} />
+{#if !mac}<Frame />{/if}
 <div class="shell">
   <nav aria-label="설정" class={{ mac }}>
     <div class="top">

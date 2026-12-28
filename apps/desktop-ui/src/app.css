@@ -120,6 +120,10 @@ body,
   isolation: isolate;
   background: var(--shell);
 }
+/* On Windows a panel is cut to its form inside a clear window (look/liquid.ts), and a drop is drawn in one. */
+:root:is([data-liquid], [data-page="air"], [data-page="note"]), :root:is([data-page="air"], [data-page="note"]) #app { background: none; }
+.under { position: fixed; inset: 0; isolation: isolate; background: var(--shell); }
+.under:is([data-page="dial"], [data-page="slider"]) { background: #000; }
 ::placeholder {
   color: var(--dim);
   opacity: 1;

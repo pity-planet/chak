@@ -57,6 +57,12 @@ pub(crate) const BACKGROUND: &str = "Windows에서는 사용할 수 없습니다
 pub(crate) const EVENTS: &str = "Windows에서는 잠금, 절전, 화면 변경을 바로 확인할 수 없습니다.";
 pub(crate) const WEB: &str = "날씨 같은 인터넷 기능은 아직 Windows에서 사용할 수 없습니다.";
 pub(crate) const PATH: &str = "Windows에서는 파일을 바로 열 수 없습니다. 파일 탐색기에서 여세요.";
+pub(crate) const RING: &str =
+    "마우스 포인터 옆에 열리는 링은 아직 Windows에서 사용할 수 없습니다. F1을 누르면 검색에서 같은 일을 고를 수 있습니다.";
+/// Why this command does nothing here.
+pub fn unavailable(command: &str) -> Option<&'static str> {
+    UNAVAILABLE.iter().find(|(.., names)| names.contains(&command)).map(|(_, _, reason, _)| *reason)
+}
 pub const UNAVAILABLE: &[(&str, &str, &str, &[&str])] = &[
     (
         "bar",
@@ -82,6 +88,7 @@ pub const UNAVAILABLE: &[(&str, &str, &str, &[&str])] = &[
         "Windows에서는 화면 가장자리에서만 열 수 있습니다.",
         &["corners.get", "corners.set", "corners.try", "today.wish"],
     ),
+    ("ring", "링 메뉴", RING, &["ring.get", "ring.set", "ring.open", "ring.run"]),
     ("pip", "화면 속 화면", "Windows에서는 사용할 수 없습니다.", &["pip.get", "pip.set", "pip.drag"]),
     ("shot_text", "스크린샷 글자 인식", "글자 인식은 아직 Windows에서 사용할 수 없습니다.", &[]),
     ("background_apps", "다른 앱을 뒤에서 조절하기", BACKGROUND, &[]),

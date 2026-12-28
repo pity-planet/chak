@@ -258,3 +258,7 @@ Claude Code 공식 hooks의 `PermissionRequest`, `Notification`(`permission_prom
 - 클립보드는 바뀐 번호만 0.6초마다 보고, 바뀌었을 때만 읽는다. 연결된 기기가 없으면 3초마다 보고 읽지 않는다.
 - 받은 파일은 숨긴 폴더에서 다 모은 뒤 제자리에 놓고, 덮어쓰지 않는다. 맥에서는 다른 곳에서 온 파일이라고 표시해 macOS의 실행 검사를 받게 한다.
 - 남은 것: 휴대폰, Finder와 탐색기에서 복사한 파일, 마우스와 키보드 함께 쓰기(사용자가 나중으로 미룸).
+
+## Windows의 화면 효과와 글꼴 (2026-12-28, 사용자 결정)
+- Mac의 물방울과 빛은 Core Animation으로 그린다. Windows에는 같은 계산식을 화면 코드(`look/drop.ts`)로 옮겨 투명한 WebView2 창 안에서 그린다. DirectComposition으로 따로 그리는 방법보다 코드가 적고, 화면에 이미 있는 빛·아이콘·글자를 그대로 쓸 수 있다. 움직임이 끝나면 그리지 않는다.
+- Windows에는 Pretendard를 넣는다. Mac의 한글 글꼴은 Windows 앱에 넣을 수 없고, 맑은 고딕은 모양이 많이 다르다. Mac 빌드에는 들어가지 않는다.

@@ -9,6 +9,36 @@ export interface Capability {
   reason: string | null;
   canOpenSettings: boolean;
 }
+/** Windows only. How the panel comes or goes: look/liquid.ts. */
+export interface Flow {
+  /** Raised with every change of mind, so that an older one ends. */
+  turn: number;
+  way: "come" | "go" | "none";
+  kind: "card" | "circle" | "quarter" | "bulge" | "sheet" | "hang";
+  edge: "left" | "right" | null;
+  w: number;
+  h: number;
+  page: string;
+  /** Nothing of it could be seen before. */
+  fresh: boolean;
+  /** Something else brings it here, so it is whole at once. */
+  whole: boolean;
+  reduce: boolean;
+}
+/** Windows only. A drop on its way between the side of the screen and a window, in points of the clear window it is drawn in. */
+export interface AirDrop {
+  turn: number;
+  way: "come" | "go";
+  side: "left" | "right" | "top" | "bottom";
+  /** Where along the side it hangs, and where that side is. */
+  at: number;
+  line: number;
+  frame: [x: number, y: number, w: number, h: number];
+  radius: number;
+  glow: { hue: string; x: number; y: number; rx: number; ry: number; rest: number } | null;
+}
+/** Windows only. What is said at the upper edge; without a title, that it is over. */
+export interface Said { turn: number; icon: string; title: string; text: string; buttons: string[]; hue: string; hold: number | null }
 export interface Status {
   version: string;
   os: string;
@@ -746,6 +776,11 @@ interface Commands {
   "slide.set": [Partial<Omit<SlidePrefs, "floating">>, SlidePrefs];
   "slide.pin": [Record<string, never>, SlidePrefs];
   "slide.hide": [Record<string, never>, null];
+  "slide.flow": [Record<string, never>, Flow | null];
+  "air.ask": [Record<string, never>, AirDrop | null];
+  "air.tell": [{ turn: number; what: string }, null];
+  "note.ask": [Record<string, never>, Said | null];
+  "note.tell": [{ turn: number; button?: number; over?: boolean }, null];
   "slide.drag": [Record<string, never>, null];
   "slide.toggle": [{ page?: string }, { visible: boolean }];
   "app.status": [Record<string, never>, Status];
@@ -755,6 +790,8 @@ interface Commands {
   "permissions.open": [{ id: string }, null];
   "surface.show": [{ page?: string }, { visible: boolean }];
   "surface.hide": [Record<string, never>, { visible: boolean }];
+  "surface.minimize": [Record<string, never>, null];
+  "surface.grow": [Record<string, never>, null];
   "settings.get": [Record<string, never>, Settings];
   "settings.set": [{ key: keyof Settings; value: string }, Settings];
   "login.get": [Record<string, never>, { enabled: boolean }];
