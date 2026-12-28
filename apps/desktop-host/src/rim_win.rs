@@ -23,8 +23,9 @@ const HANDLE: f64 = 150.0;
 /// The handle at rest and with its buttons: half its height and how far it reaches.
 const REST: (f64, f64) = (26.0, 16.0);
 const OPEN: (f64, f64) = (92.0, 124.0);
-/// Until the drop covers the place, until the way through it is clear, and until it is back in the edge.
-const COVERS: Duration = Duration::from_millis(230);
+/// The drop says itself when it covers the place. A page that sleeps must not keep the window away for good.
+const COVERS: Duration = Duration::from_millis(1100);
+/// Until the way through it is clear, and until it is back in the edge.
 const CLEAR: Duration = Duration::from_millis(230);
 const SHUT: Duration = Duration::from_millis(90);
 const BACK: Duration = Duration::from_millis(280);
@@ -76,11 +77,13 @@ impl Up {
 #[derive(Default)]
 struct Talk {
     ready: bool,
+    /// The last turn whose drop covered its place.
+    covered: u64,
     now: Value,
 }
 static TURN: AtomicU64 = AtomicU64::new(0);
 static UP: Mutex<Option<Up>> = Mutex::new(None);
-static TALK: Mutex<Talk> = Mutex::new(Talk { ready: false, now: Value::Null });
+static TALK: Mutex<Talk> = Mutex::new(Talk { ready: false, covered: 0, now: Value::Null });
 static HEARD: Condvar = Condvar::new();
 
 fn held<T>(m: &'static Mutex<T>) -> MutexGuard<'static, T> {
@@ -149,11 +152,16 @@ pub fn come(
         return;
     }
     let _ = overlay::show(h);
-    let turn = tell(app, &up, "come", reduce);
+    let mut turn = tell(app, &up, "come", reduce);
     if !reduce {
-        sleep(COVERS);
+        let _ =
+            HEARD.wait_timeout_while(held(&TALK), COVERS, |t| t.covered < turn && TURN.load(Ordering::SeqCst) == turn);
     }
     seat(Some(h));
+    if !reduce && TURN.load(Ordering::SeqCst) == turn {
+        // The window is there now, unseen: the drop opens for it.
+        turn = tell(app, &up, "open", false);
+    }
     let app = app.clone();
     std::thread::spawn(move || {
         if !reduce {
@@ -201,6 +209,17 @@ pub fn register(r: &mut Router, handle_: &AppHandle) {
         drop(t);
         HEARD.notify_all();
         Ok(now)
+    });
+    r.register(read("rim.covers"), |_, args| {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            turn: u64,
+        }
+        let turn = parse_args::<Args>(args)?.turn;
+        held(&TALK).covered = turn;
+        HEARD.notify_all();
+        Ok(Value::Null)
     });
     // The handle has opened or closed, and takes the pointer there from now on.
     let h = handle_.clone();

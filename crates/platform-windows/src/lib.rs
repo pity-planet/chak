@@ -64,6 +64,8 @@ pub mod drive;
 #[cfg(windows)]
 mod events;
 #[cfg(windows)]
+pub mod flyout;
+#[cfg(windows)]
 pub mod hold;
 #[cfg(windows)]
 pub mod hud;
@@ -150,12 +152,6 @@ pub const UNAVAILABLE: &[(&str, &str, &str, &[&str])] = &[
         "over_fullscreen",
         "전체 화면 게임 위에 표시",
         "화면을 혼자 쓰는 전체 화면 게임 위에는 표시할 수 없습니다. 테두리 없는 전체 화면에서는 보입니다.",
-        &[],
-    ),
-    (
-        "brightness_keys",
-        "밝기 키를 누르면 슬라이더 표시",
-        "밝기 키는 Windows가 앱에 알려 주지 않아 기본 표시가 나타납니다.",
         &[],
     ),
 ];

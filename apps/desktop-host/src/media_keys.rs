@@ -268,9 +268,12 @@ fn follow_light(app: &AppHandle, wanted: bool) {
     if let Some(on) = watch.take() {
         on.store(false, Ordering::SeqCst);
     }
+    // Its own sign goes away for ours.
+    crate::native::flyout::watch(wanted);
     if wanted {
         let h = app.clone();
         *watch = Some(brightness::watch(move |id, level| {
+            crate::native::flyout::light();
             show(&h, Some(&id), Edge::Left, level, level >= 1.0);
             crate::dark::level(&h, &id, level);
             let state = h.state::<Arc<App>>();

@@ -16,9 +16,11 @@
   let open = $state(false), lid = $state(true), settled = $state(false), over = $state(-1);
   let form: HTMLElement, ring: HTMLElement, tab: HTMLElement, glow = $state<HTMLElement>(), light: EdgeLight | null = null;
   let body = new Form([0, 0, 0, 1]), bulge = new Form([26, 0]);
-  let frame = 0, away = 0;
+  let frame = 0;
   /** Only a form that is larger than the way through it can have one: while the drop grows there is none. */
   let ringed = false;
+  /** Where the drop grows to, until it is there: only then is the window of the app put behind it. */
+  let goal: number[] | null = null;
   const seconds = () => performance.now() / 1000;
   const right = $derived(v?.edge !== "left");
   /** Along the side and away from the screen's edge, as points of the page. */
@@ -35,6 +37,7 @@
   function draw() {
     if (!v) return;
     const now = seconds(), [from, to, far, drop] = body.now(now)[0] as [number, number, number, number], [half, reach] = bulge.now(now)[0] as [number, number];
+    if (goal && from < goal[0]! + 4 && to > goal[1]! - 4 && far > goal[2]! - 4) { goal = null; void call("rim.covers", { turn: v.turn }).catch(() => {}); }
     const outline = css([hung(from, to, far, drop, v.h, place)]);
     form.style.clipPath = outline;
     ring.style.clipPath = !ringed ? "inset(50%)" : outline.replace('path("', 'path(evenodd,"').replace(/"\)$/, `${hole()}")`);
@@ -59,16 +62,17 @@
     const whole = [END, next.h - END, next.card[2] + RIM, 0];
     if (next.edge !== v?.edge) { light?.off(); light = null; }
     v = next;
+    if (next.way !== "open") goal = null;
+    if (next.way === "open") { lid = false; settled = ringed = true; bend(26, 16, LIVELY); return; }
     if (next.way === "none") { form.style.clipPath = ring.style.clipPath = tab.style.clipPath = "inset(50%)"; lid = true; settled = open = ringed = false; cancelAnimationFrame(frame); return; }
     if (next.way === "come" || next.way === "stay") {
       const m = next.h / 2, still = next.reduce || next.way === "stay";
       if (!still) body = new Form([m - 34, m + 34, 0, 1]);
-      body.go(whole, still ? null : [[170, 25.5], [170, 25.5], [250, 29], [112, 20.4]], seconds());
-      clearTimeout(away);
+      body.go(whole, still ? null : [[290, 33], [290, 33], [360, 36], [150, 23.5]], seconds());
       const clear = () => { lid = false; settled = ringed = true; bend(26, 16, LIVELY); };
-      if (still) clear(); else { lid = true; settled = ringed = false; bulge = new Form([26, 0]); away = window.setTimeout(clear, 260); }
+      if (still) clear(); else { lid = true; settled = ringed = false; bulge = new Form([26, 0]); goal = whole; }
       go();
-    } else if (next.way === "shut") { clearTimeout(away); open = false; lid = true; settled = false; bend(26, 0, CALM); }
+    } else if (next.way === "shut") { open = false; lid = true; settled = false; bend(26, 0, CALM); }
     else if (next.way === "go") { ringed = false; const m = next.h / 2; body.go([m - 34, m + 34, 0, 1], [[520, 45], [520, 45], [520, 45], [520, 45]], seconds()); go(); }
   }
   let leaving = 0;
@@ -112,7 +116,7 @@
 
 <style>
   .form, .ring { position: fixed; inset: 0; background: #000; clip-path: inset(50%); pointer-events: none; }
-  .form { opacity: 0; transition: opacity 130ms; } .form.lid { opacity: 1; transition: opacity 70ms; }
+  .form { opacity: 0; transition: opacity 170ms; } .form.lid { opacity: 1; transition: opacity 70ms; }
   .tab { position: fixed; inset: 0; background: #000; clip-path: inset(50%); color: #fff; }
   .stage { position: absolute; top: 0; bottom: 0; }
   .sign { position: absolute; top: 50%; left: 8px; translate: -50% -50%; transition: opacity 200ms 120ms; } .right .sign { left: auto; right: 8px; translate: 50% -50%; } .gone { opacity: 0; transition: opacity 80ms; }

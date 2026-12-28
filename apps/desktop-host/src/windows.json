@@ -476,6 +476,7 @@
   ],
   "rim": [
     "over.tool",
+    "rim.covers",
     "rim.flow",
     "rim.open",
     "settings.get"

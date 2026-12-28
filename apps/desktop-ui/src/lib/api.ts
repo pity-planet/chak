@@ -27,7 +27,7 @@ export interface HudSign { turn: number; side: "left" | "right"; reduce: boolean
 /** A line of a menu; one without an id is a rule. */
 export interface MenuLine { id: string; text: string; checked?: boolean; off: boolean; sub: MenuLine[] }
 export interface MenuFlow { turn: number; way: "lay" | "open" | "gone"; lines: MenuLine[]; main?: [number, number]; sub?: [number, number] | null; reduce: boolean }
-export interface RimFlow { turn: number; way: "come" | "stay" | "shut" | "go" | "none"; edge: "left" | "right"; w: number; h: number; card: [number, number, number, number]; many: boolean; wide: boolean; reduce: boolean }
+export interface RimFlow { turn: number; way: "come" | "stay" | "shut" | "go" | "none" | "open"; edge: "left" | "right"; w: number; h: number; card: [number, number, number, number]; many: boolean; wide: boolean; reduce: boolean }
 /** Windows only. `moves`: whether this version lets it go to another side. */
 export interface Taskbar { edge: "left" | "top" | "right" | "bottom"; hides: boolean; moves: boolean; thin: boolean }
 /** Windows only. How the panel comes or goes: look/liquid.ts. */
@@ -836,6 +836,7 @@ interface Commands {
   "menu.size": [{ turn: number; size: { w: number; h: number; sub: readonly [number, number, number] | null } }, null];
   "menu.pick": [{ turn: number; id: string | null }, null];
   "rim.flow": [Record<string, never>, RimFlow | null];
+  "rim.covers": [{ turn: number }, null];
   "rim.open": [{ on: boolean }, null];
   "over.tool": [{ what: string }, OverState];
   "slide.flow": [Record<string, never>, Flow | null];
