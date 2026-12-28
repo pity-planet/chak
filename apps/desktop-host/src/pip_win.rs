@@ -6,6 +6,7 @@ use crate::commands::{read, write, NoArgs};
 use ol_core::window::{display_for, Display, Rect};
 use ol_core::{parse_args, AppError, AppResult, CommandSpec, ModuleId, Router};
 use ol_platform_windows::overlay::{self, Spot};
+use ol_platform_windows::shade;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -54,6 +55,16 @@ impl Up {
     fn window(&self) -> Rect {
         let end = if self.side.is_some() { END * self.k } else { 0.0 };
         Rect::new(self.at.x, self.at.y - end, self.at.w, self.at.h + 2.0 * end)
+    }
+    /// On into the side it hangs on, where nothing ends.
+    fn form(&self, within: Rect) -> shade::Form {
+        let (r, on) = (self.at, 60.0 * self.k);
+        let at = match self.side {
+            None => r,
+            Some("left") => Rect::new(r.x - on, r.y, r.w + on, r.h),
+            Some(_) => Rect::new(r.x, r.y, r.w + on, r.h),
+        };
+        shade::Form { at, radius: 20.0 * self.k, within, scale: self.k }
     }
     fn spots(&self) -> Vec<Spot> {
         let (w, e) = (self.window(), END * self.k);
@@ -136,6 +147,7 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
     let enabled = state.is_enabled(ModuleId::Window) && state.is_enabled(ModuleId::Focus);
     if p.card.is_none() || !enabled || state.is_paused() {
         let up = talk().up.take();
+        shade::hide(LABEL);
         if let (Some(up), Some(h)) = (up, handle(app)) {
             let turn = tell(app, "go", &up, false, false);
             std::thread::sleep(BACK);
@@ -164,7 +176,15 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
     let old = talk().up.replace(up);
     put(h, &up)?;
     let same = old.is_some_and(|o| o.side == up.side && o.at.w == up.at.w);
-    tell(app, "come", &up, old.is_none() || !same, old.is_some());
+    let turn = tell(app, "come", &up, old.is_none() || !same, old.is_some());
+    let frame = near.frame;
+    std::thread::spawn(move || {
+        // The form is nearly there.
+        std::thread::sleep(Duration::from_millis(380));
+        if talk().turn == turn {
+            shade::show(LABEL, h, up.form(frame));
+        }
+    });
     Ok(())
 }
 /// Close to a side of the screen the card hangs on it, without a gap. Elsewhere it stays where it was put.
@@ -232,6 +252,7 @@ pub fn register(r: &mut Router, handle_: &AppHandle) {
         parse_args::<NoArgs>(args)?;
         let Some(id) = handle(&h) else { return Ok(Value::Null) };
         let Some(up) = talk().up else { return Ok(Value::Null) };
+        shade::hide(LABEL);
         // It comes off the side as a card of its own, at the very same place.
         if up.side.is_some() {
             let free = Up { side: None, ..up };

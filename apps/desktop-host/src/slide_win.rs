@@ -6,6 +6,7 @@ use super::*;
 use crate::air;
 use ol_platform_windows::overlay::{self, Spot};
 use ol_platform_windows::push::{self, Owner, Place as Place_, Said, Zone};
+use ol_platform_windows::shade;
 use std::sync::atomic::AtomicU64;
 use std::sync::Condvar;
 use std::thread::sleep;
@@ -15,6 +16,8 @@ use tauri::WindowEvent;
 /// Until the form is back in the edge, and until it has settled after it came.
 const BACK: Duration = Duration::from_millis(265);
 const SETTLED: Duration = Duration::from_millis(1000);
+/// When the form is nearly there, its shadow comes.
+const NEARLY: Duration = Duration::from_millis(380);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -152,6 +155,8 @@ fn moved(app: &AppHandle) {
         return;
     }
     let turn = LATEST.fetch_add(1, Ordering::SeqCst) + 1;
+    // It does not run after a form that is pulled.
+    shade::hide(LABEL);
     let app = app.clone();
     std::thread::spawn(move || {
         // Still held as long as the button is down, however long it rests.
@@ -164,7 +169,16 @@ fn moved(app: &AppHandle) {
                 break;
             }
         }
-        let Some(r) = window(&app).and_then(|(_, h)| overlay::place(h)).filter(|_| is_visible(&app)) else { return };
+        let Some((_, h)) = window(&app).filter(|_| is_visible(&app)) else { return };
+        let Some(r) = overlay::place(h) else { return };
+        let up = held(&UP).as_ref().map(|u| Up {
+            at: r,
+            screen: air::screen_of(&app, &r).unwrap_or(u.screen.clone()),
+            ..u.clone()
+        });
+        if let Some(f) = up.as_ref().and_then(form) {
+            shade::show(LABEL, h, f);
+        }
         if free().is_some() {
             super::let_go(&app, r);
         } else {
@@ -220,6 +234,25 @@ fn spots(up: &Up) -> Vec<Spot> {
     }
 }
 
+/// The form as its shadow follows it. Those that are only a bulge of the edge have none.
+fn form(up: &Up) -> Option<shade::Form> {
+    let (r, k) = (up.at, up.screen.scale);
+    let (e, on) = (END_ROOM * k, 60.0 * k);
+    let (at, radius) = match up.kind {
+        // On into the edge it hangs on, where nothing ends.
+        Kind::Sheet => {
+            let x = if up.edge == Some(Edge::Left) { r.x - on } else { r.x };
+            (Rect::new(x, r.y + e, r.w + on, r.h - 2.0 * e), 20.0)
+        }
+        Kind::Hang => (Rect::new(r.x + e, r.y - on, r.w - 2.0 * e, r.h + on), 20.0),
+        Kind::Rise => (Rect::new(r.x + e, r.y, r.w - 2.0 * e, r.h), 20.0),
+        Kind::Card => (r, 20.0),
+        Kind::Circle => (r, r.w / 2.0 / k),
+        Kind::Bulge | Kind::Quarter => return None,
+    };
+    Some(shade::Form { at, radius: radius * k, within: up.screen.frame, scale: k })
+}
+
 pub fn show(
     app: &AppHandle,
     to: Rect,
@@ -241,6 +274,7 @@ pub fn show(
         let t = held(&TALK);
         let _ = HEARD.wait_timeout_while(t, Duration::from_millis(3000), |t| !t.ready);
     }
+    shade::hide(LABEL);
     let turn = next();
     let seen = w.is_visible().unwrap_or(false);
     // One that is just going turns around.
@@ -279,7 +313,11 @@ pub fn show(
         std::thread::spawn(move || leave_with_pointer(&app));
     }
     std::thread::spawn(move || {
-        sleep(SETTLED);
+        sleep(NEARLY);
+        if let Some(f) = form(&up).filter(|_| is_now(turn)) {
+            shade::show(LABEL, h, f);
+        }
+        sleep(SETTLED - NEARLY);
         if is_now(turn) {
             overlay::cut(h, &spots(&up));
         }
@@ -340,6 +378,7 @@ pub fn hide(app: &AppHandle, _: Option<Edge>, reduce: bool) -> AppResult<()> {
         announce(app, false);
         return Ok(());
     }
+    shade::hide(LABEL);
     LEAVING.store(true, Ordering::SeqCst);
     // At once, so that no key pressed meanwhile ends up in a panel that is just going.
     overlay::give_back();
@@ -361,6 +400,7 @@ pub fn hide(app: &AppHandle, _: Option<Edge>, reduce: bool) -> AppResult<()> {
 /// The slider goes back into its edge and comes out of the other one. It stays there unseen in between, so that no key
 /// pressed meanwhile ends up in another app.
 pub fn cross(app: &AppHandle, to: Rect, edge: Edge, keyboard: bool, reduce: bool) -> AppResult<()> {
+    shade::hide(LABEL);
     let (turn, up) = (next(), held(&UP).clone());
     if let (Some(up), Some((_, h))) = (up, window(app)) {
         overlay::whole(h);
@@ -392,6 +432,7 @@ pub fn over_fullscreen(_: &AppHandle, _on: bool) -> AppResult<()> {
     Ok(())
 }
 pub fn vanish(app: &AppHandle) -> AppResult<()> {
+    shade::hide(LABEL);
     let turn = next();
     if let (Some((w, h)), Some(up)) = (window(app), held(&UP).take()) {
         LEAVING.store(true, Ordering::SeqCst);

@@ -91,6 +91,8 @@ pub mod push;
 #[cfg(windows)]
 mod sendto;
 #[cfg(windows)]
+pub mod shade;
+#[cfg(windows)]
 mod share;
 #[cfg(windows)]
 pub mod shot;
