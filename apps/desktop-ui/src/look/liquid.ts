@@ -12,7 +12,8 @@ import type { Hue } from "./light";
 /** The light of a page, where the page itself has it (Ground). The dial and the slider bring their own at once. */
 export function glowOf(page: string): { hue: Hue; x: number; y: number; rx: number; ry: number; rest: number } | null {
   switch (page) {
-    case "dial": case "slider": return null;
+    // A card has its light on its own face.
+    case "dial": case "slider": case "pip": return null;
     case "now": case "palette": case "shot": return { hue: "sky", x: 0.5, y: 0.14, rx: 0.72, ry: 0.7, rest: 0.42 };
     case "confirm": return { hue: "steel", x: 0.8, y: 0.9, rx: 1.25, ry: 0.9, rest: 0.42 };
     case "challenge": return { hue: "clay", x: 0.24, y: 0.2, rx: 1.25, ry: 0.9, rest: 0.42 };
@@ -137,7 +138,7 @@ class Liquid {
 }
 
 /** Lets the window of this page flow, as the host tells it. Answers how to end that. */
-export function liquid(first: () => Promise<Flow | null>, event: "slide.flow" | "shelf.flow"): () => void {
+export function liquid(first: () => Promise<Flow | null>, event: "slide.flow" | "shelf.flow" | "pip.flow"): () => void {
   const page = document.getElementById("app");
   if (!page) return () => {};
   const l = new Liquid(page);

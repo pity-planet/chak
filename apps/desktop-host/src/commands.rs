@@ -171,6 +171,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
                 let _ = crate::edges::refresh_keys(&a);
                 crate::ring::refresh(&h);
                 let _ = crate::media_keys::refresh(&h);
+                let _ = crate::pip::refresh(&h);
                 let _ = crate::slide::refresh_edges(&h);
             }
             #[cfg(target_os = "macos")]
@@ -379,7 +380,12 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
             let _ = crate::media_keys::refresh(&h);
         }
         #[cfg(windows)]
-        let _ = crate::bar::refresh(&h);
+        {
+            let _ = crate::bar::refresh(&h);
+            if matches!(id, ModuleId::Window | ModuleId::Focus) {
+                let _ = crate::pip::refresh(&h);
+            }
+        }
         let _ = crate::slide::refresh(&h);
         if !a.is_paused() {
             h.state::<Hotkeys>().resume(&h, &a);
@@ -458,6 +464,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
         crate::air::register(&mut r, handle);
         crate::rim::register(&mut r, handle);
         crate::menu::register(&mut r);
+        crate::pip::register(&mut r, handle);
         crate::hud::register(&mut r);
         crate::corners::register(&mut r, handle);
         crate::ring::register(&mut r, handle);

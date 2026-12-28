@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import { call, subscribe, type AgentSession, type AlarmItem, type AlarmState, type CheckItem, type DayItem, type HabitItem, type Reminder, type TimerView, type TodayState, type WeatherView } from "./lib/api";
   import Card from "./look/Card.svelte";
+  import { liquid } from "./look/liquid";
   import { follow } from "./look/paint";
   import Pix from "./look/Pix.svelte";
   import { glance, NAMES, type CardId, type Facts, type Glance } from "./look/cards";
@@ -42,6 +43,7 @@
   onMount(() => {
     quiet(call("pip.get", {}), (v) => { p = v; load(); });
     const off = follow(["palette", "contrast", "motion"]);
+    const still = navigator.userAgent.includes("Mac") ? null : liquid(() => call("pip.flow", {}), "pip.flow");
     const stop = subscribe(({ type, payload }) => {
       // A card that is put away keeps its face until it is back in the edge.
       if (type === "pip.changed") { const next = payload as typeof p; clearTimeout(leaving); if (next.card) { p = next; load(); } else leaving = window.setTimeout(() => (p = next), 900); }
@@ -50,7 +52,7 @@
       else if (type === "agent.changed") agents = payload as AgentSession[];
       else if (type === "items.changed" || type === "modules.changed" || type === "agenda.changed") load();
     }, load);
-    return () => { off(); void stop.then((f) => f()); };
+    return () => { off(); still?.(); void stop.then((f) => f()); };
   });
   // Nothing ticks while no card is out.
   $effect(() => {
@@ -78,7 +80,9 @@
 
 <style>
   :global(:root[data-page="pip"]), :global([data-page="pip"] :is(body, #app)) { background: transparent; }
-  .pip { position: relative; height: 100vh; } .pip :global(.card) { border-radius: 20px; }
+  .pip { position: relative; height: 100vh; }
+  /* On Windows the window has room above and below for the hollows. */
+  :global(:root[data-liquid]) .pip:is(.left, .right) { height: calc(100vh - 2 * var(--end)); top: var(--end); } .pip :global(.card) { border-radius: 20px; }
   /* On the side of the screen it is one with the frame: no corner there, and as black as the frame. */
   .pip.left :global(.card) { border-radius: 0 20px 20px 0; } .pip.right :global(.card) { border-radius: 20px 0 0 20px; } .pip:is(.left, .right)::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 26px; background: linear-gradient(to right, #000, #0000); pointer-events: none; } .pip.right::after { inset: 0 0 0 auto; transform: scaleX(-1); } .s0 :global(.card) { padding: 11px 12px 9px; } .s0 :global(header b) { font-size: 13px; } .s0 :global(header span), .s0 :global(footer) { font-size: 11px; }
   .keys { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; opacity: 0; transition: opacity 120ms; } .pip:hover .keys, .keys:focus-within { opacity: 1; }

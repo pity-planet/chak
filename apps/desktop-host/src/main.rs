@@ -57,6 +57,9 @@ mod pager;
 mod perf;
 #[cfg(target_os = "macos")]
 mod pip;
+#[cfg(windows)]
+#[path = "pip_win.rs"]
+mod pip;
 mod progress;
 mod recall;
 mod remote;
@@ -267,7 +270,10 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
                 slide::displays_changed(&app);
                 let _ = ambient_commands::start(&app);
                 #[cfg(windows)]
-                let _ = bar::refresh(&app);
+                {
+                    let _ = bar::refresh(&app);
+                    let _ = pip::refresh(&app);
+                }
                 #[cfg(target_os = "macos")]
                 {
                     let _ = bar::refresh(&app);
@@ -333,6 +339,9 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
         std::thread::spawn(move || {
             if let Err(e) = media_keys::refresh(&app) {
                 eprintln!("volume keys failed: {}", e.message);
+            }
+            if let Err(e) = pip::refresh(&app) {
+                eprintln!("card failed: {}", e.message);
             }
             // Its page takes a moment, and nothing at the start waits for it.
             std::thread::sleep(std::time::Duration::from_secs(4));

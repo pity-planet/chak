@@ -119,7 +119,6 @@ pub const UNAVAILABLE: &[(&str, &str, &str, &[&str])] = &[
         "트랙패드 제스처는 아직 Windows에서 사용할 수 없습니다.",
         &["gestures.get", "gestures.set"],
     ),
-    ("pip", "화면 속 화면", "Windows에서는 사용할 수 없습니다.", &["pip.get", "pip.set", "pip.drag"]),
     (
         "system_heat",
         "발열 상태",

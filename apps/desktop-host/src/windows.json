@@ -433,6 +433,7 @@
     "focus.today",
     "items.list",
     "pip.drag",
+    "pip.flow",
     "pip.get",
     "pip.set",
     "reminders.list",

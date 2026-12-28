@@ -755,8 +755,9 @@ interface Commands {
   "ring.run": [{ slice: string | null; deed: string | null; to?: string }, null];
   "gestures.get": [Record<string, never>, Gestures];
   "gestures.set": [Gestures, Gestures];
-  "pip.get": [Record<string, never>, { card: string | null; size: number }];
-  "pip.set": [{ card?: string; size?: number }, { card: string | null; size: number }];
+  "pip.get": [Record<string, never>, { card: string | null; size: number; side?: "left" | "right" | null }];
+  "pip.set": [{ card?: string; size?: number }, { card: string | null; size: number; side?: "left" | "right" | null }];
+  "pip.flow": [Record<string, never>, Flow | null];
   "pip.drag": [Record<string, never>, null];
   "tray.count": [Record<string, never>, number];
   "tray.list": [{ shots: boolean }, {path:string; image:string|null}[]];

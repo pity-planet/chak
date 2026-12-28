@@ -10,7 +10,6 @@
   import Guard from "./Guard.svelte";
   import type { Act } from "./index";
   import Place from "./Place.svelte";
-  import { mac } from "./prefs.svelte";
   let { act }: { act: Act } = $props();
   let s = $state<TodayState | null>(null);
   let apps = $state<AppInfo[]>([]);
@@ -19,7 +18,7 @@
   onMount(() => {
     void act(load);
     void call("apps.list", {}).then((l) => (apps = l), () => {});
-    if (mac) void call("pip.get", {}).then((p) => (out = p), () => {});
+    void call("pip.get", {}).then((p) => (out = p), () => {});
     const stop = subscribe(({ type, payload }) => { if (type === "agenda.changed") void load().catch(() => {}); else if (type === "pip.changed") out = payload as typeof out; }, () => void load().catch(() => {}));
     return () => void stop.then((f) => f());
   });
@@ -47,13 +46,11 @@
   </div>
   <AppTime {act} {s} {apps} reload={load} />
   <Guard {act} {s} {apps} reload={load} />
-  {#if mac}
     <h2>화면에 띄울 카드</h2>
     <div class="group">
       <div class="row"><span class="grow">화면에 띄울 카드</span><select class="btn" aria-label="화면에 띄울 카드" value={out.card ?? ""} onchange={(e) => float({ card: e.currentTarget.value })}><option value="">없음</option>{#each FLOATS as [id, name] (id)}<option value={id}>{name}</option>{/each}</select></div>
       {#if out.card}<div class="row"><span class="grow">크기</span><div class="seg" role="radiogroup" aria-label="카드 크기">{#each ["작게", "보통", "크게"] as name, i (name)}<button type="button" role="radio" aria-checked={out.size === i} onclick={() => float({ size: i })}>{name}</button>{/each}</div></div>{/if}
     </div>
-  {/if}
 {/if}
 
 <style>
