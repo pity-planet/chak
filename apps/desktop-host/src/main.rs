@@ -47,6 +47,9 @@ mod media_keys;
 mod menu;
 #[cfg(target_os = "macos")]
 mod menubar;
+#[cfg(windows)]
+#[path = "meter_win.rs"]
+mod meter;
 mod operator;
 #[cfg(target_os = "macos")]
 mod over;
@@ -90,6 +93,10 @@ use tauri::{Emitter, Manager, RunEvent};
 
 /// Given by the system when it starts the app at login.
 const AT_LOGIN: &str = "--at-login";
+
+/// The name people see, always in small letters and with the point. What the system knows the app by stays as it was: the
+/// settings and rights of everybody who has it hang on that.
+pub const NAME: &str = ".wildchak";
 
 /// What the system offers. Both have the same names for what the app does on either.
 #[cfg(target_os = "macos")]
@@ -273,6 +280,7 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
                 {
                     let _ = bar::refresh(&app);
                     let _ = pip::refresh(&app);
+                    let _ = spend::refresh(&app);
                 }
                 #[cfg(target_os = "macos")]
                 {
@@ -333,6 +341,7 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
     #[cfg(windows)]
     {
         hud::listen(handle);
+        meter::listen(handle);
         media_keys::listen(handle);
         ring::refresh(handle);
         let app = handle.clone();
@@ -342,6 +351,9 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
             }
             if let Err(e) = pip::refresh(&app) {
                 eprintln!("card failed: {}", e.message);
+            }
+            if let Err(e) = spend::refresh(&app) {
+                eprintln!("usage failed: {}", e.message);
             }
             // Its page takes a moment, and nothing at the start waits for it.
             std::thread::sleep(std::time::Duration::from_secs(4));

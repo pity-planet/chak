@@ -1,5 +1,8 @@
 use crate::{displays, logic::*};
 use ol_core::{platform::Brightness, AppResult};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 use windows::{
     core::{w, BSTR, PCWSTR},
     Win32::{
@@ -9,6 +12,7 @@ use windows::{
     },
 };
 pub fn read(change: Option<(String, f64)>) -> AppResult<Vec<Brightness>> {
+    let _ours = change.is_some().then(Ours::begin);
     let screens = displays::list()?;
     let mut result = Vec::new();
     for screen in screens {
@@ -177,6 +181,78 @@ fn internal(
     (percent <= 100).then_some(f64::from(percent) / 100.)
 }
 
+/// While this app changes a level, and a moment longer: what is told then is known already.
+struct Ours;
+static OURS: Mutex<Option<Instant>> = Mutex::new(None);
+const AFTER: Duration = Duration::from_millis(1200);
+impl Ours {
+    fn begin() -> Self {
+        *OURS.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now() + Duration::from_secs(8));
+        Self
+    }
+}
+impl Drop for Ours {
+    fn drop(&mut self) {
+        *OURS.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now() + AFTER);
+    }
+}
+fn is_ours() -> bool {
+    OURS.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|until| Instant::now() < until)
+}
+/// A key moves the level by a step that can be seen. What a light sensor does goes on in small ones, and says nothing.
+fn by_hand(before: Option<u32>, now: u32) -> bool {
+    before.is_some_and(|b| b.abs_diff(now) >= 4)
+}
+/// Tells when somebody else has changed the brightness of the built-in screen: the keys for it are not given to apps, but
+/// what they did is. Answers how to end it.
+pub fn watch(tell: impl Fn(String, f64) + Send + 'static) -> Arc<AtomicBool> {
+    let on = Arc::new(AtomicBool::new(true));
+    let still = on.clone();
+    std::thread::spawn(move || {
+        // SAFETY: a thread of its own, whose interfaces all end before it does.
+        unsafe {
+            if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
+                return;
+            }
+            let _ = listen(&still, &tell);
+            CoUninitialize();
+        }
+    });
+    on
+}
+fn listen(on: &AtomicBool, tell: &impl Fn(String, f64)) -> Option<()> {
+    let service = connect()?;
+    let level = |row: &IWbemClassObject, key| u32::try_from(&property(row, key)?).ok().filter(|v| *v <= 100);
+    let mut before = displays::list()
+        .ok()?
+        .iter()
+        .find_map(|d| level(&query(&service, "WmiMonitorBrightness", &d.id)?, w!("CurrentBrightness")));
+    // SAFETY: a fixed question, and one initialized output slot for every answer.
+    unsafe {
+        let how = WBEM_FLAG_RETURN_IMMEDIATELY | WBEM_FLAG_FORWARD_ONLY;
+        let ask = BSTR::from("SELECT * FROM WmiMonitorBrightnessEvent");
+        let events = service.ExecNotificationQuery(&"WQL".into(), &ask, how, None).ok()?;
+        while on.load(Ordering::SeqCst) {
+            let (mut row, mut n) = ([None], 0);
+            let status = events.Next(5000, &mut row, &mut n);
+            let Some(row) = row[0].take() else {
+                // Nothing happened for a while, which is no reason to end.
+                if status.is_ok() {
+                    continue;
+                }
+                return None;
+            };
+            let Some(now) = level(&row, w!("Brightness")) else { continue };
+            let name = BSTR::try_from(&property(&row, w!("InstanceName"))?).ok()?;
+            let id = panel_id(&String::from_utf16(&name).ok()?)?.to_string();
+            if by_hand(before.replace(now), now) && !is_ours() && on.load(Ordering::SeqCst) {
+                tell(id, f64::from(now) / 100.0);
+            }
+        }
+    }
+    Some(())
+}
+
 /// Sets the level of one display. Answers what it is then.
 pub fn set_direct(id: &str, level: f64) -> AppResult<f64> {
     Ok(read(Some((id.to_owned(), level)))?.into_iter().find_map(|b| b.level).unwrap_or(level))
@@ -193,3 +269,18 @@ pub fn system_key(_up: bool, _fine: bool) -> AppResult<()> {
 }
 /// A change that fails is told to who asked for it, at once.
 pub fn on_failure(_: impl Fn(String) + Send + Sync + 'static) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_key_is_told_from_a_sensor_and_from_ourselves() {
+        assert!(by_hand(Some(50), 60) && by_hand(Some(50), 44));
+        assert!(!by_hand(Some(50), 52) && !by_hand(None, 80));
+        let ours = Ours::begin();
+        assert!(is_ours());
+        drop(ours);
+        // It is told a moment after it was done.
+        assert!(is_ours());
+    }
+}

@@ -64,7 +64,7 @@ export const GROUPS = [
   ]],
   ["연결", [
     { id: "share", name: "기기 함께 쓰기", pic: "air", line: "내 컴퓨터끼리 클립보드와 파일을 주고받습니다", module: "share", words: "에어드롭 airdrop 클립보드 공유 유니버설 복사 붙여넣기 파일 보내기 받기 맥 윈도우 동기화" },
-    { id: "usage", name: "AI 사용량", pic: "usage", line: "Claude와 Codex를 얼마나 썼는지 봅니다", module: "agent", mac: true, words: "클로드 코드 코덱스 gpt 토큰 한도 요금 작업 알림 연결" },
+    { id: "usage", name: "AI 사용량", pic: "usage", line: "Claude와 Codex를 얼마나 썼는지 봅니다", module: "agent", words: "클로드 코드 코덱스 gpt 토큰 한도 요금 작업 알림 연결" },
     { id: "ai", name: "AI", pic: "agent", line: "문서를 요약할 AI를 고릅니다", words: "인공지능 클로드 로컬 모델 api 키" },
     { id: "remote", name: "휴대폰", pic: "phone", line: "휴대폰으로 이 컴퓨터를 조절합니다", module: "remote", words: "리모컨 아이폰 안드로이드 원격 qr" },
   ]],

@@ -5,15 +5,16 @@
    */
   import { onMount } from "svelte";
   import { call, subscribe, type RimFlow } from "./lib/api";
-  import { css, Form, hung, type Spring } from "./look/drop";
+  import { css, Form, hung, limb, type Spring } from "./look/drop";
+  import { EdgeLight } from "./look/lamp";
   import { follow } from "./look/paint";
   import Pix, { type Pic } from "./look/Pix.svelte";
 
-  const END = 31, RIM = 6, RADIUS = 8, ROW = 34, WIDE = 118;
+  const END = 31, RIM = 6, RADIUS = 8, ROW = 34, WIDE = 118, STAGE = [150, 200] as const;
   const LIVELY: Spring = [300, 25], CALM: Spring = [210, 28];
   let v = $state<RimFlow | null>(null);
   let open = $state(false), lid = $state(true), settled = $state(false), over = $state(-1);
-  let form: HTMLElement, ring: HTMLElement, tab: HTMLElement;
+  let form: HTMLElement, ring: HTMLElement, tab: HTMLElement, glow = $state<HTMLElement>(), light: EdgeLight | null = null;
   let body = new Form([0, 0, 0, 1]), bulge = new Form([26, 0]);
   let frame = 0, away = 0;
   /** Only a form that is larger than the way through it can have one: while the drop grows there is none. */
@@ -38,14 +39,25 @@
     form.style.clipPath = outline;
     ring.style.clipPath = !ringed ? "inset(50%)" : outline.replace('path("', 'path(evenodd,"').replace(/"\)$/, `${hole()}")`);
     const m = v.h / 2, foot = v.card[2] + RIM - 0.5;
-    tab.style.clipPath = reach > 0.3 ? css([hung(m - half, m + half, reach, 0, v.h, (along, far) => place(along, foot + far))]) : "inset(50%)";
-    frame = body.moving(now) || bulge.moving(now) ? requestAnimationFrame(draw) : 0;
+    tab.style.clipPath = reach > 0.3 ? css([limb({ from: m - half, to: m + half, depth: reach, at: m, thick: 10, reach: 0 }, (along, far) => place(along, foot + far))]) : "inset(50%)";
+    const lights = light?.step() ?? false;
+    frame = body.moving(now) || bulge.moving(now) || lights ? requestAnimationFrame(draw) : 0;
   }
   function go() { cancelAnimationFrame(frame); draw(); }
   const bend = (half: number, reach: number, s: Spring) => { bulge.go([half, reach], v?.reduce ? null : [s, s], seconds()); go(); };
+  /** The light goes to the button under the pointer, and into the rim when there is none. */
+  function shine(i: number) {
+    if (!glow || !v) return;
+    light ??= new EdgeLight(glow, STAGE[0], STAGE[1], right ? "right" : "left");
+    const far = i < 0 ? -20 : WIDE / 2, y = STAGE[1] / 2 + (i < 0 ? 0 : (i + 0.5 - rows.length / 2) * ROW);
+    light.aim(i < 0 ? { x: right ? STAGE[0] - far : far, y, rx: 60, ry: 40, rest: 0 } : { x: right ? STAGE[0] - far : far, y, rx: 96, ry: 60, rest: 0.55 });
+    go();
+  }
+  function point(i: number) { if (i === over) return; over = i; if (i >= 0) shine(i); }
   function play(next: RimFlow | null) {
     if (!next || next.turn <= (v?.turn ?? -1)) return;
     const whole = [END, next.h - END, next.card[2] + RIM, 0];
+    if (next.edge !== v?.edge) { light?.off(); light = null; }
     v = next;
     if (next.way === "none") { form.style.clipPath = ring.style.clipPath = tab.style.clipPath = "inset(50%)"; lid = true; settled = open = ringed = false; cancelAnimationFrame(frame); return; }
     if (next.way === "come" || next.way === "stay") {
@@ -69,9 +81,9 @@
   }
   function fold() {
     clearTimeout(leaving);
-    leaving = window.setTimeout(() => { if (!open) return; open = false; over = -1; void call("rim.open", { on: false }); if (settled) bend(26, 16, CALM); }, 280);
+    leaving = window.setTimeout(() => { if (!open) return; open = false; over = -1; shine(-1); void call("rim.open", { on: false }); if (settled) bend(26, 16, CALM); }, 300);
   }
-  function pick(what: string) { open = false; over = -1; void call("rim.open", { on: false }); if (settled) bend(26, 16, CALM); void call("over.tool", { what }).catch(() => {}); }
+  function pick(what: string) { open = false; over = -1; shine(-1); void call("rim.open", { on: false }); if (settled) bend(26, 16, CALM); void call("over.tool", { what }).catch(() => {}); }
   onMount(() => {
     const paint = follow(["motion", "contrast"]);
     const ask = () => void call("rim.flow", {}).then(play, () => {});
@@ -84,14 +96,14 @@
 <div class={["form", { lid }]} bind:this={form}></div>
 <div class="ring" bind:this={ring}></div>
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="tab" bind:this={tab} onpointerenter={unfold} onpointerleave={fold} style:--at={over}>
+<div class="tab" bind:this={tab} onpointerenter={unfold} onpointerleave={fold}>
   {#if v}
+    <div class="light" bind:this={glow} style:left={`${right ? v.card[0] - RIM - STAGE[0] : v.card[0] + v.card[2] + RIM}px`}></div>
     <div class={["stage", { right }]} style:left={`${right ? v.card[0] - RIM - WIDE : v.card[0] + v.card[2] + RIM}px`} style:width={`${WIDE}px`}>
       <span class={["sign", { gone: open }]}><Pix name={right ? "right" : "left"} size={11} /></span>
       <div class={["rows", { open }]} style:height={`${rows.length * ROW}px`}>
-        {#if over >= 0}<i class="glow" style:top={`${(over + 0.5) * ROW}px`}></i>{/if}
         {#each rows as [id, pic, name], i (id)}
-          <button type="button" tabindex={open ? 0 : -1} onpointerenter={() => (over = i)} onclick={() => (open ? pick(id) : unfold())}><Pix name={pic} size={11} /><span>{name}</span></button>
+          <button type="button" tabindex={open ? 0 : -1} onpointerenter={() => point(i)} onclick={() => (open ? pick(id) : unfold())}><Pix name={pic} size={11} /><span>{name}</span></button>
         {/each}
       </div>
     </div>
@@ -103,8 +115,8 @@
   .form { opacity: 0; transition: opacity 130ms; } .form.lid { opacity: 1; transition: opacity 70ms; }
   .tab { position: fixed; inset: 0; background: #000; clip-path: inset(50%); color: #fff; }
   .stage { position: absolute; top: 0; bottom: 0; }
-  .sign { position: absolute; top: 50%; left: 8px; translate: -50% -50%; transition: opacity 100ms 60ms; } .right .sign { left: auto; right: 8px; translate: 50% -50%; } .gone { opacity: 0; transition-delay: 0ms; }
-  .rows { position: absolute; top: 50%; left: 8px; right: 8px; translate: 0 -50%; opacity: 0; pointer-events: none; transition: opacity 80ms; } .rows.open { opacity: 1; pointer-events: auto; transition: opacity 160ms 90ms; }
-  .glow { position: absolute; left: 50%; width: 192px; height: 120px; translate: -50% -50%; background: radial-gradient(closest-side, #2f7bff99, transparent); transition: top 160ms cubic-bezier(0.2, 0.78, 0.2, 1); pointer-events: none; }
-  button { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; margin: 2px 0; padding: 0 0 0 11px; border: 0; border-radius: 15px; background: none; color: #fff; font-size: 12px; font-weight: 500; text-align: left; white-space: nowrap; } button:hover { background: #ffffff33; }
+  .sign { position: absolute; top: 50%; left: 8px; translate: -50% -50%; transition: opacity 200ms 120ms; } .right .sign { left: auto; right: 8px; translate: 50% -50%; } .gone { opacity: 0; transition: opacity 80ms; }
+  .rows { position: absolute; top: 50%; left: 8px; right: 8px; translate: 0 -50%; opacity: 0; pointer-events: none; transition: opacity 80ms; } .rows.open { opacity: 1; pointer-events: auto; transition: opacity 200ms 80ms; }
+  .light { position: absolute; top: calc(50% - 100px); width: 150px; height: 200px; pointer-events: none; } .light :global(.glow) { display: block; width: 100%; height: 100%; }
+  button { position: relative; display: flex; align-items: center; gap: 7.5px; width: 100%; height: 30px; margin: 2px 0; padding: 0 0 0 10.5px; border: 0; border-radius: 15px; background: none; color: #fff; font-size: 12px; font-weight: 500; text-align: left; white-space: nowrap; } button:hover { background: #ffffff33; }
 </style>

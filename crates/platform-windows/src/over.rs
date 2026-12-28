@@ -83,11 +83,8 @@ mod native {
         unsafe { SetWindowPos(h, Some(HWND_BOTTOM), 0, 0, 0, 0, how) }.map_err(|_| denied())
     }
     /// Whether a button is held down on something that is neither this window nor of its app, nor ours, nor the taskbar.
-    pub fn elsewhere(id: &str) -> bool {
+    pub fn elsewhere(id: &str, (x, y): (i32, i32)) -> bool {
         use windows::Win32::Foundation::{HWND, POINT};
-        if !crate::overlay::pressed() {
-            return false;
-        }
         let Some(card) = crate::logic::Key::parse(id).map(|k| HWND(k.0 as _)) else { return false };
         let pid = |h: HWND| {
             let mut pid = 0;
@@ -95,19 +92,21 @@ mod native {
             unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
             pid
         };
-        let (mut p, mut class) = (POINT::default(), [0; 64]);
-        // SAFETY: live outputs of the sizes given; handles are only asked about.
-        let on = unsafe {
-            if GetCursorPos(&mut p).is_err() {
-                return false;
-            }
-            let on = GetAncestor(WindowFromPoint(p), GA_ROOT);
+        let mut class = [0; 64];
+        // SAFETY: a live output of the size given; handles are only asked about.
+        let (on, owner, framed) = unsafe {
+            let on = GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT);
             GetClassNameW(on, &mut class);
-            on
+            let style = GetWindowLongW(on, GWL_STYLE) as u32;
+            (on, GetAncestor(on, GA_ROOTOWNER), style & WS_CAPTION.0 == WS_CAPTION.0)
         };
         let class = crate::displays::wide(&class);
+        // Menus and lists of the app in the card belong to it. Another window of the same app does not, nor does the
+        // desktop, which is a window of the Explorer.
+        let own = pid(on) == pid(card) && !framed && !matches!(class.as_str(), "Progman" | "WorkerW");
         on != card
-            && pid(on) != pid(card)
+            && owner != card
+            && !own
             && pid(on) != std::process::id()
             && !matches!(
                 class.as_str(),

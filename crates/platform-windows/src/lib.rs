@@ -70,12 +70,18 @@ mod later;
 #[cfg(windows)]
 mod load;
 #[cfg(windows)]
+pub mod meter;
+#[cfg(windows)]
 mod names;
 #[cfg(windows)]
 mod net;
 pub mod over;
 #[cfg(windows)]
 pub mod overlay;
+#[cfg(windows)]
+pub mod pipe;
+#[cfg(windows)]
+pub mod press;
 #[cfg(windows)]
 pub mod push;
 #[cfg(windows)]
@@ -125,8 +131,6 @@ pub const UNAVAILABLE: &[(&str, &str, &str, &[&str])] = &[
         "Windows에서는 발열 상태를 확인할 수 없습니다. CPU, 메모리, 네트워크는 볼 수 있습니다.",
         &[],
     ),
-    ("spend_dot", "AI 사용량 화면 표시", "AI 사용량 화면 표시는 아직 Windows에서 사용할 수 없습니다.", &[]),
-    ("agent_parents", "AI 작업을 실행한 앱 확인", "Windows에서는 어느 앱의 작업인지 확인할 수 없습니다.", &[]),
     (
         "over_fullscreen",
         "전체 화면 게임 위에 표시",

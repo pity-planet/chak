@@ -274,6 +274,10 @@ pub fn show(
     if !whole {
         tell(app, turn, "come", &up, fresh, whole, reduce);
     }
+    if !keyboard && !NOTICE.load(Ordering::SeqCst) {
+        let app = app.clone();
+        std::thread::spawn(move || leave_with_pointer(&app));
+    }
     std::thread::spawn(move || {
         sleep(SETTLED);
         if is_now(turn) {
@@ -281,6 +285,44 @@ pub fn show(
         }
     });
     Ok(())
+}
+
+/// A panel that an edge opened, and that nobody has begun to use, leaves again with the pointer. As on the Mac.
+fn leave_with_pointer(app: &AppHandle) {
+    static LATEST: AtomicU64 = AtomicU64::new(0);
+    let turn = LATEST.fetch_add(1, Ordering::SeqCst) + 1;
+    let mut away = None;
+    while away != Some(3) {
+        sleep(Duration::from_millis(250));
+        // Called to another place since then, where this begins anew.
+        if LATEST.load(Ordering::SeqCst) != turn {
+            return;
+        }
+        let slide = app.state::<Slide>();
+        let now = slide.page() == "now";
+        let typing = !now && window(app).is_some_and(|(w, _)| w.is_focused().unwrap_or(false));
+        if typing
+            || NOTICE.load(Ordering::SeqCst)
+            || !is_visible(app)
+            || !*slide.passive()
+            || (!now && (slide.prefs().pinned || free().is_some()))
+        {
+            return;
+        }
+        if now && away.is_none() {
+            away = Some(0);
+        }
+        // The margin spans the gap between the edge of the screen and the panel.
+        let margin = if away.is_some() { 20.0 } else { 0.0 };
+        away = left(away, near_pointer(app, margin));
+    }
+    let _ = super::hide(app);
+}
+/// Whether the pointer is on the panel or within so many points of it.
+fn near_pointer(app: &AppHandle, margin: f64) -> bool {
+    let up = held(&UP).as_ref().map(|u| (u.at, margin * u.screen.scale));
+    let (Some((r, m)), Ok(p)) = (up, app.cursor_position()) else { return false };
+    (r.x - m..=r.x + r.w + m).contains(&p.x) && (r.y - m..=r.y + r.h + m).contains(&p.y)
 }
 
 fn away(w: &WebviewWindow, h: isize) {

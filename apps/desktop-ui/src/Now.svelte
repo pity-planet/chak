@@ -11,7 +11,6 @@
   let alarm=$state<AlarmState|null>(null);
   let media=$state<AmbientState|null>(null);
   let day=$state<TodayState|null>(null);
-  let query=$state("");
   const event=$derived(day?nextEvent({today:day,now} as Parameters<typeof nextEvent>[0]):null);
   function refresh(){
     void call("focus.today",{today:today(),tomorrow:tomorrow()}).then(v=>day=v,()=>day=null);
@@ -21,7 +20,7 @@
   }
   onMount(()=>{
     const stop=subscribe(({type,payload})=>{
-      if(type==="slide.visibility"){visible=(payload as {visible:boolean}).visible;query="";}
+      if(type==="slide.visibility"){visible=(payload as {visible:boolean}).visible;}
       if(type==="alarm.changed") alarm=payload as AlarmState;
       if(type==="timer.changed") timer=payload as TimerView;
       if(type==="ambient.changed") media=payload as AmbientState;
@@ -37,10 +36,8 @@
     return ()=>{clearInterval(id);clearInterval(slow);};
   });
   function control(action:"previous"|"play_pause"|"next"){void call("media.control",{action}).then(v=>media=v,refresh);}
-  function find(){
-    sessionStorage.setItem("now.query",query);
-    void call("palette.toggle",{}).catch(()=>sessionStorage.removeItem("now.query"));
-  }
+  /** The search itself opens at once: nothing is typed here first. */
+  function find(){void call("palette.toggle",{}).catch(()=>{});}
 </script>
 <svelte:window onkeydown={e=>{if(e.key==="Escape" && !e.isComposing)void call("slide.hide",{}).catch(()=>{});}}/>
 <Ground hue="sky" x={0.5} y={0.14} rx={0.72} ry={0.7} rest={0.42} root={["top"]} />
@@ -61,13 +58,14 @@
   {:else if !media?.track && !alarm?.ringing && timer?.phase!=="running"}
     <div><b>{clock(now)}</b>{now.toLocaleDateString("ko-KR",{month:"long",day:"numeric",weekday:"long"})}</div>
   {/if}
-  <form onsubmit={e=>{e.preventDefault();find();}}><input type="search" aria-label="검색" placeholder="검색" bind:value={query}/><button aria-label="검색"><Pix name="search" size={17}/></button></form>
+  <button type="button" class="find" onclick={find}><span>검색</span><Pix name="search" size={17}/></button>
 </section>
 <style>
  section{height:100%;padding:32px calc(var(--end) + 18px) 18px;display:flex;flex-direction:column;justify-content:center;gap:7px}
- div,form{display:flex;align-items:center;gap:10px;min-height:34px}
- strong,input{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ div,.find{display:flex;align-items:center;gap:10px;min-height:34px}
+ strong,.find span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  b{font-size:32px;font-variant-numeric:tabular-nums}
- button,input{background:transparent;color:inherit;border:0;padding:9px}
- form,button:hover{background:color-mix(in srgb,currentColor 10%,transparent);border-radius:16px}
+ button{background:transparent;color:inherit;border:0;padding:9px}
+ .find,button:hover{background:color-mix(in srgb,currentColor 10%,transparent);border-radius:16px}
+ .find{padding:0 12px 0 16px;text-align:left;font:inherit}
 </style>

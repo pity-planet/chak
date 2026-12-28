@@ -468,6 +468,15 @@
     "rim.open",
     "settings.get"
   ],
+  "meter": [
+    "apps.icon",
+    "meter.covers",
+    "meter.grab",
+    "meter.now",
+    "meter.tell",
+    "meter.under",
+    "settings.get"
+  ],
   "hud": [
     "hud.now",
     "settings.get"

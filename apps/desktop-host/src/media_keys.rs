@@ -255,6 +255,27 @@ fn press(app: &AppHandle, p: Press, pending: &mut Option<(Audio, f64)>) -> AppRe
     Ok(())
 }
 
+/// Shows what the keys for the brightness did. Windows keeps those keys to itself, and only tells the outcome.
+#[cfg(windows)]
+fn follow_light(app: &AppHandle, wanted: bool) {
+    static WATCH: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+    let mut watch = WATCH.lock().unwrap_or_else(PoisonError::into_inner);
+    if watch.is_some() == wanted {
+        return;
+    }
+    if let Some(on) = watch.take() {
+        on.store(false, Ordering::SeqCst);
+    }
+    if wanted {
+        let h = app.clone();
+        *watch = Some(brightness::watch(move |id, level| {
+            show(&h, Some(&id), Edge::Left, level, level >= 1.0);
+            let state = h.state::<Arc<App>>();
+            state.bus.publish("control.changed", None, json!({ "displayId": id, "level": level }));
+        }));
+    }
+}
+
 /// Takes the keys as long as the module is on, the app is not paused and the user wants it.
 pub fn refresh(app: &AppHandle) -> AppResult<()> {
     static ON: Mutex<bool> = Mutex::new(false);
@@ -264,6 +285,8 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
         return Ok(());
     }
     let wanted = app.state::<Slide>().prefs().key_display && state.is_enabled(ModuleId::System) && !state.is_paused();
+    #[cfg(windows)]
+    follow_light(app, wanted);
     let mut on = ON.lock().unwrap_or_else(PoisonError::into_inner);
     if wanted == *on && (!wanted || keys_media::is_running()) {
         return Ok(());

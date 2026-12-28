@@ -1,4 +1,6 @@
-# Chak (착)
+<p><img src="docs/yhk-wild.svg" alt="yhk.wild" width="260"></p>
+
+# .wildchak
 
 **Slide Over, 트랙패드 제스처, 매일 쓰는 데스크톱 도구를 작은 앱 하나에 담았습니다.**
 
@@ -6,7 +8,7 @@
 
 [English](README.md)
 
-> **아직 초기 버전입니다.** Mac(Apple Silicon, macOS 13 이상)에서 동작하며 Apple 공증은 받지 않았습니다. Windows 코드는 컴파일과 타입 검사까지만 통과했고, 실제 Windows PC에서 실행해 본 적이 없습니다. 트랙패드 제스처, 위젯 Dock, 날씨, 글자 인식은 Windows에 아직 없습니다.
+> **아직 초기 버전입니다.** Mac(Apple Silicon, macOS 13 이상)에서 동작하며 Apple 공증은 받지 않았습니다. Windows 11에서는 PC 한 대에서 실행해 쓰고 있습니다. 다른 PC와 모니터 두 대, 다른 화면 배율은 시험하지 못했습니다. 트랙패드 제스처, 위젯 Dock, 날씨, 글자 인식은 Windows에 아직 없습니다.
 
 ## 할 수 있는 일
 

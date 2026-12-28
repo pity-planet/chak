@@ -212,7 +212,7 @@ pub fn background(app: &AppHandle, window: &WebviewWindow) -> AppResult<Color> {
 
 fn create(app: &AppHandle, page: &str) -> AppResult<WebviewWindow> {
     let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(format!("index.html#{page}").into()))
-        .title("Operating Layer")
+        .title(crate::NAME)
         .inner_size(860.0, 620.0)
         .min_inner_size(680.0, 440.0)
         .center()
@@ -373,7 +373,7 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&settings, &opens, &line, &pause, &release, &line2, &quit])?;
     TrayIconBuilder::with_id("tray")
         .icon_templated(tray_icon(false)?)
-        .tooltip("Operating Layer")
+        .tooltip(crate::NAME)
         .menu(&menu)
         .on_menu_event(|app, event| {
             if let Some((command, args)) = chosen(event.id().as_ref(), app.state::<Arc<App>>().is_paused()) {
@@ -398,7 +398,7 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     }));
     TrayIconBuilder::with_id("tray")
         .icon(tray_icon(ol_platform_windows::taskbar::is_dark())?)
-        .tooltip("Operating Layer")
+        .tooltip(crate::NAME)
         .on_tray_icon_event(|tray, event| {
             let TrayIconEvent::Click { button, button_state: MouseButtonState::Up, .. } = event else { return };
             if button == MouseButton::Middle {

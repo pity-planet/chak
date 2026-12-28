@@ -254,7 +254,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
         settings(&a)
     });
     let a = app.clone();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     let h = handle.clone();
     r.register(write("settings.set"), move |ctx, args| {
         #[derive(Deserialize)]
@@ -269,7 +269,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
             return Err(AppError::invalid("사용할 수 없는 설정값입니다."));
         }
         a.store().set_setting(&key, &value)?;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         if matches!(key.as_str(), "motion" | "contrast" | "palette") {
             crate::spend::style(&h);
         }
@@ -465,7 +465,8 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
         crate::rim::register(&mut r, handle);
         crate::menu::register(&mut r);
         crate::pip::register(&mut r, handle);
-        crate::hud::register(&mut r);
+        crate::hud::register(&mut r, handle);
+        crate::meter::register(&mut r, handle);
         crate::corners::register(&mut r, handle);
         crate::ring::register(&mut r, handle);
         crate::edges::register(&mut r, app);

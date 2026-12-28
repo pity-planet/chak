@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import logo from "../brand/yhk-wild.svg";
   import { call, subscribe, type Status } from "../lib/api";
   import Switch from "../lib/Switch.svelte";
   import type { Act } from "./index";
@@ -29,10 +30,13 @@
   </div>
   <h2>정보</h2>
   <div class="group">
+    <!-- The logo is used only as the file it is, never drawn again. -->
+    <div class="row brand"><img src={logo} alt="yhk.wild" /><span class="grow"></span><b>.wildchak</b></div>
     <div class="row"><span class="grow">버전</span><span class="dim">{status.version}</span></div>
     <div class="row"><span class="grow">라이선스</span><span class="dim">GPL-3.0</span></div>
+    <div class="row"><span class="grow">저작권</span><span class="dim">© 2026 yhk.</span></div>
     <div class="row"><span class="grow">앱 종료</span><button class="btn" type="button" onclick={() => act(() => call("app.quit", {}))}>종료</button></div>
   </div>
 {/if}
 
-<style> form { display: flex; gap: 6px; } form input { width: 120px; } </style>
+<style> form { display: flex; gap: 6px; } form input { width: 120px; } .brand { min-height: 76px; } .brand img { width: 150px; height: auto; } .brand b { font-size: 17px; font-weight: 700; } </style>

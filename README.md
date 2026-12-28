@@ -1,12 +1,14 @@
-# Chak (착)
+<p><img src="docs/yhk-wild.svg" alt="yhk.wild" width="260"></p>
+
+# .wildchak
 
 **Slide Over, trackpad gestures and everyday desktop tools in one small app.**
 
-*Chak* (say "chahk") is the Korean sound of something snapping right into place. That is how windows and panels here are meant to feel: they come in from the edge, and they go back the same way.
+*Chak* (착, say "chahk") is the Korean sound of something snapping right into place. That is how windows and panels here are meant to feel: they come in from the edge, and they go back the same way.
 
 [한국어](README.ko.md)
 
-> **Status: early.** Chak runs on macOS (Apple Silicon, macOS 13 or later) and is not notarized yet. The Windows code compiles and passes type checks, but it has never been run on a Windows PC. See [Platform support](#platform-support).
+> **Status: early.** Chak runs on macOS (Apple Silicon, macOS 13 or later) and is not notarized yet. On Windows 11 it runs and is used every day on one PC; other PCs, a second display and other scales have not been tried. See [Platform support](#platform-support).
 
 <!-- TODO: a 10-second recording of the real app: a window sliding in, then out. -->
 

@@ -53,8 +53,6 @@
   let list = $state<HTMLElement>();
 
   async function load() {
-    query = sessionStorage.getItem("now.query") ?? query;
-    sessionStorage.removeItem("now.query");
     at = 0;
     notice = "";
     look = saved();

@@ -616,7 +616,7 @@ pub fn side_is_out(app: &AppHandle) -> bool {
 }
 
 /// Whether surfaces have a light in them: not in the plain looks.
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn coloured(app: &AppHandle) -> bool {
     let state = app.state::<Arc<App>>();
     let is =
@@ -659,7 +659,7 @@ pub fn looks_only() -> bool {
 }
 
 static NOTICE: AtomicBool = AtomicBool::new(false);
-#[cfg(unix)]
+#[cfg(any(windows, unix))]
 pub fn notice(app: &AppHandle) -> AppResult<()> {
     if is_visible(app) {
         return Ok(());
@@ -671,11 +671,16 @@ pub fn notice(app: &AppHandle) -> AppResult<()> {
     }
     result
 }
-#[cfg(unix)]
+#[cfg(any(windows, unix))]
 pub fn answered(app: &AppHandle) {
     if NOTICE.swap(false, Ordering::SeqCst) && shows(app, "progress") {
         #[cfg(target_os = "macos")]
         if ol_platform_macos::on_main(ol_platform_macos::panel::has_keyboard).unwrap_or(true) {
+            return;
+        }
+        // The person has begun to do something in it.
+        #[cfg(windows)]
+        if app.get_webview_window(LABEL).is_some_and(|w| w.is_focused().unwrap_or(true)) {
             return;
         }
         let _ = hide(app);
@@ -979,6 +984,26 @@ pub fn stop(app: &AppHandle) {
     let _ = crate::drag_snap::refresh(app, false);
 }
 
+/// How long the pointer has been away from the panel, counted only once it has been there.
+#[cfg(any(windows, target_os = "macos"))]
+fn left(away: Option<u8>, near: bool) -> Option<u8> {
+    if near {
+        Some(0)
+    } else {
+        away.map(|n| n + 1)
+    }
+}
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn only_after_a_visit() {
+    let mut away = None;
+    for near in [false, false, false, true, false, true, false, false, false] {
+        away = left(away, near);
+    }
+    assert_eq!(away, Some(3));
+    assert_eq!(left(None, false), None);
+}
+
 #[cfg(target_os = "macos")]
 mod surface {
     use super::*;
@@ -1082,22 +1107,6 @@ mod surface {
         }
     }
 
-    fn left(away: Option<u8>, near: bool) -> Option<u8> {
-        if near {
-            Some(0)
-        } else {
-            away.map(|n| n + 1)
-        }
-    }
-    #[test]
-    fn only_after_a_visit() {
-        let mut away = None;
-        for near in [false, false, false, true, false, true, false, false, false] {
-            away = left(away, near);
-        }
-        assert_eq!(away, Some(3));
-        assert_eq!(left(None, false), None);
-    }
     /// A panel opened by the pointer goes when the pointer does. Looks only while such a panel is up, because
     /// "mouse left" events do not arrive reliably for the tiny window in the corner.
     fn leave_with_pointer(app: &AppHandle) {

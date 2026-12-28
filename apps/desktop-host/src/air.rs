@@ -62,7 +62,7 @@ fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
     }
     held(me.page(label)).ready = false;
     let w = WebviewWindowBuilder::new(app, label, WebviewUrl::App(format!("index.html#{label}").into()))
-        .title("Operating Layer")
+        .title(crate::NAME)
         .decorations(false)
         .transparent(true)
         .shadow(false)

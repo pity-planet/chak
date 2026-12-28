@@ -3341,6 +3341,7 @@ version = "0.6.0"
 dependencies = [
  "image",
  "ol-core",
+ "serde",
  "windows 0.101.0",
  "windows-collections 0.101.0",
  "windows-core 0.101.0",

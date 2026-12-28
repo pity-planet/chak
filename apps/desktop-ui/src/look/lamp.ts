@@ -41,3 +41,28 @@ export class DropLight {
 }
 /** The plain looks, paper and high contrast have no light. */
 export const lit = () => { const d = document.documentElement.dataset; return (d["palette"] ?? "neutral") === "neutral" && d["contrast"] !== "high" && d["theme"] !== "light"; };
+
+/** The light of a small shape at a side: made when it is first wanted, and out again in the edge. The hue is that of the
+    panels, so that whatever comes out of the frame looks alike. */
+export class EdgeLight {
+  private lamp: DropLight | null = null;
+  private until = 0;
+  private last = 0;
+  constructor(private readonly home: HTMLElement, private readonly w: number, private readonly h: number, private readonly side: Side) {}
+  aim(to: Aim) {
+    if (!lit()) { this.off(); return; }
+    if (!this.lamp) { this.lamp = new DropLight(this.w, this.h, "sky", { ...to, rest: 0 }, [this.side]); this.home.prepend(this.lamp.canvas); }
+    this.lamp.aim(to);
+    this.last = performance.now();
+    this.until = this.last + 900;
+  }
+  /** One frame further. Answers whether it still moves. */
+  step(): boolean {
+    const now = performance.now();
+    if (!this.lamp || now > this.until) return false;
+    this.lamp.step(Math.min(0.05, Math.max(0.001, (now - this.last) / 1000)));
+    this.last = now;
+    return true;
+  }
+  off() { this.lamp?.canvas.remove(); this.lamp = null; this.until = 0; }
+}

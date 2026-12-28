@@ -82,6 +82,28 @@ export function hung(from: number, end: number, depth: number, drop: number, roo
     { by: [[to, f * k], [to + f * k, 0]], to: [to + f, 0] },
   ], beside - f), place);
 }
+/** A body along the edge and an arm out of it that joins it with the same hollows. */
+export interface Body { from: number; to: number; depth: number; at: number; thick: number; reach: number }
+/** The outline of a body and its arm as one line. The steps are the same for every body, so that one bends into the next. */
+export function limb({ from, to, depth: w, at, thick, reach }: Body, place: Place): Piece {
+  const e = Math.max(0, reach), f = Math.min(CORNER, w * 0.5), r = Math.min(CORNER, w * 0.5, Math.max(0, to - from) / 2);
+  const hollow = Math.min(CORNER, e * 0.5), br = Math.min(CORNER, e * 0.5, thick / 2);
+  // An arm close to an end takes the end along: the corner and the hollow between them shrink with the room there is.
+  const inside = 1 - Math.min(1, e / (2 * CORNER)), left = (room: number) => Math.max(inside, Math.min(1, Math.max(0, room) / Math.max(1e-6, r + hollow)));
+  const k0 = left(at - thick / 2 - from), k1 = left(to - at - thick / 2), [r0, h0, r1, h1] = [r * k0, hollow * k0, r * k1, hollow * k1];
+  const b0 = Math.max(at - thick / 2, from + r0 + h0), b1 = Math.min(at + thick / 2, to - r1 - h1), k = 1 - ROUND;
+  return trace(soften([
+    { to: [from - f, 0] },
+    { by: [[from - f * k, 0], [from, f * k]], to: [from, f] }, { to: [from, w - r0] },
+    { by: [[from, w - r0 * k], [from + r0 * k, w]], to: [from + r0, w] }, { to: [b0 - h0, w] },
+    { by: [[b0 - h0 * k, w], [b0, w + h0 * k]], to: [b0, w + h0] }, { to: [b0, w + e - br] },
+    { by: [[b0, w + e - br * k], [b0 + br * k, w + e]], to: [b0 + br, w + e] }, { to: [b1 - br, w + e] },
+    { by: [[b1 - br * k, w + e], [b1, w + e - br * k]], to: [b1, w + e - br] }, { to: [b1, w + h1] },
+    { by: [[b1, w + h1 * k], [b1 + h1 * k, w]], to: [b1 + h1, w] }, { to: [to - r1, w] },
+    { by: [[to - r1 * k, w], [to, w - r1 * k]], to: [to, w - r1] }, { to: [to, f] },
+    { by: [[to, f * k], [to + f * k, 0]], to: [to + f, 0] },
+  ], END - CORNER), place);
+}
 /** A window that stands free, with the same corners. */
 export function card(x0: number, y0: number, w: number, h: number, radius: number): Piece {
   const x1 = x0 + w, y1 = y0 + h, r = clamp(radius, 0, Math.max(0, Math.min(w, h) / 2)), k = 1 - ROUND, m = x0 + w / 2;

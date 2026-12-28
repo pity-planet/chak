@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::commands::{read, write, NoArgs, ANYWHERE, UI_AND_REMOTE};
 use crate::slide;
 use ol_agent::{hooks, Board};
-#[cfg(unix)]
+#[cfg(any(windows, unix))]
 use ol_agent::{Signal, Status};
 use ol_core::{parse_args, AppError, AppResult, CommandSpec, ErrorCode, ModuleId, Router};
 use ol_timer::{Clock, Phase, Plan, SystemClock, Timer, View};
@@ -260,7 +260,11 @@ fn send(socket: &Path, line: &[u8]) -> std::io::Result<()> {
     s.set_write_timeout(Some(Duration::from_millis(300)))?;
     s.write_all(line)
 }
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn send(pipe: &Path, line: &[u8]) -> std::io::Result<()> {
+    ol_platform_windows::pipe::tell(&pipe.to_string_lossy(), line)
+}
+#[cfg(not(any(windows, unix)))]
 fn send(_: &Path, _: &[u8]) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
@@ -269,13 +273,27 @@ fn send(_: &Path, _: &[u8]) -> std::io::Result<()> {
 fn parents() -> Vec<i32> {
     ol_platform_macos::parents(12)
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn parents() -> Vec<i32> {
+    ol_platform_windows::pipe::parents(12)
+}
+#[cfg(not(any(windows, target_os = "macos")))]
 fn parents() -> Vec<i32> {
     Vec::new()
 }
 
+/// Where the helper finds the running app. On Windows the name of a pipe, another one for every user and for a demo.
 fn socket(app: &AppHandle) -> AppResult<PathBuf> {
-    Ok(data_dir(app)?.join("agent.sock"))
+    let dir = data_dir(app)?;
+    #[cfg(windows)]
+    {
+        // Written into the settings of another program, so it has to be the same after every start.
+        let bytes = dir.to_string_lossy().to_lowercase();
+        let n = bytes.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+        Ok(PathBuf::from(format!("operating-layer-agent-{n:016x}")))
+    }
+    #[cfg(not(windows))]
+    Ok(dir.join("agent.sock"))
 }
 fn data_dir(app: &AppHandle) -> AppResult<PathBuf> {
     let dir = app.path().app_data_dir().map_err(|_| AppError::internal("데이터 폴더를 찾지 못했습니다."))?;
@@ -309,16 +327,16 @@ fn working_line(settings: &Value, mine: &str) -> hooks::StatusLine {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(windows, unix))]
 fn waiting(status: Status) -> bool {
     matches!(status, Status::WaitingForApproval | Status::WaitingForInput)
 }
-#[cfg(unix)]
+#[cfg(any(windows, unix))]
 fn alert(status: Status, wanted: bool, occupied: bool) -> (bool, bool) {
     let sound = wanted && waiting(status);
     (sound, sound && !occupied)
 }
-#[cfg(unix)]
+#[cfg(any(windows, unix))]
 #[test]
 fn waiting_does_not_replace_a_panel() {
     for status in [Status::WaitingForApproval, Status::WaitingForInput] {
@@ -328,7 +346,7 @@ fn waiting_does_not_replace_a_panel() {
     }
     assert_eq!(alert(Status::Working, true, false), (false, false));
 }
-#[cfg(unix)]
+#[cfg(any(windows, unix))]
 fn on_signal(app: &AppHandle, mut s: Signal) {
     let state = app.state::<Arc<App>>();
     if state.store().setting(DETAIL).ok().flatten().as_deref() != Some("on") {
@@ -351,6 +369,21 @@ fn on_signal(app: &AppHandle, mut s: Signal) {
         let _ = slide::notice(app);
     } else if !sessions.iter().any(|s| waiting(s.status)) {
         slide::answered(app);
+    }
+}
+
+/// What the helper passed on: the state of an agent, or how much of the plan is used.
+#[cfg(any(windows, unix))]
+fn told(app: &AppHandle, text: &str) {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Told {
+        limits: ol_spend::Limits,
+    }
+    if let Ok(signal) = serde_json::from_str::<Signal>(text) {
+        on_signal(app, signal);
+    } else if let Ok(t) = serde_json::from_str::<Told>(text) {
+        crate::spend::hear(app, t.limits);
     }
 }
 
@@ -384,28 +417,46 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
                 let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
                 let mut text = String::new();
                 if s.take(4096).read_to_string(&mut text).is_ok() {
-                    #[derive(Deserialize)]
-                    #[serde(deny_unknown_fields)]
-                    struct Told {
-                        limits: ol_spend::Limits,
-                    }
-                    if let Ok(signal) = serde_json::from_str::<Signal>(&text) {
-                        on_signal(&app, signal);
-                    } else if let Ok(t) = serde_json::from_str::<Told>(&text) {
-                        crate::spend::hear(&app, t.limits);
-                    }
+                    told(&app, &text);
                 }
             }
         });
         Ok(())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use ol_platform_windows::pipe;
+        let name = path.to_string_lossy().into_owned();
+        // Wakes the older listener, which then sees that its turn is over.
+        let _ = pipe::tell(&name, b"");
+        if !state.is_enabled(ModuleId::Agent) || state.is_paused() {
+            slide::answered(app);
+            return Ok(());
+        }
+        let h = app.clone();
+        let on = move || h.state::<Arc<Progress>>().listening.load(Ordering::SeqCst) == turn;
+        let h = app.clone();
+        pipe::listen(&name, on, move |text| told(&h, text))
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         let _ = (state, turn, path);
         Ok(())
     }
 }
 
+/// For whichever shell Claude Code uses on Windows: with strokes that all of them know, and in quotes only where a space
+/// asks for them, because PowerShell would take a quoted program for a text.
+#[cfg(windows)]
+fn quoted(p: &Path) -> String {
+    let p = p.to_string_lossy().replace('\\', "/");
+    if p.contains(|c: char| c.is_whitespace() || "()&;'$".contains(c)) {
+        format!("\"{p}\"")
+    } else {
+        p
+    }
+}
+#[cfg(not(windows))]
 fn quoted(p: &Path) -> String {
     format!("'{}'", p.to_string_lossy().replace('\'', r"'\''"))
 }
@@ -492,10 +543,6 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             connected: bool,
         }
         let wanted = parse_args::<Args>(args)?.connected;
-        #[cfg(not(unix))]
-        if wanted {
-            return Err(AppError::unsupported("이 컴퓨터에서는 Claude Code와 연결할 수 없습니다."));
-        }
         let file = settings_file(&h)?;
         let before = hooks::read(&file)?;
         let after = if wanted {

@@ -2,11 +2,13 @@
 //! of the screen, there for a moment. A small clear page draws it, and it lets everything through.
 
 use crate::app::App;
-use crate::commands::{read, NoArgs};
+use crate::commands::{read, write, NoArgs, UI_AND_HOTKEY};
 use ol_core::window::{Edge, Rect};
-use ol_core::{parse_args, Router};
+use ol_core::{parse_args, CommandSpec, ModuleId, Router};
 use ol_platform_windows::hud::{self, Sign};
+use ol_platform_windows::keys_media::Key;
 use ol_platform_windows::overlay;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -78,9 +80,22 @@ pub fn listen(app: &AppHandle) {
     let h = app.clone();
     hud::listen(Arc::new(move |screen, edge, sign, reduce| show(&h, screen, edge, sign, reduce)));
 }
-pub fn register(r: &mut Router) {
+pub fn register(r: &mut Router, handle_: &AppHandle) {
     r.register(read("hud.now"), |_, args| {
         parse_args::<NoArgs>(args)?;
         Ok(NOW.lock().unwrap_or_else(PoisonError::into_inner).clone())
+    });
+    // As a key for the brightness, for a chord of the person's own.
+    let h = handle_.clone();
+    let spec = CommandSpec { sources: UI_AND_HOTKEY, module: Some(ModuleId::System), ..write("brightness.step") };
+    r.register(spec, move |_, args| {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            up: bool,
+        }
+        let up = parse_args::<Args>(args)?.up;
+        crate::media_keys::press_once(&h, if up { Key::BrightnessUp } else { Key::BrightnessDown })?;
+        Ok(Value::Null)
     });
 }

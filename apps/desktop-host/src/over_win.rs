@@ -261,6 +261,7 @@ fn mind(app: &AppHandle, slot: u32, home: Rect) {
     let app = app.clone();
     std::thread::spawn(move || {
         let o = of(&app);
+        let presses = ol_platform_windows::press::Presses::listen();
         loop {
             std::thread::sleep(Duration::from_millis(40));
             let there = {
@@ -272,7 +273,9 @@ fn mind(app: &AppHandle, slot: u32, home: Rect) {
             }
             let Ok(i) = o.item(slot) else { return };
             // Another window or the desktop was pressed, also when that was in front all the time.
-            if native::elsewhere(&i.window) && app.state::<Slide>().prefs().over_leaves {
+            if presses.take().is_some_and(|p| native::elsewhere(&i.window, p))
+                && app.state::<Slide>().prefs().over_leaves
+            {
                 // What was pressed comes to the front first, or the window used before would take its place.
                 std::thread::sleep(Duration::from_millis(70));
                 return log(push_out(&app));

@@ -85,8 +85,8 @@
   <div class="group"><div class="row"><span class="grow">{problem}</span></div></div>
 {:else if p}
   <div class="group">
-    <div class="row"><span class="grow">Operating Layer Dock<span class="why" id="bar-why">화면 아래에 표시됩니다</span></span>
-      <Switch checked={p.on} label="Operating Layer Dock" describedby="bar-why" onchange={(on) => set({ on })} /></div>
+    <div class="row"><span class="grow">.wildchak Dock<span class="why" id="bar-why">화면 아래에 표시됩니다</span></span>
+      <Switch checked={p.on} label=".wildchak Dock" describedby="bar-why" onchange={(on) => set({ on })} /></div>
     {#if mac}
     <div class="row"><span class="grow">macOS Dock{#if p.conflict}<span class="note">두 Dock이 겹칩니다. macOS Dock을 왼쪽이나 오른쪽으로 옮기거나 숨기세요.</span>{/if}</span><div class="seg" role="radiogroup" aria-label="macOS Dock">{#each [[true, "표시"], [false, "숨기기"]] as const as [keep, label] (label)}<button type="button" role="radio" aria-checked={p.keep === keep} onclick={() => set({ keep })}>{label}</button>{/each}</div></div>
     {:else if p.conflict}<div class="row"><span class="grow">작업 표시줄<span class="note">Dock과 같은 아래쪽에 있어 겹칠 수 있습니다. ‘작업 표시줄’ 설정에서 왼쪽이나 오른쪽으로 옮기세요.</span></span></div>

@@ -84,7 +84,7 @@ impl Default for Prefs {
             keep: false,
             other: ["files", "shots", "projects", "line", "media", "memo", "calc", "clock"].map(String::from).into(),
             other_kind: Kind::Widgets,
-            top: Top::Now,
+            top: Top::Search,
             kind: Kind::Plain,
             widgets: ["media", "line", "dock", "line", "memo", "calc", "clock"].map(Into::into).into(),
             clock: "led".into(),
@@ -100,8 +100,9 @@ impl Default for Prefs {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Top {
-    #[default]
     Now,
+    /// At once, without a page in between.
+    #[default]
     Search,
     Notices,
     Off,

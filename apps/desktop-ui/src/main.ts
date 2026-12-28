@@ -29,6 +29,7 @@ const PAGES = {
   nub: () => import("./Nub.svelte"),
   menu: () => import("./Popup.svelte"),
   hud: () => import("./Hud.svelte"),
+  meter: () => import("./Meter.svelte"),
   main: () => import("./App.svelte"),
 };
 const name = document.documentElement.dataset["page"] ?? "main";

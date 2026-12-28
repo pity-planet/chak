@@ -66,8 +66,9 @@ enum Kind {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Top {
-    #[default]
     Now,
+    /// At once, without a page in between.
+    #[default]
     Search,
     Notices,
     Off,
@@ -93,7 +94,7 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
-            top: Top::Now,
+            top: Top::Search,
             on: false,
             kind: Kind::Widgets,
             look: LookName::Marks,

@@ -63,7 +63,7 @@ fn change(app: &App, f: impl FnOnce(&mut Prefs)) -> AppResult<Prefs> {
     Ok(p)
 }
 
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn money(v: f64) -> String {
     if v >= 1000.0 {
         let n = v.round() as u64;
@@ -74,7 +74,7 @@ fn money(v: f64) -> String {
         format!("${v:.2}")
     }
 }
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn count(n: u64) -> String {
     let v = n as f64;
     if v >= 1e9 {
@@ -184,7 +184,7 @@ fn claude_needs(line: StatusLine) -> Need {
 const CODEX_NEEDS: Need = Need { state: "use", hint: "Codex를 쓰면 나타납니다" };
 
 /// Figures from the status line of Claude Code. Kept only while the display is on.
-#[cfg(unix)]
+#[cfg(any(windows, unix))]
 pub fn hear(app: &AppHandle, news: Limits) {
     let state = app.state::<Arc<App>>();
     if !load(&state).on || news.is_empty() {
@@ -198,7 +198,7 @@ pub fn hear(app: &AppHandle, news: Limits) {
         return;
     }
     if serde_json::to_string(&new).map(|t| state.store().set_setting(CLAUDE, &t)).is_ok() {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         shape::paint(app);
         state.bus.publish("spend.changed", None, json!({}));
     }
@@ -211,6 +211,9 @@ fn told(app: &App) -> Limits {
 fn count_up(app: &AppHandle, p: &Prefs) -> AppResult<(Vec<Plan>, Vec<Line>)> {
     let state = app.state::<Arc<App>>();
     let home = app.path().home_dir().map_err(|_| AppError::internal("홈 폴더를 찾지 못했습니다."))?;
+    // A test reads made-up records, never those of the person at this computer.
+    #[cfg(feature = "selftest")]
+    let home = std::env::var_os("OL_FIND_HOME").map_or(home, std::path::PathBuf::from);
     let now = crate::focus::unix();
     let offset = state.platform.local_offset(now);
     let roots = [(Source::Claude, home.join(".claude/projects")), (Source::Codex, home.join(".codex/sessions"))];
@@ -226,17 +229,20 @@ fn count_up(app: &AppHandle, p: &Prefs) -> AppResult<(Vec<Plan>, Vec<Line>)> {
     Ok((plans, lines(book.report(p.days(), now, offset), p)))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 mod shape {
     use super::*;
-    use ol_platform_macos::meter::{self, Bar, MeterEvent, Ring, Says, Sheet};
-    use ol_platform_macos::on_main;
+    use crate::native::meter::{self, Bar, MeterEvent, Ring, Says, Sheet};
+    use crate::native::on_main;
 
     /// Ours, not the brands': warm for Claude, cool for GPT, more for whatever comes after.
     const WARM: [[f64; 3]; 2] = [[0.95, 0.47, 0.46], [0.96, 0.70, 0.35]];
     const COOL: [[f64; 3]; 2] = [[0.64, 0.55, 0.95], [0.36, 0.89, 0.70]];
 
+    #[cfg(not(windows))]
     const APPS: [&str; 2] = ["com.openai.codex", "com.anthropic.claudefordesktop"];
+    #[cfg(windows)]
+    const APPS: [&str; 2] = ["OpenAI.Codex_2p2nqsd0c76g0!App", "Claude_pzs8sxrjxfjjc!Claude"];
 
     fn plans(plans: &[Plan]) -> Vec<meter::Plan> {
         plans
@@ -418,11 +424,11 @@ mod shape {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 fn active(on: bool, enabled: bool, paused: bool) -> bool {
     on && enabled && !paused
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn only_read_while_active() {
     assert!(active(true, true, false));
@@ -430,15 +436,15 @@ fn only_read_while_active() {
     assert!(!active(true, true, true));
     assert!(!active(false, true, false));
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn style(app: &AppHandle) {
     let reduce = crate::slide::reduce_motion(app);
     let lit = crate::slide::coloured(app);
-    let _ = ol_platform_macos::on_main(move |m| ol_platform_macos::meter::style(m, reduce, lit));
+    let _ = crate::native::on_main(move |m| crate::native::meter::style(m, reduce, lit));
 }
 /// Shows or hides the dot as the settings, the module and pause want it.
 pub fn refresh(app: &AppHandle) -> AppResult<()> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         let state = app.state::<Arc<App>>();
         let p = load(&state);
@@ -448,7 +454,7 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
             shape::hide()
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = app;
         Ok(())
@@ -468,10 +474,6 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
     let h = handle.clone();
     r.register(on(write("spend.set")), move |_, args| {
         let wanted: Prefs = parse_args(args)?;
-        #[cfg(windows)]
-        if wanted.on {
-            return Err(AppError::unsupported("AI 사용량 화면 표시는 아직 Windows에서 사용할 수 없습니다."));
-        }
         let state = h.state::<Arc<App>>();
         let before = load(&state);
         let p = change(&state, |p| *p = wanted)?;
@@ -481,7 +483,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         if (before.on, before.edge, before.height) != (p.on, p.edge, p.height) {
             refresh(&h)?;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         shape::paint(&h);
         state.bus.publish("spend.changed", None, json!({}));
         Ok(json!(p))

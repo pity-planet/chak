@@ -1,0 +1,230 @@
+<script lang="ts">
+  /** How much the coding assistants have used, at an edge of the screen on Windows: a dot that swells into a column of rings
+      under the pointer, an arm with the figures of the ring that is pointed at, and a sheet with the whole account. One shape,
+      with the measures, springs and words of `meter.rs` on the Mac. */
+  import { onMount } from "svelte";
+  import { call, subscribe, type MeterPlan, type MeterTell, type MeterView } from "./lib/api";
+  import AppIcon from "./lib/AppIcon.svelte";
+  import { css, END, Form, type Spring } from "./look/drop";
+  import { DropLight, lit, type Aim } from "./look/lamp";
+  import { body, center, column, covers, DEPTH, dotBody, list, REACH, ringsBody, SHEET, shape, sheetBody, SIZE } from "./look/meter";
+  import { follow } from "./look/paint";
+  import Pix from "./look/Pix.svelte";
+
+  const LIVELY: Spring = [300, 25], CALM: Spring = [210, 28], WIDE: Spring = [230, 26];
+  /** How long the pointer may be away before everything goes back, and how old open figures may get. */
+  const AWAY = 400, OLD = 60_000;
+  let v = $state.raw<MeterView | null>(null);
+  let open = $state<"dot" | "rings" | "sheet">("dot"), at = $state<number | null>(null), pinned = $state(false), detail = $state(false);
+  let hand = $state<{ x: number; y: number } | null>(null);
+  let form: Form | null = null, frame = 0, last = 0, leave = 0, asked = 0, calm = false, press: { x: number; y: number } | null = null;
+  let stage: HTMLElement, light: DropLight | null = null, now = $state.raw(dotBody(260));
+  const place = $derived(v?.place ?? null), left = $derived(place?.side === "left"), dot = $derived(place?.dot ?? 260);
+  const rings = $derived(v?.rings ?? []), sheet = $derived(v?.sheet ?? null);
+  const gear = $derived(open === "sheet" ? sheetBody().to + 28 : column(rings.length, dot)[1] + 30);
+  const seconds = () => performance.now() / 1000;
+  /** Where something so far away from the edge stands, for a piece of that width. */
+  const x = (away: number, wide: number) => (left ? away : SIZE[0] - away - wide);
+  const rgb = (c: readonly number[]) => `rgb(${c.map((n) => Math.round(n * 255)).join(" ")})`;
+
+  function draw() {
+    const t = seconds();
+    if (!form) return;
+    now = body(form.now(t)[0]);
+    const going = form.moving(t);
+    stage.style.clipPath = hand ? `circle(19px at ${hand.x}px ${hand.y}px)` : now.depth < 0.3 ? "inset(50%)" : css([shape(now, left)]).replace(/"\)$/, `${open === "dot" ? "" : disc()}")`);
+    light?.step(Math.min(0.05, Math.max(0.001, t - last)));
+    last = t;
+    frame = going ? requestAnimationFrame(draw) : 0;
+  }
+  /** The wheel below the shape, as a piece of the same cut. */
+  const disc = () => { const cx = x(DEPTH / 2, 0), r = 18; return `M${cx - r} ${gear}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`; };
+  function bend(to: ReturnType<typeof dotBody>, s: Spring) {
+    const goal = list(to), from = form ? [...form.now(seconds())[0]] : list({ ...to, depth: 0 });
+    // An arm that is out of sight first goes, unseen, to where it will come out.
+    if ((from[5] ?? 0) < 0.5 && to.reach > 0) { [from[3], from[4]] = [to.at, to.thick * 0.45]; form = new Form(from); }
+    form ??= new Form(from);
+    form.go(goal, place?.reduce ? null : Array<Spring>(6).fill(s), seconds());
+    cancelAnimationFrame(frame);
+    draw();
+  }
+  function shine(b: ReturnType<typeof dotBody>) {
+    const mid = (b.from + b.to) / 2, aim = (along: number, away: number, rest: number, along2: number, away2: number): Aim => ({ x: x(away, 0), y: along, rx: away2, ry: along2, rest });
+    const to = open === "dot" ? aim(mid, -60, 0, 120, 90) : open === "sheet" ? aim(b.from + 70, b.depth * 0.62, 0.46, 250, 230) : at !== null ? aim(b.at, b.depth + b.reach * 0.55, 0.5, 78, 150) : aim(mid, b.depth * 0.8, 0.5, 130, 74);
+    if (!lit()) { light?.canvas.remove(); light = null; return; }
+    if (!light) { light = new DropLight(SIZE[0], SIZE[1], "violet", aim(mid, -60, 0, 120, 90), [left ? "left" : "right"]); stage.prepend(light.canvas); }
+    light.aim(to);
+  }
+  /** What of the window takes the pointer: the shape with a little around it, and the wheel below. */
+  function cover(b: ReturnType<typeof dotBody>) {
+    const m = open === "sheet" ? 14 : 8, boxes: [number, number, number, number][] = [];
+    if (open !== "dot") {
+      const deep = b.depth + m;
+      // The hollows reach further along the edge than the form itself.
+      boxes.push([x(0, 22), b.from - END, 22, b.to - b.from + 2 * END]);
+      boxes.push([x(0, deep), b.from - m, deep, b.to - b.from + 2 * m], [x(0, DEPTH + 4), b.to, DEPTH + 4, gear + 26 - b.to]);
+      if (b.reach > 0) { const long = b.depth + b.reach + m; boxes.push([x(0, long), b.at - b.thick / 2 - m, long, b.thick + 2 * m]); }
+    }
+    void call("meter.covers", { boxes }).catch(() => {});
+  }
+  function go(to: typeof open, i: number | null = null, pin = false) {
+    const was = open, had = at;
+    [open, at, pinned] = [to, i, pin];
+    if (to !== "sheet") detail = false;
+    const b = to === "dot" ? dotBody(dot) : to === "sheet" ? sheetBody() : ringsBody(rings.length, i, now.at, dot);
+    bend(b, to === "sheet" ? WIDE : to === "dot" || (was === "rings" && i === null) ? CALM : LIVELY);
+    shine(b);
+    if (was !== to || had !== i) cover(b);
+  }
+  const ask = () => { asked = performance.now(); tell({ what: "opened" }); };
+  const tell = (e: MeterTell) => void call("meter.tell", e).catch(() => {});
+  function look(e: PointerEvent) {
+    if (hand || !place) return;
+    clearTimeout(leave); leave = 0;
+    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 5) {
+      const onButton = (e.target as Element).closest("button");
+      if (open !== "sheet" || !onButton) { grab(e.clientX, e.clientY); return; }
+    }
+    const away = left ? e.clientX : SIZE[0] - e.clientX, along = e.clientY;
+    if (open === "dot") {
+      if (away < 12 && !calm && covers(dotBody(dot), along, away, 14)) { go("rings"); ask(); }
+      return;
+    }
+    if (performance.now() - asked > OLD) ask();
+    if (open !== "rings" || pinned) return;
+    // The arm belongs to its ring, so pointing at the arm changes nothing.
+    if (away >= DEPTH) return;
+    const near = Math.abs(along - gear) < 26, i = Math.floor((along - column(rings.length, dot)[0] - 6) / 82);
+    const next = near ? null : i >= 0 && i < rings.length ? i : at;
+    if (next !== at) go("rings", next);
+  }
+  function gone() {
+    calm = false;
+    if (hand || open === "dot" || pinned || leave) return;
+    leave = window.setTimeout(() => void call("meter.under", {}).catch(() => false).then((under) => {
+      if (!leave) return;
+      leave = 0;
+      if (under) gone(); else if (!hand && !pinned) go("dot");
+    }), AWAY);
+  }
+  function grab(px: number, py: number) {
+    press = null;
+    [open, at, pinned, detail] = ["dot", null, false, false];
+    hand = { x: px, y: py };
+    light?.canvas.remove(); light = null;
+    form = new Form(list({ ...dotBody(dot), depth: 0 }));
+    draw();
+    void call("meter.grab", { x: px, y: py }).catch(() => (hand = null));
+  }
+  function take(next: MeterView) {
+    if (next.turn < (v?.turn ?? -1)) return;
+    const before = v;
+    v = next;
+    if (!next.place) { [open, at, pinned] = ["dot", null, false]; form = null; if (stage) stage.style.clipPath = "inset(50%)"; return; }
+    const moved = !before?.place || before.place.side !== next.place.side || before.place.dot !== next.place.dot;
+    if (hand || moved) {
+      // Just let go: it opens only after the pointer has been away.
+      calm = !!hand;
+      hand = null;
+      light?.canvas.remove(); light = null;
+      [open, at, pinned] = ["dot", null, false];
+      form = new Form(list({ ...dotBody(next.place.dot), depth: 0 }));
+      go("dot");
+      cover(dotBody(next.place.dot));
+    } else if (open === "rings") {
+      const i = at !== null && at < next.rings.length ? at : null;
+      if (next.rings.length !== before?.rings.length || i !== at) { go("rings", i, pinned && i !== null); cover(ringsBody(next.rings.length, i, now.at, next.place.dot)); }
+    }
+  }
+  onMount(() => {
+    const paint = follow(["motion", "contrast", "palette", "theme"]);
+    const load = () => void call("meter.now", {}).then(take, () => {});
+    const end = subscribe(({ type, payload }) => { if (type === "meter.changed") take(payload as MeterView); }, load);
+    void end.then(load);
+    return () => { paint(); cancelAnimationFrame(frame); clearTimeout(leave); void end.then((f) => f()); };
+  });
+  const arm = $derived(at === null ? null : (rings[at] ?? null));
+  const PERIODS = ["오늘", "7일", "30일"], SHOWS = ["한도", "금액", "토큰"], EDGES = ["왼쪽", "오른쪽"];
+</script>
+
+{#snippet sparkle(size: number)}<svg class="sparkle" viewBox="0 0 14 14" width={size} height={size} aria-hidden="true"><path d="M7 0C7.5 4.5 9.5 6.5 14 7 9.5 7.5 7.5 9.5 7 14 6.5 9.5 4.5 7.5 0 7 4.5 6.5 6.5 4.5 7 0Z" /></svg>{/snippet}
+{#snippet arc(share: number, r: number, thick: number, color: string, soft: number)}
+  <circle cx="28" cy="28" {r} stroke="#fff" stroke-opacity={thick > 2 ? 0.17 : 0.12} stroke-width={thick} />
+  {#if share > 0}<circle class="arc" cx="28" cy="28" {r} stroke={color} stroke-opacity={soft} stroke-width={thick} pathLength="1" stroke-dasharray={`${Math.min(1, share)} 1`} transform="rotate(-90 28 28)" />{/if}
+{/snippet}
+{#snippet choice(title: string, names: readonly string[], chosen: number, pick: (i: number) => void)}
+  <div class="choice"><span>{title}</span><div role="radiogroup" aria-label={title}>{#each names as n, i (n)}<button type="button" role="radio" aria-checked={i === chosen} onclick={() => pick(i)}>{n}</button>{/each}</div></div>
+{/snippet}
+{#snippet plan(p: MeterPlan)}
+  <section aria-label={p.name}>
+    <header><b>{p.name}</b>{#if p.bars.length}<small>{p.note}</small>{/if}</header>
+    {#each p.bars as b (b.name)}<div class="bar"><span>{b.name}</span><strong>{b.value}</strong><small>{b.reset}</small><i><b style:width={`${Math.min(1, b.share) * 100}%`} style:background={rgb(p.color)}></b></i></div>{:else}<p>{p.note}</p>{/each}
+  </section>
+{/snippet}
+
+<svelte:window onpointerup={() => (press = null)} />
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class={["stage", { left }]} bind:this={stage} onpointermove={look} onpointerleave={gone} onpointerdown={(e) => { if (e.button === 0) press = { x: e.clientX, y: e.clientY }; }}>
+  {#if hand}<span class="drop" style:left={`${hand.x}px`} style:top={`${hand.y}px`}>{@render sparkle(14)}</span>
+  {:else if place}
+    <span class={["nub", { on: open === "dot" }]} style:left={`${x(2.75, 3.5)}px`} style:top={`${dot - 1.75}px`}></span>
+    {#if open === "rings"}
+      {#each rings as r, i (r.name)}
+        <button type="button" class="ring" aria-label={`${r.name} ${r.label}`} aria-pressed={pinned && at === i} style:left={`${x(1, 56)}px`} style:top={`${center(rings.length, i, dot) - 28}px`} style:--wait={`${50 + 70 * Math.abs(i - (rings.length - 1) / 2)}ms`} onfocus={() => { if (at !== i) go("rings", i); }} onclick={() => go("rings", i, !(pinned && at === i))}>
+          <svg viewBox="0 0 56 56" aria-hidden="true">{@render arc(r.share, 16.5, 3, rgb(r.color), 1)}{#if r.second}{@render arc(r.second[0], 21.5, 1.5, rgb(r.color), 0.62)}{/if}</svg>
+          <span class="mark">{#if r.app}<AppIcon id={r.app} name={r.name} size={25} />{:else}{@render sparkle(13)}{/if}</span>
+          <b>{r.label}</b>{#if r.second}<small>{r.second[1]}</small>{/if}
+        </button>
+      {/each}
+      {#if arm}{const b = $derived(ringsBody(rings.length, at, 0, dot))}
+        {#key at}<div class="arm" role="status" style:left={`${x(DEPTH, REACH)}px`} style:top={`${b.at - b.thick / 2}px`}>
+          <b>{arm.name}</b><span class={["pin", { on: pinned }]} aria-hidden="true"><Pix name="pin" size={11} /></span>
+          {#if "figures" in arm.says}<div class="figures">{#each arm.says.figures as [value, caption] (caption)}<span><strong>{value}</strong><small>{caption}</small></span>{/each}</div>
+          {:else if arm.says.plan.bars.length}<em>{arm.says.plan.note}</em>{#each arm.says.plan.bars as p (p.name)}<div class="line"><small>{p.name}</small><strong>{p.value}</strong><small>{p.reset}</small></div>{/each}
+          {:else}<p>{arm.says.plan.note}</p>{/if}
+        </div>{/key}{/if}
+    {:else if open === "sheet" && sheet}{const b = sheetBody()}
+      <div class="sheet" role="group" aria-label="AI 사용량" style:left={`${x(0, SHEET[0])}px`} style:top={`${b.from}px`}>
+        <h1>{detail ? "토큰과 요금" : "AI 사용량"}</h1>
+        {#if detail}
+          <button type="button" class="way short" onclick={() => (detail = false)}>한도</button>
+          <div class="when">{@render choice("기간", PERIODS, sheet.period, (i) => tell({ what: "period", value: i }))}</div>
+          <table><thead><tr><th scope="col">모델</th><th scope="col">토큰</th><th scope="col">API 요금</th></tr></thead><tbody>{#each sheet.rows as [name, tokens, cost] (name)}<tr><th scope="row">{name}</th><td>{tokens}</td><td>{cost}</td></tr>{/each}</tbody><tfoot><tr><th scope="row">합계</th><td>{sheet.total[0]}</td><td>{sheet.total[1]}</td></tr></tfoot></table>
+          <div class="budget"><span>하루 예산</span><button type="button" aria-label="예산 낮추기" onclick={() => tell({ what: "budget", value: -1 })}>−</button><b>{sheet.budget}</b><button type="button" aria-label="예산 높이기" onclick={() => tell({ what: "budget", value: 1 })}>+</button></div>
+          <small class="note">{sheet.note}</small>
+        {:else}
+          <div class="plans">{#each sheet.plans.slice(0, 2) as p (p.name)}{@render plan(p)}{/each}</div>
+          <div class="low">{@render choice("표시할 값", SHOWS, sheet.show, (i) => tell({ what: "show", value: i }))}{@render choice("위치", EDGES, left ? 0 : 1, (i) => tell({ what: "moved", value: i ? "right" : "left" }))}<button type="button" class="way" onclick={() => (detail = true)}>자세히</button></div>
+        {/if}
+      </div>
+    {/if}
+    {#if open !== "dot"}<button type="button" class="gear" aria-label={open === "sheet" ? "링으로" : "AI 사용량 설정"} style:left={`${x(DEPTH / 2 - 18, 36)}px`} style:top={`${gear - 18}px`} onclick={() => (open === "sheet" ? go("rings") : go("sheet"))}><Pix name="settings" size={13} /></button>{/if}
+  {/if}
+</div>
+
+<style>
+  .stage { position: fixed; inset: 0; overflow: hidden; clip-path: inset(50%); background: #000; color: #fff; }
+  .stage :global(.glow) { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  button { padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+  .nub { position: absolute; width: 3.5px; height: 3.5px; border-radius: 50%; background: #ffffffe6; opacity: 0; transition: opacity 80ms; } .nub.on { opacity: 1; transition: opacity 160ms 120ms; }
+  .drop { position: absolute; display: grid; place-items: center; width: 38px; height: 38px; translate: -50% -50%; border-radius: 50%; }
+  .ring { position: absolute; display: grid; justify-items: center; width: 56px; height: 78px; animation: arrive 260ms cubic-bezier(0.2, 0.9, 0.25, 1) var(--wait) backwards; }
+  .sparkle { display: block; fill: #fff; }
+  .ring > svg { width: 56px; height: 56px; fill: none; stroke-linecap: round; } .arc { animation: fill 600ms cubic-bezier(0.2, 0.78, 0.2, 1) calc(var(--wait) + 50ms) backwards; }
+  .mark { position: absolute; top: 28px; left: 28px; translate: -50% -50%; } .ring b { position: absolute; top: 51px; font-size: 11.5px; font-weight: 500; line-height: 15px; } .ring small { position: absolute; top: 65px; font-size: 9.5px; line-height: 13px; opacity: 0.6; white-space: nowrap; }
+  .arm { position: absolute; width: 218px; height: 94px; padding: 12px 14px 0 18px; animation: words 200ms ease-out 170ms backwards; } .arm > b { display: block; max-width: 172px; overflow: hidden; font-size: 13px; font-weight: 500; line-height: 17px; text-overflow: ellipsis; white-space: nowrap; }
+  .pin { position: absolute; top: 15px; right: 12px; opacity: 0.45; } .pin.on { opacity: 1; } em { position: absolute; top: 14px; right: 32px; font-size: 10px; font-style: normal; opacity: 0.5; }
+  .arm p { margin: 5px 0 0; font-size: 11px; line-height: 1.4; opacity: 0.7; white-space: pre-line; } .line { display: grid; grid-template-columns: 30px 44px 1fr; align-items: baseline; height: 24px; margin-top: 0; } .line:first-of-type { margin-top: 7px; } .line small { font-size: 10px; opacity: 0.6; white-space: nowrap; } .line small:first-child { font-size: 11px; } .line strong { font-size: 15px; font-weight: 500; }
+  .figures { display: grid; grid-template-columns: 96px 1fr; margin-top: 5px; } .figures span { display: grid; } .figures strong { font-size: 18px; font-weight: 400; line-height: 23px; } .figures small { font-size: 10.5px; opacity: 0.6; }
+  .gear { position: absolute; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; }
+  .sheet { position: absolute; width: 272px; height: 408px; padding: 18px; animation: words 220ms ease-out 200ms backwards; } h1 { margin: 0; font-size: 15px; font-weight: 700; line-height: 20px; }
+  .plans { position: absolute; inset: 52px 18px auto; } section { height: 108px; } header { display: flex; justify-content: space-between; align-items: baseline; line-height: 17px; } header b { font-size: 13px; } header small { font-size: 10.5px; opacity: 0.5; } section p { margin: 5px 0 0; font-size: 11px; line-height: 1.4; opacity: 0.65; white-space: pre-line; }
+  .bar { display: grid; grid-template-columns: 34px 1fr auto; align-items: baseline; height: 35px; padding-top: 7px; font-size: 12px; line-height: 16px; } .bar span { opacity: 0.7; } .bar strong { font-size: 13px; } .bar small { font-size: 10.5px; opacity: 0.6; } .bar i { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: #ffffff26; } .bar i b { display: block; min-width: 4px; height: 100%; border-radius: 2px; }
+  .low { position: absolute; inset: 278px 18px auto; display: grid; gap: 8px; } .when { position: absolute; inset: 58px 18px auto; }
+  .choice { display: grid; grid-template-columns: 80px 1fr; align-items: center; font-size: 12px; font-weight: 500; } .choice div { display: flex; height: 28px; padding: 2px; border-radius: 14px; background: #ffffff17; } .choice button { flex: 1; border-radius: 12px; opacity: 0.6; } .choice button[aria-checked="true"] { background: #ffffff33; opacity: 1; }
+  .way { height: 28px; border-radius: 14px; background: #ffffff1f; font-size: 12px; font-weight: 500; } .short { position: absolute; top: 16px; right: 18px; width: 60px; }
+  table { position: absolute; inset: 104px 18px auto; width: 236px; border-collapse: collapse; font-size: 12px; } th { font-weight: 500; text-align: left; } td, thead th:not(:first-child) { text-align: right; } tr { height: 22px; } thead th { font-size: 10.5px; font-weight: 400; opacity: 0.5; } tfoot tr { height: 30px; } tfoot :is(th, td) { border-top: 1px solid #ffffff24; font-weight: 700; } tbody th { max-width: 118px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .budget { position: absolute; inset: 330px 18px auto; display: grid; grid-template-columns: 1fr 28px 64px 28px; align-items: center; height: 28px; font-size: 12px; font-weight: 500; text-align: center; } .budget span { text-align: left; } .budget button { height: 28px; border-radius: 14px; background: #ffffff24; font-size: 16px; } .note { position: absolute; left: 18px; top: 377px; font-size: 10px; opacity: 0.5; }
+  @keyframes arrive { from { opacity: 0; scale: 0.35; } } @keyframes words { from { opacity: 0; } } @keyframes fill { from { stroke-dasharray: 0 1; } }
+  :global(:root[data-motion="reduced"]) .stage * { animation: none; }
+</style>

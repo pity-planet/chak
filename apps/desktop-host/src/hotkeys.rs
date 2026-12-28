@@ -130,6 +130,11 @@ const ACTIONS: &[ActionDef] = &[
     window_action("release_all", "Slide Over 앱을 모두 원래 위치로", "", "window.release_all_slots", "{}"),
     window_action("pin", "옆 패널 고정/고정 해제", "", "slide.pin", "{}"),
     system_action("slider", "음량·밝기 슬라이더 열기", "", "quick.toggle", r#"{"page":"slider"}"#),
+    // The Mac gives us its own keys for that.
+    #[cfg(windows)]
+    system_action("brighter", "화면 밝게", "", "brightness.step", r#"{"up":true}"#),
+    #[cfg(windows)]
+    system_action("darker", "화면 어둡게", "", "brightness.step", r#"{"up":false}"#),
 ];
 
 #[derive(Debug, Clone, Serialize)]

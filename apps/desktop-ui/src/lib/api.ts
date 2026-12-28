@@ -12,6 +12,16 @@ export interface Capability {
 /** Windows only. The bulge at an edge; `share` is how much of the push is done, null when it goes. */
 export interface NubState { turn: number; side: "left" | "right" | "top"; share: number | null; reduce: boolean }
 /** Windows only. The form a Slide Over card hangs in; `card` is where the window lies in it, all in points. */
+/** Figures of the usage shape at the edge of the screen, worked out by the host. */
+export interface MeterPlan { name: string; bars: { name: string; share: number; value: string; reset: string }[]; note: string; color: [number, number, number] }
+export interface MeterRing { name: string; share: number; label: string; second: [number, string] | null; says: { figures: [string, string][] } | { plan: MeterPlan }; color: [number, number, number]; app: string | null }
+export interface MeterView {
+  turn: number;
+  place: { side: "left" | "right"; dot: number; reduce: boolean } | null;
+  rings: MeterRing[];
+  sheet: { plans: MeterPlan[]; period: number; show: number; rows: [string, string, string][]; total: [string, string]; budget: string; note: string } | null;
+}
+export type MeterTell = { what: "opened" } | { what: "period" | "show" | "budget"; value: number } | { what: "moved"; value: "left" | "right" };
 /** A level, or a picture with perhaps a number, at a side of the screen. */
 export interface HudSign { turn: number; side: "left" | "right"; reduce: boolean; level?: number; end?: boolean; icon?: string; number?: number | null }
 /** A line of a menu; one without an id is a rule. */
@@ -798,6 +808,12 @@ interface Commands {
   "edge.nub": [Record<string, never>, NubState | null];
   "keys.special": [Record<string, never>, SpecialKeys];
   "keys.set_special": [Partial<SpecialKeys>, SpecialKeys];
+  "meter.now": [Record<string, never>, MeterView];
+  "meter.covers": [{ boxes: [number, number, number, number][] }, null];
+  "meter.under": [Record<string, never>, boolean];
+  "meter.tell": [MeterTell, null];
+  "meter.grab": [{ x: number; y: number }, null];
+  "brightness.step": [{ up: boolean }, null];
   "hud.now": [Record<string, never>, HudSign | null];
   "menu.flow": [Record<string, never>, MenuFlow | null];
   "menu.size": [{ turn: number; size: { w: number; h: number; sub: readonly [number, number, number] | null } }, null];
