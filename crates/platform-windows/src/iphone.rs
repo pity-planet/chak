@@ -24,6 +24,8 @@ const SOURCE: GUID = GUID::from_u128(0x9FBF120D_6301_42D9_8C58_25E699A21DBD);
 const CONTROL: GUID = GUID::from_u128(0x69D1D8F3_45E1_49A8_9821_9BBDFDAAD9D9);
 const DATA: GUID = GUID::from_u128(0x22EAC6E9_24D6_4BB5_BE44_B36ACE7C7BFB);
 const BATTERY: GUID = GUID::from_u128(0x0000180F_0000_1000_8000_00805F9B34FB);
+const INFORMATION: GUID = GUID::from_u128(0x0000180A_0000_1000_8000_00805F9B34FB);
+const MODEL: GUID = GUID::from_u128(0x00002A24_0000_1000_8000_00805F9B34FB);
 const LEVEL: GUID = GUID::from_u128(0x00002A19_0000_1000_8000_00805F9B34FB);
 
 /// How long an answer of the phone may take.
@@ -62,8 +64,20 @@ pub struct Notice {
     pub yes: Option<String>,
     pub no: Option<String>,
 }
+/// A phone or a tablet of Apple that is paired with this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    /// "iPhone14,7", as Apple counts them, where the device has said it.
+    pub model: String,
+    pub phone: bool,
+    pub near: bool,
+}
 #[derive(Debug, Clone)]
 pub enum News {
+    /// Whose notices these are.
+    Device(String),
     Status(Status),
     Notice(Box<Notice>),
     Gone(u32),
@@ -85,7 +99,8 @@ struct Run {
 }
 static RUN: Mutex<Option<Run>> = Mutex::new(None);
 
-pub fn watch(say: Say) {
+/// `wanted` is the device that was chosen; without one it is the phone, or the only one there is.
+pub fn watch(wanted: Option<String>, say: Say) {
     let mut run = RUN.lock().unwrap_or_else(PoisonError::into_inner);
     if run.as_ref().is_some_and(|r| !r.thread.is_finished()) {
         return;
@@ -95,7 +110,7 @@ pub fn watch(say: Say) {
     let thread = std::thread::spawn(move || {
         // SAFETY: this thread is ours and ends with its work.
         let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
-        go(&me, &hear, &say);
+        go(wanted.as_deref(), &me, &hear, &say);
     });
     *run = Some(Run { tell, thread });
 }
@@ -124,23 +139,57 @@ fn buffer(b: &[u8]) -> windows::core::Result<IBuffer> {
     w.DetachBuffer()
 }
 
-/// The paired device that has the service. Asking those that are not connected takes long, so what the system still
-/// knows of them comes first.
-pub(crate) fn find() -> windows::core::Result<Option<BluetoothLEDevice>> {
-    let all = DeviceInformation::FindAllAsyncAqsFilter(&BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)?)?;
-    let mut others = Vec::new();
-    for info in all.join()? {
+/// All paired ones that have the service. Asking those that are not connected takes long, so what the system still knows of
+/// them comes first.
+fn all() -> windows::core::Result<Vec<(Device, BluetoothLEDevice)>> {
+    let paired =
+        DeviceInformation::FindAllAsyncAqsFilter(&BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)?)?;
+    let mut out = Vec::new();
+    for info in paired.join()? {
         let Ok(d) = BluetoothLEDevice::FromIdAsync(&info.Id()?).and_then(|op| op.join()) else { continue };
-        if has(&d, BluetoothCacheMode::Cached) {
-            return Ok(Some(d));
-        }
         let name = info.Name().unwrap_or_default().to_string_lossy();
         let near = d.ConnectionStatus()? == BluetoothConnectionStatus::Connected;
-        if near || name.contains("iPhone") || name.contains("아이폰") {
-            others.push(d);
+        let looks = name.contains("iPhone") || name.contains("아이폰") || name.contains("iPad");
+        if !(has(&d, BluetoothCacheMode::Cached) || (near || looks) && has(&d, BluetoothCacheMode::Uncached)) {
+            continue;
         }
+        let model = model(&d).unwrap_or_default();
+        let phone = if model.is_empty() { !name.contains("iPad") } else { model.starts_with("iPhone") };
+        let id = d.BluetoothDeviceId()?.Id()?.to_string_lossy();
+        out.push((Device { id, name, model, phone, near }, d));
     }
-    Ok(others.into_iter().find(|d| has(d, BluetoothCacheMode::Uncached)))
+    Ok(out)
+}
+fn model(d: &BluetoothLEDevice) -> Option<String> {
+    let s = service(d, INFORMATION, BluetoothCacheMode::Cached).ok()??;
+    let l = s.GetCharacteristicsForUuidWithCacheModeAsync(MODEL, BluetoothCacheMode::Cached).ok()?.join().ok()?;
+    let c = l.Characteristics().ok()?.GetAt(0).ok()?;
+    let read = |how| c.ReadValueWithCacheModeAsync(how).ok()?.join().ok()?.Value().ok().and_then(|v| bytes(&v).ok());
+    let b =
+        read(BluetoothCacheMode::Cached).filter(|b| !b.is_empty()).or_else(|| read(BluetoothCacheMode::Uncached))?;
+    Some(String::from_utf8_lossy(&b).trim_end_matches('\0').trim().to_owned())
+}
+/// Which of them is meant: the chosen one, else a phone, else what there is. Of two like that the one that is near.
+fn pick(all: &[Device], wanted: Option<&str>) -> Option<usize> {
+    if let Some(i) = wanted.and_then(|w| all.iter().position(|d| d.id == w)) {
+        return Some(i);
+    }
+    (0..all.len()).max_by_key(|&i| (all[i].phone, all[i].near, std::cmp::Reverse(i)))
+}
+pub(crate) fn find(wanted: Option<&str>) -> windows::core::Result<Option<(Device, BluetoothLEDevice)>> {
+    let mut all = all()?;
+    let names: Vec<Device> = all.iter().map(|d| d.0.clone()).collect();
+    Ok(pick(&names, wanted).map(|i| all.swap_remove(i)))
+}
+/// For the person to choose from. Takes a moment.
+pub fn devices() -> Vec<Device> {
+    std::thread::spawn(|| {
+        // SAFETY: this thread is ours and ends with its work.
+        let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+        all().map(|l| l.into_iter().map(|d| d.0).collect()).unwrap_or_default()
+    })
+    .join()
+    .unwrap_or_default()
 }
 fn has(d: &BluetoothLEDevice, how: BluetoothCacheMode) -> bool {
     service(d, NOTICES, how).is_ok_and(|s| s.is_some())
@@ -182,6 +231,9 @@ fn listen(
         },
     ))?;
     let heard = Heard(c, token);
+    // The phone tells what is there already only to somebody who asks anew, and an asking from before may still stand.
+    let none = GattClientCharacteristicConfigurationDescriptorValue::None;
+    let _ = heard.0.WriteClientCharacteristicConfigurationDescriptorAsync(none).and_then(|op| op.join());
     let how = GattClientCharacteristicConfigurationDescriptorValue::Notify;
     let said = heard.0.WriteClientCharacteristicConfigurationDescriptorAsync(how)?.join()?;
     Ok((said == GattCommunicationStatus::Success).then_some(heard))
@@ -192,7 +244,7 @@ enum End {
     Lost,
     Refused,
 }
-fn go(tell: &Sender<Sign>, hear: &Receiver<Sign>, say: &Say) {
+fn go(wanted: Option<&str>, tell: &Sender<Sign>, hear: &Receiver<Sign>, say: &Say) {
     let mut told = None;
     let mut status = |s: Status| {
         if told != Some(s) {
@@ -213,13 +265,14 @@ fn go(tell: &Sender<Sign>, hear: &Receiver<Sign>, say: &Say) {
         }
     }
     loop {
-        let Ok(Some(phone)) = find() else {
+        let Ok(Some((device, phone))) = find(wanted) else {
             status(Status::Missing);
             if rest(hear, Duration::from_secs(60), |_| false) {
                 return;
             }
             continue;
         };
+        say(News::Device(device.name));
         // From here on the system itself connects whenever the phone comes near.
         let kept = phone.BluetoothDeviceId().and_then(|id| GattSession::FromDeviceIdAsync(&id)?.join());
         if let Ok(s) = &kept {
@@ -233,21 +286,33 @@ fn go(tell: &Sender<Sign>, hear: &Receiver<Sign>, say: &Say) {
                 Ok(())
             },
         ));
-        let mut fails = 0;
+        let (mut fails, mut calls) = (0, 0_u32);
         let over = loop {
             let near = phone.ConnectionStatus().is_ok_and(|s| s == BluetoothConnectionStatus::Connected);
             if !near {
                 status(Status::Away);
-                if rest(hear, Duration::from_secs(600), |s| matches!(s, Sign::Line(true))) {
-                    break true;
-                }
-                // Unpaired in the meantime, maybe.
-                if !phone.ConnectionStatus().is_ok_and(|s| s == BluetoothConnectionStatus::Connected) {
-                    break false;
+                // The system is asked to keep the line, but once it is lost it often does not take it up again by itself.
+                // Asking for the service calls the phone. It answers within a second, or not at all.
+                let there = has(&phone, BluetoothCacheMode::Uncached);
+                if !there {
+                    calls += 1;
+                    let wait = Duration::from_secs(if calls < 20 { 10 } else { 45 });
+                    if rest(hear, wait, |s| matches!(s, Sign::Line(true))) {
+                        break true;
+                    }
+                    // Unpaired in the meantime, maybe.
+                    if calls % 20 == 0 {
+                        break false;
+                    }
+                    continue;
                 }
             }
+            calls = 0;
             let began = Instant::now();
-            let end = serve(&phone, tell, hear, say, &mut status).unwrap_or(End::Lost);
+            let end = serve(&phone, tell, hear, say, &mut status).unwrap_or_else(|e| {
+                eprintln!("iphone: {:#010x} after {} s", e.code().0, began.elapsed().as_secs());
+                End::Lost
+            });
             fails = if began.elapsed() > Duration::from_secs(60) { 0 } else { fails + 1 };
             match end {
                 End::Stop => break true,
@@ -414,26 +479,45 @@ fn notice(l: Line, w: ancs::Words) -> Notice {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_chosen_one_is_taken_and_else_a_phone() {
+        let d =
+            |id: &str, phone, near| Device { id: id.into(), name: String::new(), model: String::new(), phone, near };
+        let all = [d("tablet", false, true), d("old phone", true, false), d("phone", true, true)];
+        let of = |w: Option<&str>| pick(&all, w).map(|i| all[i].id.as_str());
+        assert_eq!((of(None), of(Some("tablet")), of(Some("sold"))), (Some("phone"), Some("tablet"), Some("phone")));
+        assert_eq!((pick(&all[..1], None), pick(&[], None)), (Some(0), None));
+    }
     /// With the phone of whoever runs it. Says how many notices came, never what they are.
     #[test]
     #[ignore = "needs an iPhone that is paired with this computer"]
     fn a_paired_phone_hands_over_its_notices() {
         let all = Arc::new(Mutex::new((Vec::new(), 0, 0, 0, None)));
+        let began = Instant::now();
         let to = all.clone();
-        watch(Arc::new(move |n| {
-            let mut a = to.lock().unwrap();
-            match n {
-                News::Status(s) => a.0.push(s),
-                News::Notice(n) => {
-                    a.1 += 1;
-                    a.2 += usize::from(!n.name.is_empty());
-                    a.3 += usize::from(n.no.is_some());
+        let shown = |d: &Device| println!("paired: model {:?}, phone {}, near {}", d.model, d.phone, d.near);
+        devices().iter().for_each(shown);
+        watch(
+            None,
+            Arc::new(move |n| {
+                let mut a = to.lock().unwrap();
+                match n {
+                    News::Status(s) => {
+                        println!("{:.1} s {s:?}", began.elapsed().as_secs_f64());
+                        a.0.push(s);
+                    }
+                    News::Notice(n) => {
+                        a.1 += 1;
+                        a.2 += usize::from(!n.name.is_empty());
+                        a.3 += usize::from(n.no.is_some());
+                    }
+                    News::Battery(b) => a.4 = Some(b),
+                    News::Gone(_) | News::Device(_) => {}
                 }
-                News::Battery(b) => a.4 = Some(b),
-                News::Gone(_) => {}
-            }
-        }));
-        std::thread::sleep(Duration::from_secs(25));
+            }),
+        );
+        let secs = std::env::var("OL_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(25);
+        std::thread::sleep(Duration::from_secs(secs));
         stop();
         let a = all.lock().unwrap();
         let power = a.4.is_some();

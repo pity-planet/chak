@@ -1,16 +1,19 @@
 <script lang="ts">
   /** An iPhone near this computer: its notices, as they come and as a list. Windows only; the Mac has this in the system. */
   import { onMount } from "svelte";
-  import { call, subscribe, type Iphone } from "../lib/api";
+  import { call, subscribe, type AppleDevice, type Iphone } from "../lib/api";
   import State from "../lib/State.svelte";
   import Switch from "../lib/Switch.svelte";
   import Pix from "../look/Pix.svelte";
   import type { Act } from "./index";
   let { act }: { act: Act } = $props();
   let s = $state<Iphone | null>(null);
+  /** All that are paired; asked for once, since it takes a moment. */
+  let all = $state<AppleDevice[]>([]);
   onMount(() => {
     const load = () => void call("iphone.get", {}).then((v) => (s = v), () => {});
     load();
+    void call("iphone.devices", {}).then((l) => (all = l), () => {});
     const stop = subscribe(({ type, payload }) => { if (type === "iphone.changed") s = payload as Iphone; }, load);
     return () => void stop.then((f) => f());
   });
@@ -30,6 +33,7 @@
     <div class="row"><span class="grow">아이폰 알림 받기<span class="note" id="why-iphone">{s.on && s.status in HELP ? HELP[s.status as keyof typeof HELP] : "아이폰에 온 알림과 전화를 화면 위쪽에 보여 줍니다. 저장하지 않습니다"}</span></span>
       {#if s.on}{#if s.status === "on"}<State tone="good" text={s.battery === null ? "연결됨" : `연결됨, 배터리 ${s.battery}%`} />{:else if s.status === "refused"}<State tone="bad" text="알림 공유 꺼짐" />{:else if s.status === "missing"}<button class="btn" type="button" onclick={() => act(async () => { await call("permissions.open", { id: "bluetooth" }); })}>아이폰 추가</button>{:else}<State tone="wait" text="기다리는 중" />{/if}{/if}
       <Switch checked={s.on} label="아이폰 알림 받기" describedby="why-iphone" onchange={(on) => set({ on })} /></div>
+    {#if s.name || all.length}<div class="row"><span class="grow">연결할 기기<span class="note">{s.name ? `지금 ‘${s.name}’에 연결합니다` : "이 PC에 블루투스로 추가한 기기입니다"}</span></span>{#if all.length > 1}{#each all as d (d.id)}<button class="btn" type="button" aria-pressed={s.name === d.name} onclick={() => act(async () => { s = await call("iphone.choose", { id: d.id }); })}>{d.name}</button>{/each}{/if}</div>{/if}
     {#if s.on}<div class="row"><span class="grow">화면에 내용 표시<span class="why" id="why-words">끄면 앱 이름만 나옵니다</span></span><Switch checked={s.words} label="화면에 내용 표시" describedby="why-words" onchange={(words) => set({ words })} /></div>{/if}
   </div>
   <h2>조작</h2>
@@ -56,6 +60,7 @@
 {/if}
 
 <style>
+  [aria-pressed="true"] { background: var(--selected); color: var(--on-selected); font-weight: 650; }
   .notice { align-items: flex-start; } .notice .grow { display: grid; gap: 3px; min-width: 0; }
   .text { white-space: pre-line; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow-wrap: anywhere; }
   .from { font-size: 12px; color: var(--dim); }

@@ -47,6 +47,8 @@ const MEDIA_MAP: &[u8] = &[
 ];
 
 pub struct Hid {
+    /// The one device they are for; others that are paired see them as well, but hear nothing.
+    only: String,
     provider: GattServiceProvider,
     mouse: GattLocalCharacteristic,
     keys: Option<(GattLocalCharacteristic, GattLocalCharacteristic)>,
@@ -71,7 +73,7 @@ fn fixed(
     Ok(())
 }
 impl Hid {
-    pub fn new(with_keys: bool) -> windows::core::Result<Self> {
+    pub fn new(only: &str, with_keys: bool) -> windows::core::Result<Self> {
         let made = GattServiceProvider::CreateAsync(HID)?.join()?;
         if made.Error()? != BluetoothError::Success {
             return Err(windows::core::Error::from(windows::Win32::Foundation::E_ACCESSDENIED));
@@ -113,27 +115,32 @@ impl Hid {
         how.SetIsConnectable(true)?;
         how.SetIsDiscoverable(true)?;
         provider.StartAdvertisingWithParameters(&how)?;
-        Ok(Self { provider, mouse, keys })
+        Ok(Self { only: only.to_owned(), provider, mouse, keys })
     }
     /// How many listen to the mouse and to the keys.
     pub fn heard_by(&self) -> (u32, u32) {
-        let n = |c: &GattLocalCharacteristic| c.SubscribedClients().and_then(|l| l.Size()).unwrap_or(0);
+        let n = |c: &GattLocalCharacteristic| u32::from(self.client(c).is_some());
         (n(&self.mouse), self.keys.as_ref().map_or(0, |k| n(&k.0)))
     }
-    fn tell(c: &GattLocalCharacteristic, report: &[u8]) -> bool {
-        let sent = super::buffer(report).and_then(|b| c.NotifyValueAsync(&b)?.join());
-        sent.is_ok_and(|l| l.into_iter().any(|r| r.Status().is_ok_and(|s| s == GattCommunicationStatus::Success)))
+    fn client(&self, c: &GattLocalCharacteristic) -> Option<GattSubscribedClient> {
+        let id = |s: &GattSubscribedClient| Some(s.Session().ok()?.DeviceId().ok()?.Id().ok()?.to_string_lossy());
+        c.SubscribedClients().ok()?.into_iter().find(|s| id(s).is_some_and(|i| i == self.only))
+    }
+    fn tell(&self, c: &GattLocalCharacteristic, report: &[u8]) -> bool {
+        let Some(to) = self.client(c) else { return false };
+        let sent = super::buffer(report).and_then(|b| c.NotifyValueForSubscribedClientAsync(&b, &to)?.join());
+        sent.is_ok_and(|r| r.Status().is_ok_and(|s| s == GattCommunicationStatus::Success))
     }
     pub fn mouse(&self, buttons: u8, dx: i32, dy: i32, wheel: i32) -> bool {
         let far = |v: i32| (v.clamp(-32_767, 32_767) as i16).to_le_bytes();
         let ([a, b], [c, d]) = (far(dx), far(dy));
-        Self::tell(&self.mouse, &[buttons, a, b, c, d, (wheel.clamp(-127, 127) as i8).to_le_bytes()[0]])
+        self.tell(&self.mouse, &[buttons, a, b, c, d, (wheel.clamp(-127, 127) as i8).to_le_bytes()[0]])
     }
     pub fn keys(&self, report: &[u8; 8]) -> bool {
-        self.keys.as_ref().is_some_and(|k| Self::tell(&k.0, report))
+        self.keys.as_ref().is_some_and(|k| self.tell(&k.0, report))
     }
     pub fn media(&self, what: u16) -> bool {
-        self.keys.as_ref().is_some_and(|k| Self::tell(&k.1, &what.to_le_bytes()))
+        self.keys.as_ref().is_some_and(|k| self.tell(&k.1, &what.to_le_bytes()))
     }
 }
 
@@ -148,13 +155,14 @@ mod tests {
         use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
         // SAFETY: this thread is the test's own.
         let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
-        let phone = super::super::find().unwrap();
-        let h = Hid::new(true).map_err(|e| e.message()).unwrap();
+        let (device, _phone) = super::super::find(None).unwrap().unwrap();
+        let h = Hid::new(&device.id, true).map_err(|e| e.message()).unwrap();
         let began = std::time::Instant::now();
         while h.heard_by().0 == 0 && began.elapsed().as_secs() < 15 {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        println!("phone {}, taken by {:?} after {:?}", phone.is_some(), h.heard_by(), began.elapsed());
+        let all = h.mouse.SubscribedClients().and_then(|l| l.Size()).unwrap_or(0);
+        println!("{}: taken by {:?} after {:?}, by all {all}", device.model, h.heard_by(), began.elapsed());
         std::thread::sleep(std::time::Duration::from_millis(400));
         println!("then by {:?}", h.heard_by());
         for dx in [1, -1, 1, -1] {

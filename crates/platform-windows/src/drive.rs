@@ -48,7 +48,8 @@ pub trait Far: Send {
 }
 /// Where they go. `Paper` is for a test.
 pub enum To {
-    Phone,
+    /// The chosen one, if there is one.
+    Phone(Option<String>),
     Paper,
     Far(Box<dyn Far>, Whose),
 }
@@ -279,10 +280,11 @@ fn run(
     let (ear, whose) = match goal {
         To::Paper => (Ear::Paper, Whose::Phone),
         To::Far(f, whose) => (Ear::Far(f), whose),
-        To::Phone => {
-            let Ok(h) = Hid::new(true) else { return Told::Refused };
+        To::Phone(wanted) => {
+            let Ok(Some((device, phone))) = crate::iphone::find(wanted.as_deref()) else { return Told::Refused };
+            let Ok(h) = Hid::new(&device.id, true) else { return Told::Refused };
             // Holding the phone keeps the line to it open.
-            _phone = crate::iphone::find().ok().flatten();
+            _phone = Some(phone);
             (Ear::Phone(h), Whose::Phone)
         }
     };

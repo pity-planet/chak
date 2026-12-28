@@ -101,6 +101,8 @@
     "hotkeys.list",
     "hotkeys.set",
     "iphone.act",
+    "iphone.choose",
+    "iphone.devices",
     "iphone.drive",
     "iphone.get",
     "iphone.hush",

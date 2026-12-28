@@ -212,8 +212,9 @@ export interface UsageReport { days: { day: string; total: number; longestBreak:
 /** `own` was written down here and can be taken away here. */
 export interface DayEvent { uid: string; title: string; location: string | null; startUnix: number | null; endUnix: number | null; allDay: boolean; day: string; own: boolean }
 /** How things stand with a list of the Mac; null where there is none. */
+export interface AppleDevice { id: string; name: string; model: string; phone: boolean; near: boolean }
 export interface Iphone {
-  on: boolean; words: boolean; battery: number | null; status: "off" | "missing" | "away" | "refused" | "on"; quiet: Record<string, string>;
+  on: boolean; words: boolean; name: string; battery: number | null; status: "off" | "missing" | "away" | "refused" | "on"; quiet: Record<string, string>;
   notices: { uid: number; app: string; name: string; title: string; text: string; date: string; rings: boolean; yes: string | null; no: string | null }[];
 }
 export type Link2Mac = "off" | "asking" | "on" | "refused" | null;
@@ -813,6 +814,9 @@ interface Commands {
   "iphone.get": [Record<string, never>, Iphone];
   "iphone.set": [{ on?: boolean; words?: boolean }, Iphone];
   "iphone.hush": [{ app: string; name: string; quiet: boolean }, Iphone];
+  "iphone.devices": [Record<string, never>, AppleDevice[]];
+  "iphone.choose": [{ id: string }, Iphone];
+  "iphone.copy": [{ uid: number }, null];
   "iphone.drive": [{ on: boolean }, null];
   "iphone.act": [{ uid: number; yes: boolean }, null];
   "taskbar.get": [Record<string, never>, Taskbar];

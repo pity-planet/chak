@@ -22,17 +22,20 @@ struct Prefs {
     on: bool,
     /// Whether the drop shows the words, or only the app they are from.
     words: bool,
+    /// The device that was chosen, where there are several.
+    device: Option<String>,
     /// Identifier and name of apps that say nothing.
     quiet: BTreeMap<String, String>,
 }
 impl Default for Prefs {
     fn default() -> Self {
-        Self { on: false, words: true, quiet: BTreeMap::new() }
+        Self { on: false, words: true, device: None, quiet: BTreeMap::new() }
     }
 }
 #[derive(Default)]
 struct State {
     status: Option<Status>,
+    name: String,
     battery: Option<u8>,
     /// The newest first.
     notices: Vec<Notice>,
@@ -55,7 +58,7 @@ fn view(app: &AppHandle) -> Value {
     let phone = app.state::<Phone>();
     let s = phone.state();
     json!({ "on": p.on, "words": p.words, "quiet": p.quiet, "status": s.status.unwrap_or(Status::Off),
-            "battery": s.battery, "notices": s.notices })
+            "name": s.name, "battery": s.battery, "notices": s.notices })
 }
 fn changed(app: &AppHandle) {
     app.state::<Arc<App>>().bus.publish("iphone.changed", None, view(app));
@@ -69,7 +72,7 @@ pub fn refresh(app: &AppHandle) {
         let say = Arc::new(move |n| heard(&h, n));
         // A demo never comes near the person's own phone.
         if !a.demo {
-            iphone::watch(say);
+            iphone::watch(prefs(&a).device, say);
         } else {
             #[cfg(feature = "selftest")]
             fake::play(say);
@@ -87,6 +90,37 @@ pub fn refresh(app: &AppHandle) {
         }
         changed(app);
     }
+}
+
+/// The number somebody sends to make sure who one is. Nothing where the words do not say that it is one.
+fn code(n: &Notice) -> Option<String> {
+    let all = format!("{} {}", n.title, n.text);
+    let small = all.to_lowercase();
+    if !["인증", "확인 코드", "확인코드", "일회용", "보안 코드", "verification", "passcode", "code", "otp"]
+        .iter()
+        .any(|w| small.contains(w))
+    {
+        return None;
+    }
+    let c: Vec<char> = all.chars().collect();
+    let mut at = 0;
+    while at < c.len() {
+        let len = c[at..].iter().take_while(|x| x.is_ascii_digit()).count();
+        if len == 0 {
+            at += 1;
+            continue;
+        }
+        // Not a part of a telephone number, a sum or a time.
+        let joins = |x: Option<&char>| x.is_some_and(|x| ['-', '.', ',', ':', '/', '*'].contains(x));
+        let alone = !(at > 1 && joins(c.get(at - 1)) && c[at - 2].is_ascii_digit())
+            && !(joins(c.get(at + len)) && c.get(at + len + 1).is_some_and(char::is_ascii_digit));
+        let unit = c.get(at + len).is_some_and(|x| ['원', '년', '월', '일', '시', '분', '초'].contains(x));
+        if (4..=8).contains(&len) && alone && !unit {
+            return Some(c[at..at + len].iter().collect());
+        }
+        at += len;
+    }
+    None
 }
 
 /// What the drop says of a notice, in one line.
@@ -124,6 +158,7 @@ fn heard(app: &AppHandle, news: News) {
             }
         }
         News::Battery(n) => phone.state().battery = Some(n),
+        News::Device(name) => phone.state().name = name,
         News::Gone(uid) => {
             let ours = {
                 let mut s = phone.state();
@@ -157,12 +192,17 @@ fn heard(app: &AppHandle, news: News) {
                     if n.no.is_some() {
                         buttons.push(("거절", "iphone.act", act(false)));
                     }
-                } else if n.no.is_some() {
-                    buttons.push(("지우기", "iphone.act", act(false)));
+                } else {
+                    if code(&n).is_some() {
+                        buttons.push(("복사", "iphone.copy", json!({ "uid": n.uid })));
+                    }
+                    if n.no.is_some() {
+                        buttons.push(("지우기", "iphone.act", act(false)));
+                    }
                 }
                 let (title, text) = words(&n, p.words);
                 // A call stays until it is taken or over.
-                let hold = (!n.rings || buttons.is_empty()).then_some(5.0);
+                let hold = (!n.rings || buttons.is_empty()).then_some(if code(&n).is_some() { 12.0 } else { 5.0 });
                 let about = if n.rings { About::Call } else { About::Phone };
                 alarm::say(app, Note { about, title, text, buttons, hold, page: "today" });
             }
@@ -190,6 +230,40 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         if now.on != was.on {
             refresh(&h);
         }
+        changed(&h);
+        Ok(view(&h))
+    });
+    let h = handle.clone();
+    r.register(read("iphone.devices"), move |_, args| -> AppResult<Value> {
+        parse_args::<NoArgs>(args)?;
+        #[cfg(feature = "selftest")]
+        if h.state::<Arc<App>>().demo {
+            return Ok(
+                json!([{ "id": "a", "name": "지민의 iPhone", "model": "iPhone14,7", "phone": true, "near": true },
+                             { "id": "b", "name": "iPad", "model": "iPad13,4", "phone": false, "near": false }]),
+            );
+        }
+        let _ = &h;
+        Ok(json!(iphone::devices()))
+    });
+    let h = handle.clone();
+    r.register(write("iphone.choose"), move |_, args| -> AppResult<Value> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            id: String,
+        }
+        let id = parse_args::<Args>(args)?.id;
+        if id.len() > 200 {
+            return Err(AppError::invalid("기기를 다시 고르세요."));
+        }
+        let a = h.state::<Arc<App>>().inner().clone();
+        let p = Prefs { device: Some(id), ..prefs(&a) };
+        a.store().set_setting(PREFS, &json!(p).to_string())?;
+        // Begins anew with the other one.
+        iphone::stop();
+        *h.state::<Phone>().state() = State::default();
+        refresh(&h);
         changed(&h);
         Ok(view(&h))
     });
@@ -223,11 +297,25 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             on: bool,
         }
         if parse_args::<Args>(args)?.on {
-            let goal = if h.state::<Arc<App>>().demo { To::Paper } else { To::Phone };
+            let goal =
+                if h.state::<Arc<App>>().demo { To::Paper } else { To::Phone(prefs(&h.state::<Arc<App>>()).device) };
             drive(&h, goal, None)?;
         } else {
             ol_platform_windows::drive::stop();
         }
+        Ok(Value::Null)
+    });
+    let h = handle.clone();
+    r.register(write("iphone.copy"), move |_, args| -> AppResult<Value> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            uid: u32,
+        }
+        let uid = parse_args::<Args>(args)?.uid;
+        let found = h.state::<Phone>().state().notices.iter().find(|n| n.uid == uid).and_then(code);
+        let found = found.ok_or_else(|| AppError::new(ErrorCode::NotFound, "복사할 인증번호가 없습니다."))?;
+        crate::system_commands::copy(found)?;
         Ok(Value::Null)
     });
     let h = handle.clone();
@@ -308,6 +396,7 @@ mod fake {
             no: Some("지우기".into()),
         };
         std::thread::spawn(move || {
+            say(News::Device("지민의 iPhone".into()));
             say(News::Status(Status::On));
             say(News::Battery(78));
             say(News::Notice(Box::new(Notice {
@@ -315,6 +404,11 @@ mod fake {
             })));
             std::thread::sleep(Duration::from_secs(4));
             say(News::Notice(Box::new(n(2, "메시지", "지민", "내일 세 시에 도서관 앞에서 봐요"))));
+            std::thread::sleep(Duration::from_secs(1));
+            say(News::Notice(Box::new(Notice {
+                silent: true,
+                ..n(4, "메시지", "가상은행", "[가상은행] 인증번호 482913 을 입력하세요")
+            })));
             std::thread::sleep(Duration::from_secs(9));
             let call = Notice {
                 rings: true,
@@ -331,6 +425,33 @@ mod fake {
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_a_number_that_is_a_code_is_offered() {
+        let n = |text: &str| Notice {
+            uid: 1,
+            app: "a".into(),
+            name: String::new(),
+            title: String::new(),
+            text: text.into(),
+            date: String::new(),
+            rings: false,
+            silent: false,
+            old: false,
+            yes: None,
+            no: None,
+        };
+        for (text, want) in [
+            ("[은행] 인증번호 482913 을 입력하세요", Some("482913")),
+            ("인증번호[0072] 유효시간 3분", Some("0072")),
+            ("Your verification code is 55021.", Some("55021")),
+            ("인증 문의 02-1234-5678, 번호 991204", Some("991204")),
+            ("12000원이 결제되었습니다", None),
+            ("인증이 끝났습니다. 2026년 12월 29일 1,200,000원", None),
+            ("내일 1530에 봐", None),
+        ] {
+            assert_eq!(code(&n(text)).as_deref(), want, "{text}");
+        }
+    }
     #[test]
     fn a_drop_says_who_and_what_or_only_the_app() {
         let n = Notice {
