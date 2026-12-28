@@ -1,0 +1,419 @@
+//! Hides a taskbar that stands at the left, above or at the right, where Windows itself cannot hide it.
+//!
+//! Two things keep the windows of the person still. The taskbar is never closed, only made clear and let through by the
+//! pointer: closing it makes Windows give every window a new size. And the room it takes is given back without telling
+//! anyone, since Explorer answers that message by taking the room again. It comes back over the windows, not beside them.
+
+use crate::displays::wide;
+use std::io::Read;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
+use windows::core::{w, Owned, BOOL, PWSTR};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+const GUARD: &str = "--taskbar-guard";
+const LOOK: Duration = Duration::from_millis(66);
+/// Looks with the pointer elsewhere before it goes again.
+const AWAY: u32 = 6;
+/// Looks before the room is taken back. Explorer sets it several times in a row after a move; answering each one
+/// would make the windows tremble.
+const CALM: u32 = 20;
+const CLEAR: isize = (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize;
+
+struct Running {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+    guard: Option<Child>,
+}
+static NOW: Mutex<Option<Running>> = Mutex::new(None);
+
+pub fn on() -> bool {
+    NOW.lock().unwrap_or_else(PoisonError::into_inner).is_some()
+}
+/// `still`: without fading.
+pub fn start(still: bool) {
+    let mut now = NOW.lock().unwrap_or_else(PoisonError::into_inner);
+    if now.is_some() {
+        return;
+    }
+    // Lives as long as this pipe, so it notices however this app ends.
+    let guard = std::env::current_exe().and_then(|exe| {
+        Command::new(exe).arg(GUARD).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+    });
+    // Without it a crash would leave the person with a taskbar that cannot be seen.
+    let Ok(guard) = guard else { return };
+    let stop = Arc::new(AtomicBool::new(false));
+    let end = stop.clone();
+    let thread = std::thread::Builder::new().name("veil".into()).spawn(move || run(&end, still)).ok();
+    *now = Some(Running { stop, thread, guard: Some(guard) });
+}
+pub fn stop() {
+    let Some(mut r) = NOW.lock().unwrap_or_else(PoisonError::into_inner).take() else { return };
+    r.stop.store(true, Ordering::SeqCst);
+    if let Some(t) = r.thread.take() {
+        let _ = t.join();
+    }
+    if let Some(mut g) = r.guard.take() {
+        let _ = g.kill();
+        let _ = g.wait();
+    }
+    give_back();
+}
+/// The helper that never becomes an app: gives the taskbar back when the app is gone.
+pub fn guard() -> bool {
+    if std::env::args().nth(1).as_deref() != Some(GUARD) {
+        return false;
+    }
+    // Otherwise the sizes of windows come rounded, and none is recognised.
+    // SAFETY: before anything else of this process has asked for a size.
+    let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let _ = std::io::stdin().read_to_end(&mut Vec::new());
+    give_back();
+    true
+}
+
+/// Every taskbar as Windows has it. Does nothing to one that is not hidden by us.
+pub fn give_back() {
+    let mut any = false;
+    for h in bars() {
+        // SAFETY: a window of the system that is asked for its style; one that is gone answers with zero.
+        if unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } & CLEAR == CLEAR {
+            any = true;
+            veil(h, 255);
+        }
+    }
+    if any {
+        bars().into_iter().for_each(reserve);
+    }
+}
+/// Gives a taskbar that is seen all the time its room again, as Explorer does.
+fn reserve(h: HWND) {
+    let Some((bar, m)) = places(h) else { return };
+    let (at, now) = (side(bar, m.rcMonitor), m.rcWork);
+    let to = match at {
+        Side::Left => RECT { left: now.left.max(bar.right), ..now },
+        Side::Top => RECT { top: now.top.max(bar.bottom), ..now },
+        Side::Right => RECT { right: now.right.min(bar.left), ..now },
+        // Windows may be hiding it there.
+        Side::Bottom => return,
+    };
+    if to != now {
+        set_room(now, to, SPIF_SENDCHANGE);
+    }
+}
+/// Where a taskbar is, and its screen.
+fn places(h: HWND) -> Option<(RECT, MONITORINFO)> {
+    let mut bar = RECT::default();
+    let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: live outputs of the sizes given; the handle is only asked about.
+    unsafe {
+        GetWindowRect(h, &mut bar).ok()?;
+        GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool().then_some((bar, m))
+    }
+}
+fn bars() -> Vec<HWND> {
+    let mut all = Vec::new();
+    // SAFETY: static names; every handle is only passed on.
+    unsafe {
+        all.extend(FindWindowW(w!("Shell_TrayWnd"), None).ok());
+        let mut last = None;
+        while let Ok(h) = FindWindowExW(None, last, w!("Shell_SecondaryTrayWnd"), None) {
+            all.push(h);
+            last = Some(h);
+        }
+    }
+    all
+}
+fn veil(h: HWND, seen: u8) {
+    // SAFETY: a window of the system. When it is gone, the calls fail and nothing else happens.
+    unsafe {
+        let old = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        let new = if seen == 255 { old & !CLEAR } else { old | CLEAR };
+        // Fully there before it stops being layered, or it would blink.
+        if seen != 255 && new != old {
+            SetWindowLongPtrW(h, GWL_EXSTYLE, new);
+        }
+        let _ = SetLayeredWindowAttributes(h, COLORREF(0), seen, LWA_ALPHA);
+        if seen == 255 && new != old {
+            SetWindowLongPtrW(h, GWL_EXSTYLE, new);
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Left,
+    Top,
+    Right,
+    Bottom,
+}
+/// At which side of its screen a taskbar stands.
+fn side(bar: RECT, screen: RECT) -> Side {
+    let (w, h) = (bar.right - bar.left, bar.bottom - bar.top);
+    if h >= w {
+        if bar.left - screen.left <= screen.right - bar.right {
+            Side::Left
+        } else {
+            Side::Right
+        }
+    } else if bar.top - screen.top <= screen.bottom - bar.bottom {
+        Side::Top
+    } else {
+        Side::Bottom
+    }
+}
+/// The room with what the taskbar took given back. What other programs keep for themselves stays theirs.
+fn freed(room: RECT, screen: RECT, at: Side) -> RECT {
+    match at {
+        Side::Left => RECT { left: screen.left, ..room },
+        Side::Top => RECT { top: screen.top, ..room },
+        Side::Right => RECT { right: screen.right, ..room },
+        Side::Bottom => RECT { bottom: screen.bottom, ..room },
+    }
+}
+fn at_edge(p: POINT, screen: RECT, at: Side) -> bool {
+    inside(p, screen)
+        && match at {
+            Side::Left => p.x <= screen.left + 1,
+            Side::Top => p.y <= screen.top + 1,
+            Side::Right => p.x >= screen.right - 2,
+            Side::Bottom => p.y >= screen.bottom - 2,
+        }
+}
+fn inside(p: POINT, r: RECT) -> bool {
+    p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
+}
+
+/// What one taskbar does next, from look to look.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Turn {
+    shown: bool,
+    count: u32,
+}
+impl Turn {
+    /// `edge`: the pointer is at the edge. `held`: something of the taskbar is in use.
+    fn next(self, edge: bool, held: bool) -> Self {
+        match (self.shown, edge, held) {
+            // Start was opened by its key.
+            (false, _, true) => Self { shown: true, count: 0 },
+            // Twice, so that a pointer flying past to another screen does not call it.
+            (false, true, false) => Self { shown: self.count >= 1, count: if self.count >= 1 { 0 } else { 1 } },
+            (true, false, false) if self.count + 1 >= AWAY => Self::default(),
+            (true, false, false) => Self { shown: true, count: self.count + 1 },
+            (shown, _, _) => Self { shown, count: 0 },
+        }
+    }
+}
+
+struct Seen {
+    h: HWND,
+    turn: Turn,
+    /// Looks since Explorer took the room.
+    taken: u32,
+}
+fn run(stop: &AtomicBool, still: bool) {
+    let mut seen: Vec<Seen> = Vec::new();
+    let mut names = Names::default();
+    let mut look = 0u32;
+    while !stop.load(Ordering::SeqCst) {
+        // Explorer starting anew brings new ones.
+        // SAFETY: only asks whether a handle is alive.
+        if look.is_multiple_of(15) || seen.iter().any(|s| !unsafe { IsWindow(Some(s.h)) }.as_bool()) {
+            let all = bars();
+            seen.retain(|s| all.contains(&s.h));
+            for h in all {
+                if !seen.iter().any(|s| s.h == h) {
+                    seen.push(Seen { h, turn: Turn::default(), taken: 0 });
+                }
+            }
+        }
+        look = look.wrapping_add(1);
+        for s in &mut seen {
+            step(s, &mut names, still);
+        }
+        std::thread::sleep(LOOK);
+    }
+}
+fn step(s: &mut Seen, names: &mut Names, still: bool) {
+    let Some((bar, m)) = places(s.h) else { return };
+    let mut p = POINT::default();
+    // SAFETY: a live output; the handles are only asked about.
+    let (front, under) = unsafe {
+        if GetCursorPos(&mut p).is_err() {
+            return;
+        }
+        (GetForegroundWindow(), GetAncestor(WindowFromPoint(p), GA_ROOT))
+    };
+    let at = side(bar, m.rcMonitor);
+    // At the bottom Windows hides it itself.
+    if at == Side::Bottom {
+        return;
+    }
+    let free = freed(m.rcWork, m.rcMonitor, at);
+    s.taken = if free == m.rcWork { 0 } else { s.taken + 1 };
+    if s.taken >= CALM {
+        s.taken = 0;
+        // No flag: nobody is told, see above.
+        set_room(m.rcWork, free, Default::default());
+    }
+    let held = front == s.h
+        || names.opens(front)
+        || s.turn.shown && (inside(p, bar) || inside(p, m.rcMonitor) && names.is_part(under, s.h));
+    let was = s.turn;
+    s.turn = was.next(at_edge(p, m.rcMonitor, at), held);
+    if s.turn.shown != was.shown {
+        fade(s.h, s.turn.shown, still);
+    // SAFETY: only asks for the style.
+    } else if !s.turn.shown && unsafe { GetWindowLongPtrW(s.h, GWL_EXSTYLE) } & CLEAR != CLEAR {
+        veil(s.h, 0);
+    }
+}
+fn fade(h: HWND, show: bool, still: bool) {
+    if !still {
+        for i in 1..8u8 {
+            veil(h, if show { i * 32 } else { 255 - i * 32 });
+            std::thread::sleep(Duration::from_millis(14));
+        }
+    }
+    veil(h, if show { 255 } else { 0 });
+}
+
+/// Sets the room, and lets the windows that fill it do so again.
+fn set_room(old: RECT, new: RECT, tell: SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS) {
+    let mut to = new;
+    // SAFETY: a live record.
+    if unsafe { SystemParametersInfoW(SPI_SETWORKAREA, 0, Some((&raw mut to).cast()), tell) }.is_err() {
+        return;
+    }
+    let mut both = (old, new);
+    // SAFETY: the callback gets the live pair for the duration of this call.
+    let _ = unsafe { EnumWindows(Some(widen), LPARAM(&raw mut both as isize)) };
+}
+unsafe extern "system" fn widen(h: HWND, both: LPARAM) -> BOOL {
+    // SAFETY: the pair that `set_room` passes.
+    let (old, free) = unsafe { *(both.0 as *const (RECT, RECT)) };
+    let mut r = RECT::default();
+    // SAFETY: a handle from the system, a live output, and a move that does not wait for the window's program.
+    unsafe {
+        if IsWindowVisible(h).as_bool() && IsZoomed(h).as_bool() && GetWindowRect(h, &mut r).is_ok() {
+            if let Some(n) = widened(r, old, free) {
+                let how = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
+                let _ = SetWindowPos(h, None, n.left, n.top, n.right - n.left, n.bottom - n.top, how);
+            }
+        }
+    }
+    BOOL(1)
+}
+/// A maximised window stands over the room by the same frame at all four sides.
+fn widened(r: RECT, old: RECT, free: RECT) -> Option<RECT> {
+    let frame = old.left - r.left;
+    let same = old.top - r.top == frame && r.right - old.right == frame && r.bottom - old.bottom == frame;
+    ((0..64).contains(&frame) && same).then_some(RECT {
+        left: free.left - frame,
+        top: free.top - frame,
+        right: free.right + frame,
+        bottom: free.bottom + frame,
+    })
+}
+
+/// The program of a window, asked once for as long as the same window is looked at.
+#[derive(Default)]
+struct Names {
+    front: (isize, bool),
+    under: (isize, bool),
+}
+impl Names {
+    /// Start, search, the calendar and the quick settings: programs of their own that belong to the taskbar.
+    fn opens(&mut self, h: HWND) -> bool {
+        if self.front.0 != h.0 as isize {
+            const THEIRS: [&str; 4] =
+                ["startmenuexperiencehost.exe", "searchhost.exe", "shellexperiencehost.exe", "shellhost.exe"];
+            self.front = (h.0 as isize, program(h).is_some_and(|p| THEIRS.contains(&p.as_str())));
+        }
+        self.front.1
+    }
+    /// Previews, menus and the hidden icons, which belong to the same process as the taskbar.
+    fn is_part(&mut self, h: HWND, bar: HWND) -> bool {
+        if self.under.0 != h.0 as isize {
+            const OTHERS: [&str; 4] = ["Progman", "WorkerW", "CabinetWClass", "ExploreWClass"];
+            let mut class = [0; 64];
+            // SAFETY: a buffer with its own length.
+            unsafe { GetClassNameW(h, &mut class) };
+            self.under = (h.0 as isize, process(h) == process(bar) && !OTHERS.contains(&wide(&class).as_str()));
+        }
+        self.under.1
+    }
+}
+fn process(h: HWND) -> u32 {
+    let mut pid = 0;
+    // SAFETY: a live output; a window that is gone answers with zero.
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    pid
+}
+fn program(h: HWND) -> Option<String> {
+    let (mut path, mut n) = ([0; 1024], 1024);
+    // SAFETY: a handle that may only ask, and a buffer of the size given.
+    unsafe {
+        let p = Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process(h)).ok()?);
+        QueryFullProcessImageNameW(*p, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n).ok()?;
+    }
+    Some(wide(&path[..n as usize]).rsplit('\\').next()?.to_lowercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const SCREEN: RECT = RECT { left: 0, top: 0, right: 2880, bottom: 1800 };
+    fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT { left, top, right, bottom }
+    }
+    #[test]
+    fn sides_and_room() {
+        assert_eq!(side(r(0, 0, 96, 1800), SCREEN), Side::Left);
+        assert_eq!(side(r(2784, 0, 2880, 1800), SCREEN), Side::Right);
+        assert_eq!(side(r(0, 0, 2880, 96), SCREEN), Side::Top);
+        assert_eq!(side(r(0, 1704, 2880, 1800), SCREEN), Side::Bottom);
+        assert_eq!(freed(r(96, 0, 2880, 1800), SCREEN, Side::Left), SCREEN);
+        // Somebody else's bar above keeps its place.
+        assert_eq!(freed(r(96, 40, 2880, 1800), SCREEN, Side::Left), r(0, 40, 2880, 1800));
+    }
+    #[test]
+    fn the_edge() {
+        assert!(at_edge(POINT { x: 0, y: 900 }, SCREEN, Side::Left));
+        assert!(!at_edge(POINT { x: 5, y: 900 }, SCREEN, Side::Left));
+        assert!(!at_edge(POINT { x: -1, y: 900 }, SCREEN, Side::Left), "that is the screen beside it");
+        assert!(at_edge(POINT { x: 2879, y: 9 }, SCREEN, Side::Right));
+    }
+    #[test]
+    fn comes_and_goes() {
+        let t = Turn::default().next(true, false);
+        assert!(!t.shown, "one look is a pointer passing by");
+        assert!(!t.next(false, false).next(true, false).shown, "nor are two apart from each other");
+        let t = t.next(true, false);
+        assert!(t.shown);
+        let mut gone = t;
+        for i in 1..=AWAY {
+            gone = gone.next(false, false);
+            assert_eq!(gone.shown, i < AWAY);
+        }
+        // Coming back in time starts the count again.
+        let back = t.next(false, false).next(false, false).next(false, true);
+        assert_eq!(back, Turn { shown: true, count: 0 });
+        assert!(Turn::default().next(false, true).shown, "Start opened by its key");
+    }
+    #[test]
+    fn only_maximised_windows_follow() {
+        let (old, free) = (r(96, 0, 2880, 1800), SCREEN);
+        assert_eq!(widened(r(83, -13, 2893, 1813), old, free), Some(r(-13, -13, 2893, 1813)));
+        assert_eq!(widened(r(300, 200, 900, 900), old, free), None);
+    }
+}

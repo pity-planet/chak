@@ -20,7 +20,7 @@
 
   type Body = () => Promise<{ default: Component<{ act: Act }> }>;
   const BODIES: Partial<Record<PageId, Body>> = {
-    permissions: () => import("./settings/Permissions.svelte"), dock: () => import("./DockLook.svelte"), menubar: () => import("./MenuBar.svelte"), panel: () => import("./settings/Panel.svelte"), windows: () => import("./settings/Windows.svelte"), music: () => import("./Music.svelte"), songs: () => import("./settings/Songs.svelte"),
+    permissions: () => import("./settings/Permissions.svelte"), taskbar: () => import("./settings/Taskbar.svelte"), dock: () => import("./DockLook.svelte"), menubar: () => import("./MenuBar.svelte"), panel: () => import("./settings/Panel.svelte"), windows: () => import("./settings/Windows.svelte"), music: () => import("./Music.svelte"), songs: () => import("./settings/Songs.svelte"),
     pad: () => import("./settings/Pad.svelte"), edges: () => import("./settings/Edges.svelte"), dial: () => import("./settings/Dial.svelte"), ring: () => import("./settings/Ring.svelte"), hotkeys: () => import("./settings/Hotkeys.svelte"), keys: () => import("./settings/Keys.svelte"),
     today: () => import("./settings/Today.svelte"), search: () => import("./settings/Search.svelte"), files: () => import("./settings/Files.svelte"), storage: () => import("./settings/Storage.svelte"), recall: () => import("./settings/Recall.svelte"), atlas: () => import("./Atlas.svelte"), projects: () => import("./settings/Projects.svelte"), bureau: () => import("./Bureau.svelte"), flow: () => import("./Flow.svelte"), operator: () => import("./Operator.svelte"), games: () => import("./settings/Games.svelte"),
     usage: () => import("./settings/Plans.svelte"), ai: () => import("./Ai.svelte"), share: () => import("./settings/Share.svelte"), remote: () => import("./Remote.svelte"), look: () => import("./settings/Look.svelte"), activity: () => import("./settings/Activity.svelte"), general: () => import("./settings/General.svelte"),
@@ -45,7 +45,7 @@
   const hits = $derived(find(query, mac));
   /** The settings of this page by their names. */
   const names = $derived([...new Set(SETTINGS.filter(([p]) => p === page).map(([, name]) => name))]);
-  const listed = PAGES.filter((p) => mac || !p.mac);
+  const listed = PAGES.filter((p) => (mac ? !p.windows : !p.mac));
 
   $effect(() => paint(settings));
 

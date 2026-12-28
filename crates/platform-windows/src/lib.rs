@@ -60,6 +60,8 @@ mod sendto;
 pub mod shot;
 #[cfg(windows)]
 pub mod taskbar;
+#[cfg(windows)]
+pub mod veil;
 
 pub(crate) const BACKGROUND: &str = "Windows에서는 사용할 수 없습니다.";
 pub(crate) const PATH: &str = "실행 파일은 여기서 바로 열지 않습니다. 파일 탐색기에서 여세요.";

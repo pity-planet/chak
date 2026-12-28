@@ -53,6 +53,8 @@ mod shot;
 mod slide;
 mod spend;
 mod system_commands;
+#[cfg(windows)]
+mod taskbar;
 mod window_commands;
 
 use app::App;
@@ -170,6 +172,8 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
         let _ = system_commands::start_keys(&state);
     }
     let _ = slide::refresh(handle);
+    #[cfg(windows)]
+    taskbar::refresh(&state);
     if state.is_enabled(ModuleId::Window) {
         // Windows an interrupted run left at the side go back to where the user had them.
         let app = handle.clone();
@@ -327,6 +331,11 @@ fn main() {
     if progress::emit() {
         return;
     }
+    // The same for the helper that gives the taskbar back.
+    #[cfg(windows)]
+    if ol_platform_windows::veil::guard() {
+        return;
+    }
     // The helper that gives the system Dock back never becomes an app.
     #[cfg(target_os = "macos")]
     if ol_platform_macos::dock_system::guard() {
@@ -386,6 +395,8 @@ fn main() {
             }
             RunEvent::Exit => {
                 hotkeys::release_all(handle);
+                #[cfg(windows)]
+                ol_platform_windows::veil::stop();
                 #[cfg(windows)]
                 shot::clear(handle);
                 #[cfg(windows)]

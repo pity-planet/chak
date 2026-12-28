@@ -22,6 +22,7 @@ pub const PAGES: &[&str] = &[
     "permissions",
     "dock",
     "menubar",
+    "taskbar",
     "panel",
     "windows",
     "music",
@@ -163,6 +164,8 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
                 let _ = crate::slide::refresh(&h);
                 let _ = crate::ambient_commands::start(&h);
             }
+            #[cfg(windows)]
+            crate::taskbar::refresh(&a);
             #[cfg(target_os = "macos")]
             {
                 let _ = crate::bar::refresh(&h);
@@ -445,6 +448,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
     {
         crate::air::register(&mut r, handle);
         crate::slide::register_surface(&mut r);
+        crate::taskbar::register(&mut r, app);
         for &(_, _, reason, names) in ol_platform_windows::UNAVAILABLE {
             for &name in names {
                 let spec = if name.ends_with(".get")

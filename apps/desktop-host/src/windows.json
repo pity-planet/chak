@@ -194,6 +194,8 @@
     "surface.grow",
     "surface.hide",
     "surface.minimize",
+    "taskbar.get",
+    "taskbar.set",
     "timer.pause",
     "timer.reset",
     "timer.resume",

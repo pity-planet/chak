@@ -155,6 +155,7 @@ const READ_ONLY_NOISE: &[&str] = &[
     "dock.get",
     "slide.get",
     "slide.flow",
+    "taskbar.get",
     "air.ask",
     "air.tell",
     "note.ask",

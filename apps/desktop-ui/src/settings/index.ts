@@ -16,11 +16,15 @@ export interface Page {
   own?: true;
   /** Nothing of it is on Windows. */
   mac?: true;
+  /** Nothing of it is on the Mac. */
+  windows?: true;
   /** Shortcuts that belong here, shown below everything else. */
   keys?: readonly string[];
   /** What people call it, for the search. */
   words: string;
 }
+/** What shows files here. */
+export const FILES = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows") ? "탐색기" : "Finder";
 export const GROUPS = [
   ["", [
     { id: "overview", name: "오늘", pic: "today", line: "", words: "홈 대시보드 처음 일정 할 일 타이머 날씨 음악" },
@@ -30,6 +34,7 @@ export const GROUPS = [
   ["화면", [
     { id: "dock", name: "Dock", pic: "dock", line: "화면 아래에 앱과 위젯을 둡니다", module: "window", own: true, mac: true, words: "독 위젯 시계 아이콘 색 투명 숨기기" },
     { id: "menubar", name: "메뉴 막대", pic: "menubar", line: "메뉴 막대의 색과 아이콘을 정리합니다", module: "window", own: true, mac: true, words: "메뉴바 상단바 투명도 배경 아이콘 폴더 정리" },
+    { id: "taskbar", name: "작업 표시줄", pic: "dock", line: "", windows: true, words: "태스크바 작업표시줄 왼쪽 위로 옮기기 위치 자동 숨기기 시작 단추" },
     { id: "panel", name: "옆 패널", pic: "half_right", line: "화면 옆에서 오늘, 창, 앱을 꺼냅니다", module: "window", keys: ["today_open", "toggle_slide", "toggle_dock", "now", "pin"], words: "사이드 패널 사이드바 슬라이드" },
     { id: "windows", name: "창과 Slide Over", pic: "windows", line: "앱을 옆에 띄우고 창 크기를 맞춥니다", module: "window", keys: ["over_toggle", "over_attach", "over_next", "release_all", "desktop_previous", "desktop_next"], words: "슬라이드 오버 창 배치 분할 스냅 반으로 가상 데스크톱 스페이스" },
     { id: "music", name: "음악", pic: "music", line: "듣고 있는 음악에 맞춰 바탕화면이 바뀝니다", module: "media", keys: ["ambient"], words: "배경화면 바탕화면 월페이퍼 앨범 노래 스포티파이 애플 뮤직 계절 사진" },
@@ -41,7 +46,7 @@ export const GROUPS = [
     { id: "dial", name: "다이얼", pic: "volume", line: "음량, 밝기, 타이머를 돌려서 조절합니다", module: "system", keys: ["dial", "slider"], words: "음량 밝기 볼륨 소리 노브 슬라이더 최소 밝기 음소거" },
     { id: "ring", name: "링 메뉴", pic: "ring", line: "오른쪽 버튼을 길게 눌러 할 일을 고릅니다", module: "system", keys: ["ring_open", "help"], words: "원형 메뉴 바로 실행 둥근" },
     { id: "hotkeys", name: "단축키", pic: "calc", line: "", words: "키보드 핫키 키 조합 바로 가기 키" },
-    { id: "keys", name: "Backspace로 삭제", pic: "left", line: "Finder에서 선택한 파일을 휴지통으로 옮깁니다", module: "keys", words: "백스페이스 지우기 휴지통 딜리트 파일 삭제" },
+    { id: "keys", name: "Backspace로 삭제", pic: "left", line: `${FILES}에서 선택한 파일을 휴지통으로 옮깁니다`, module: "keys", words: "백스페이스 지우기 휴지통 딜리트 파일 삭제" },
   ]],
   ["도구", [
     { id: "today", name: "오늘 설정", pic: "schedule", line: "일정, 할 일, 메모, 타이머, 알람을 한곳에서 봅니다", module: "focus", words: "캘린더 달력 알람 할일 습관 메모 디데이 계산기 뽀모도로 집중" },
@@ -75,7 +80,7 @@ export const PAGES: readonly (Page & { id: PageId })[] = GROUPS.flatMap(([, page
 export const isPage = (v: unknown): v is PageId => PAGES.some((p) => p.id === v);
 export const pageOf = (id: PageId): Page => PAGES.find((p) => p.id === id) ?? GROUPS[0][1][0];
 /** The names of the other pages that go on and off together with this one. */
-export const along = (page: Page, mac = true): string[] => PAGES.filter((p) => page.module && p.module === page.module && p.id !== page.id && (mac || !p.mac)).map((p) => p.name);
+export const along = (page: Page, mac = true): string[] => PAGES.filter((p) => page.module && p.module === page.module && p.id !== page.id && (mac ? !p.windows : !p.mac)).map((p) => p.name);
 
 /** The tiles of the first page: every function once, and the page a press goes to. */
 export const TILES: readonly [module: string, name: string, page: PageId][] = [
@@ -88,6 +93,7 @@ export const TILES: readonly [module: string, name: string, page: PageId][] = [
 export const SETTINGS: readonly (readonly [page: PageId, name: string, words?: string])[] = [
   ["dock", "macOS Dock", "원래 독 숨기기"], ["dock", "모양", "투명 위젯"], ["dock", "전체 화면에서도 사용", "풀스크린"], ["dock", "Dock 구성", "순서 위젯 추가"], ["dock", "자동으로 숨기기", "독 숨김"],
   ["menubar", "투명도", "메뉴바 배경"], ["menubar", "아이콘과 글자를 한 색으로 표시"], ["menubar", "아이콘 폴더", "숨기기 정리"],
+  ["taskbar", "위치", "왼쪽 위 오른쪽 아래"], ["taskbar", "자동으로 숨기기", "작업 표시줄 숨김"],
   ["panel", "패널 위치", "왼쪽 오른쪽"], ["panel", "패널 너비", "크기 폭"], ["panel", "패널을 열 화면", "모니터"], ["panel", "전체 화면 앱 위에도 표시", "풀스크린"], ["panel", "고정"], ["panel", "별도 창으로 분리"],
   ["windows", "창을 화면 끝으로 끌어 크기 맞추기", "스냅 드래그 절반"], ["windows", "데스크톱 전환", "스페이스 가상 데스크톱"], ["windows", "모두 원래 위치로", "slide over 정리 되돌리기"],
   ["music", "음악 배경화면", "월페이퍼"], ["music", "앨범 이미지 크기", "커버 표지"], ["music", "노래 이름", "제목 앨범 발매 연도 크게 가사 리모컨 버튼 숨기기"], ["music", "바탕", "흰색 검정 하얀 배경 밝게 색만"], ["music", "앨범 픽셀", "촘촘하게 굵게 해상도 칸"], ["music", "계절 효과", "눈 벚꽃"], ["music", "배경에 넣을 사진"], ["music", "재생 중에만 표시"], ["music", "음악 소리에 맞춰 움직이기", "비트 반응 이퀄라이저"], ["songs", "들은 음악 기록", "재생 내역 히스토리"],
@@ -114,7 +120,7 @@ export interface Hit { page: PageId; name: string; /** The page a single setting
 /** What the search field finds, best first: a page by its name, then a setting by its name, then either by other words. */
 export function find(query: string, mac = true, most = 12): Hit[] {
   if (!query.trim()) return [];
-  const here = PAGES.filter((p) => mac || !p.mac);
+  const here = PAGES.filter((p) => (mac ? !p.windows : !p.mac));
   const pages = here.map((p) => ({ hit: { page: p.id, name: p.name } as Hit, words: p.words }));
   const settings = SETTINGS.flatMap(([id, name, words = ""]) => { const p = here.find((x) => x.id === id); return p ? [{ hit: { page: id, name, of: p.name } as Hit, words }] : []; });
   const all = [...filterBy(pages, query, (e) => e.hit.name), ...filterBy(settings, query, (e) => e.hit.name), ...filterBy([...pages, ...settings], query, (e) => e.words)];
