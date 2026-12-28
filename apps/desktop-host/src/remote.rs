@@ -158,7 +158,7 @@ impl Remote {
         let id = self.identity()?;
         // Tests run beside the real one.
         let port = if self.app.demo { PORT + 1 } else { PORT };
-        let h = Arc::new(Host::start(id, self.clone(), port)?);
+        let h = Arc::new(Host::start_for(id, self.clone(), port, self.app.demo)?);
         let (tx, rx) = channel::<News>();
         *self.news.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx);
         let (to, app) = (Arc::downgrade(&h), self.app.clone());

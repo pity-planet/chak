@@ -125,7 +125,7 @@ impl Shares {
         // Two test runs beside each other.
         #[cfg(feature = "selftest")]
         let port = std::env::var("OL_SHARE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(port);
-        let s = Arc::new(Share::start(self.identity()?, self.clone(), port)?);
+        let s = Arc::new(Share::start_for(self.identity()?, self.clone(), port, self.app.demo)?);
         *share = Some(s.clone());
         drop(share);
         self.watch(&Arc::downgrade(&s));

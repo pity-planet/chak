@@ -165,15 +165,20 @@ pub struct Share(Arc<Inner>);
 
 impl Share {
     pub fn start(me: Identity, home: Arc<dyn Home>, port: u16) -> AppResult<Self> {
+        Self::start_for(me, home, port, false)
+    }
+    /// `here` keeps it to this computer: a demo shows itself to nobody, and the system asks the person nothing about it.
+    pub fn start_for(me: Identity, home: Arc<dyn Home>, port: u16, here: bool) -> AppResult<Self> {
+        let on = if here { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
         let taken = |_| {
             AppError::new(
                 ErrorCode::Conflict,
                 "기기 연결을 시작하지 못했습니다. 다른 앱이 같은 포트를 사용하고 있을 수 있습니다.",
             )
         };
-        let tcp = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).map_err(taken)?;
+        let tcp = TcpListener::bind((on, port)).map_err(taken)?;
         let port = tcp.local_addr().map_err(wire::gone)?.port();
-        let udp = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).map_err(taken)?;
+        let udp = UdpSocket::bind((on, port)).map_err(taken)?;
         udp.set_broadcast(true).map_err(wire::gone)?;
         let inner = Arc::new(Inner {
             me,
