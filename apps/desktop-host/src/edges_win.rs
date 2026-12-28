@@ -1,5 +1,6 @@
 //! The bulge at an edge of the screen on Windows, under the pointer that touches it. A small clear page draws it; it lets
-//! everything through and is only there while an edge is being touched. And the switch that makes the Copilot key an Alt.
+//! everything through and is only there while an edge is being touched. And the switches that make the Copilot key an Alt
+//! and Caps Lock the key between Hangul and Latin.
 
 use crate::app::App;
 use crate::commands::{read, write, NoArgs};
@@ -19,6 +20,7 @@ const LABEL: &str = "nub";
 const LONG: f64 = 180.0;
 const DEEP: f64 = 44.0;
 const COPILOT: &str = "copilot_alt";
+const CAPS: &str = "caps_hangul";
 
 static TURN: AtomicU64 = AtomicU64::new(0);
 static NOW: Mutex<Value> = Mutex::new(Value::Null);
@@ -90,12 +92,16 @@ pub fn show(app: &AppHandle, z: &Zone, said: Said) {
     app.state::<Arc<App>>().bus.publish("edge.nub", None, v);
 }
 
-/// The Copilot key is an Alt while the switch is on and the app is not paused.
+/// Both keys have their new meaning while their switch is on and the app is not paused.
 pub fn refresh_keys(app: &App) -> AppResult<()> {
-    copilot::set(wants(app) && !app.is_paused())
+    let on = !app.is_paused();
+    copilot::set(on && wants(app, COPILOT), on && wants(app, CAPS))
 }
-fn wants(app: &App) -> bool {
-    app.store().setting(COPILOT).ok().flatten().as_deref() == Some("1")
+fn wants(app: &App, key: &str) -> bool {
+    app.store().setting(key).ok().flatten().as_deref() == Some("1")
+}
+fn keys(app: &App) -> Value {
+    json!({ "alt": wants(app, COPILOT), "hangul": wants(app, CAPS) })
 }
 pub fn register(r: &mut Router, app: &Arc<App>) {
     r.register(read("edge.nub"), |_, args| {
@@ -103,20 +109,25 @@ pub fn register(r: &mut Router, app: &Arc<App>) {
         Ok(NOW.lock().unwrap_or_else(PoisonError::into_inner).clone())
     });
     let a = app.clone();
-    r.register(read("keys.copilot"), move |_, args| {
+    r.register(read("keys.special"), move |_, args| {
         parse_args::<NoArgs>(args)?;
-        Ok(json!({ "alt": wants(&a) }))
+        Ok(keys(&a))
     });
     let a = app.clone();
-    r.register(write("keys.set_copilot"), move |_, args| {
+    r.register(write("keys.set_special"), move |_, args| {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Args {
-            alt: bool,
+            alt: Option<bool>,
+            hangul: Option<bool>,
         }
-        let alt = parse_args::<Args>(args)?.alt;
-        a.store().set_setting(COPILOT, if alt { "1" } else { "0" })?;
+        let args = parse_args::<Args>(args)?;
+        for (key, on) in [(COPILOT, args.alt), (CAPS, args.hangul)] {
+            if let Some(on) = on {
+                a.store().set_setting(key, if on { "1" } else { "0" })?;
+            }
+        }
         refresh_keys(&a)?;
-        Ok(json!({ "alt": alt }))
+        Ok(keys(&a))
     });
 }

@@ -59,6 +59,7 @@ pub mod dock;
 mod events;
 #[cfg(windows)]
 mod load;
+mod names;
 #[cfg(windows)]
 mod net;
 pub mod over;

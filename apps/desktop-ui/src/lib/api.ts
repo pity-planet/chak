@@ -64,6 +64,8 @@ export interface Module {
   built: boolean;
   enabled: boolean;
 }
+/** Keys of a Windows keyboard with another meaning: the Copilot key as Alt, Caps Lock between Hangul and Latin. */
+export interface SpecialKeys { alt: boolean; hangul: boolean }
 export interface Hotkey {
   action: string;
   label: string;
@@ -788,8 +790,8 @@ interface Commands {
   "taskbar.set": [{ edge?: Taskbar["edge"]; hides?: boolean; thin?: boolean }, Taskbar];
   "shelf.flow": [Record<string, never>, Flow | null];
   "edge.nub": [Record<string, never>, NubState | null];
-  "keys.copilot": [Record<string, never>, { alt: boolean }];
-  "keys.set_copilot": [{ alt: boolean }, { alt: boolean }];
+  "keys.special": [Record<string, never>, SpecialKeys];
+  "keys.set_special": [Partial<SpecialKeys>, SpecialKeys];
   "rim.flow": [Record<string, never>, RimFlow | null];
   "rim.open": [{ on: boolean }, null];
   "over.tool": [{ what: string }, OverState];

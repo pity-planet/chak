@@ -1,7 +1,7 @@
 <script lang="ts">
   /** Shortcuts: all of them, or only those of one page. */
   import { onMount } from "svelte";
-  import { call, subscribe, type Hotkey } from "../lib/api";
+  import { call, subscribe, type Hotkey, type SpecialKeys } from "../lib/api";
   import { keyCaps, toAccelerator } from "../lib/keys";
   import Switch from "../lib/Switch.svelte";
   import Pix from "../look/Pix.svelte";
@@ -10,13 +10,13 @@
   let { act, only }: { act: Act; only?: readonly string[] | undefined } = $props();
   let all = $state<Hotkey[]>([]);
   let recording = $state<string | null>(null);
-  /** The Copilot key of newer keyboards; null where there is no such choice. */
-  let alt = $state<boolean | null>(null);
+  /** Null where there is no such choice. */
+  let special = $state<SpecialKeys | null>(null);
   const shown = $derived(only ? all.filter((h) => only.includes(h.action)) : all);
   onMount(() => {
     const load = () => void call("hotkeys.list", {}).then((l) => (all = l), () => {});
     load();
-    if (!mac && !only) void call("keys.copilot", {}).then((k) => (alt = k.alt), () => {});
+    if (!mac && !only) void call("keys.special", {}).then((k) => (special = k), () => {});
     const stop = subscribe(({ type }) => { if (type === "hotkeys.changed" || type === "modules.changed") load(); }, load);
     return () => void stop.then((f) => f());
   });
@@ -35,8 +35,11 @@
 
 <svelte:window onkeydowncapture={key} />
 
-{#if alt !== null}
-  <div class="group"><div class="row"><span class="grow">코파일럿 키를 Alt로 사용<span class="why" id="why-copilot">누르고 있는 동안 왼쪽 Alt 키가 됩니다. 이 앱의 Alt 단축키에도 쓸 수 있습니다.</span></span><Switch checked={alt} label="코파일럿 키를 Alt로 사용" describedby="why-copilot" onchange={(on) => act(async () => { alt = (await call("keys.set_copilot", { alt: on })).alt; })} /></div></div>
+{#if special}
+  <div class="group">
+    <div class="row"><span class="grow">Caps Lock을 한영 키로 사용<span class="why" id="why-caps">대문자 고정은 Shift+Caps Lock으로 켜고 끕니다.</span></span><Switch checked={special.hangul} label="Caps Lock을 한영 키로 사용" describedby="why-caps" onchange={(on) => act(async () => { special = await call("keys.set_special", { hangul: on }); })} /></div>
+    <div class="row"><span class="grow">코파일럿 키를 Alt로 사용<span class="why" id="why-copilot">누르고 있는 동안 왼쪽 Alt 키가 됩니다. 이 앱의 Alt 단축키에도 쓸 수 있습니다.</span></span><Switch checked={special.alt} label="코파일럿 키를 Alt로 사용" describedby="why-copilot" onchange={(on) => act(async () => { special = await call("keys.set_special", { alt: on }); })} /></div>
+  </div>
 {/if}
 
 <div class="group">

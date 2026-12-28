@@ -156,11 +156,7 @@ fn inspect(h: HWND) -> Option<WindowInfo> {
         QueryFullProcessImageNameW(*p, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n).ok()?;
         let path = wide(&path[..n as usize]);
         // The windows of store apps belong to one program of the system, whose name says nothing.
-        let app_name = if wide(&class) == "ApplicationFrameWindow" {
-            title.clone()
-        } else {
-            std::path::Path::new(&path).file_stem()?.to_string_lossy().into_owned()
-        };
+        let app_name = if wide(&class) == "ApplicationFrameWindow" { title.clone() } else { crate::names::of(&path) };
         let app_id = package(*p)
             .or_else(|| {
                 if wide(&class) != "ApplicationFrameWindow" {
@@ -449,6 +445,17 @@ pub fn place(id: &str, r: Rect) -> AppResult<Rect> {
     Ok(pair.1)
 }
 
+/// The name of the file a window belongs to, without its ending.
+fn program(h: HWND) -> Option<String> {
+    let (_, p) = identity(h)?;
+    let mut path = vec![0; 32768];
+    let mut n = path.len() as u32;
+    // SAFETY: a sized buffer and its length.
+    unsafe { QueryFullProcessImageNameW(*p, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n) }.ok()?;
+    let path = wide(&path[..n as usize]);
+    Some(std::path::Path::new(&path).file_stem()?.to_string_lossy().into_owned())
+}
+
 pub fn fullscreen(id: &str, on: bool) -> AppResult<()> {
     let (h, w) = lookup(id)?;
     if w.fullscreen == on {
@@ -458,10 +465,11 @@ pub fn fullscreen(id: &str, on: bool) -> AppResult<()> {
         return Err(AppError::unsupported("Windows에서는 다른 앱을 전체 화면으로 바꿀 수 없습니다."));
     }
     ready(h, id)?;
+    let program = program(h).unwrap_or_default().to_ascii_lowercase();
     // Only address the validated HWND. Never inject input into the foreground queue.
     // SAFETY: these messages contain no pointers.
     unsafe {
-        if matches!(w.app_name.to_ascii_lowercase().as_str(), "chrome" | "msedge" | "firefox" | "brave" | "vivaldi") {
+        if matches!(program.as_str(), "chrome" | "msedge" | "firefox" | "brave" | "vivaldi") {
             use ::windows::Win32::UI::Input::KeyboardAndMouse::VK_F11;
             let key = WPARAM(VK_F11.0 as usize);
             PostMessageW(Some(h), WM_KEYDOWN, key, LPARAM(0x570001)).map_err(|_| failed())?;
