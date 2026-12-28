@@ -9,6 +9,7 @@
   import Dots from "./look/Dots.svelte";
   import Ground from "./look/Ground.svelte";
   import { flow } from "./look/light.svelte";
+  import { liquid } from "./look/liquid";
   import { follow } from "./look/paint";
   import Pix from "./look/Pix.svelte";
   import { Carry } from "./shelf/carry.svelte";
@@ -19,7 +20,7 @@
   import { reason } from "./look/song";
   import { until } from "./today/alarms";
   import { dayName, dayOf } from "./today/dates";
-  import { lists, add, bytes, curve, EMPTY, HEAT, inWindow, LOADED, tidy, type Past, type Tile } from "./shelf/tiles";
+  import { known, lists, add, bytes, curve, EMPTY, HEAT, inWindow, LOADED, tidy, type Past, type Tile } from "./shelf/tiles";
   import { today, tomorrow } from "./today/items";
 
   let p = $state<BarPrefs | null>(null);
@@ -67,6 +68,7 @@
   let beside=$state<OverState["items"]>([]);
   const waiting=$derived(beside.filter(item=>!item.shown));
   const has = (t: Tile) => {
+    if (!known(t)) return false;
     if(t==="over")return waiting.length>0;
     if (t === "weather") return !!weather;
     if (t === "photo") return !!media?.photo;
@@ -80,7 +82,12 @@
   /** What stood there when something was lifted. News waits until it is let go. */
   let kept = $state.raw<{ tiles: Seat[]; apps: Placed[] } | null>(null);
   let missed = false;
-  const tiles = $derived(kept?.tiles ?? (p ? tidy(p.widgets as Tile[], has) : []));
+  /** Only the icons and nothing behind them. On the Mac another window draws that. */
+  const plain = $derived(!navigator.userAgent.includes("Mac") && p?.kind === "plain");
+  const tiles = $derived(kept?.tiles ?? (!p ? [] : plain ? tidy(["dock"], has) : tidy(p.widgets as Tile[], has)));
+  $effect(() => { document.documentElement.toggleAttribute("data-plain", plain); });
+  // Another colour is another picture.
+  $effect(() => { if (plain && p?.look && p.color) { icons = {}; void loadItems(); } });
   const apps = $derived(kept?.apps ?? ordered(items, p?.order ?? []));
   const lift = () => {
     kept = { tiles, apps };
@@ -155,7 +162,7 @@
     }
     for (const [at, i] of items.entries()) {
       if (!visible) return;
-      if (i.appId || i.kind === "line") continue;
+      if ((i.appId && !plain) || i.kind === "line") continue;
       const png = await call("shelf.icon", { at }).catch(() => null);
       if (png) icons[`${i.kind}-${i.name}`] = `data:image/png;base64,${png}`;
     }
@@ -182,6 +189,7 @@
 
   onMount(() => {
     const off = follow(["motion", "contrast"]);
+    const still = navigator.userAgent.includes("Mac") ? null : liquid(() => call("shelf.flow", {}), "shelf.flow");
     const stop = subscribe(({ type, payload }) => {
       if (type === "tray.changed") count = payload as number;
       else if (type === "bar.changed") { p = payload as BarPrefs; }
@@ -195,7 +203,7 @@
       else if (type === "items.changed" || type === "modules.changed" || type === "agenda.changed") refresh();
     }, refresh);
     void stop.then(() => quiet(call("bar.get", {}), (v) => (p = v)));
-    return () => { off(); void stop.then((f) => f()); };
+    return () => { off(); still?.(); void stop.then((f) => f()); };
   });
   // Everything that repeats runs only while the shelf is on screen.
   $effect(() => {
@@ -288,8 +296,8 @@
 {/snippet}
 
 <!-- The light goes up into the card with it; the Dock is black meanwhile. -->
-<Ground hue={pouring ?? "ink"} x={spot} y={1} rx={pouring ? 0.16 : 0.42} ry={1.5} rest={unfolded || pouring ? 0 : 0.34} full={pouring ? 0.9 : unfolded ? 0 : 0.8} />
-<div class="shelf" style:zoom={zoom} style:--in={`${20 / zoom - 8}px`}>
+{#if !plain}<Ground hue={pouring ?? "ink"} x={spot} y={1} rx={pouring ? 0.16 : 0.42} ry={1.5} rest={unfolded || pouring ? 0 : 0.34} full={pouring ? 0.9 : unfolded ? 0 : 0.8} />{/if}
+<div class="shelf" style:zoom={zoom} style:--z={zoom} style:--in={`${20 / zoom - 8}px`}>
   <div class={["row", { moving: seats.now }]} bind:this={row} {@attach hands}>
     {#each tiles as { t, at }, i (t === "line" ? `line-${at}` : t)}
       {const up = $derived(seats.now?.from === i ? seats.now : null)}
@@ -335,7 +343,7 @@
       {:else if t === "busy"}
         <button type="button" class="tile busy" onclick={activity} aria-label={`CPU를 많이 쓰는 앱: ${(load?.apps ?? []).map((a) => `${a.name} ${Math.round(a.cpu * 100)}%`).join(", ")}`}>{#each load?.apps ?? [] as a (a.id)}<span><AppIcon id={a.id} name={a.name} size={13} /><em>{a.name}</em><b>{Math.round(a.cpu * 100)}%</b><b>{bytes(a.memory)}</b></span>{/each}</button>
       {:else if t === "dock"}
-        <span class={["dock", { moving: icon.now }]}>{#each apps as { it, at }, n (at)}{const on = $derived(icon.now?.from === n ? icon.now : null)}<span class={["icon", { up: on, home: on?.home }]} data-icon={n} style:transform={icon.at(n)}>{#if it.kind === "line"}<i class="line" aria-hidden="true"></i>{:else}<button type="button" title={it.name} aria-label={`${it.name}${it.running ? ", 실행 중" : ""}${it.badge ? `, 알림 ${it.badge}` : ""}`} onclick={(e) => press(at, e.altKey ? "float" : "open")} oncontextmenu={(e) => { e.preventDefault(); press(at, "menu"); }}>{#if it.appId}<AppIcon id={it.appId} name={it.name} size={46} />{:else if icons[`${it.kind}-${it.name}`]}<img src={icons[`${it.kind}-${it.name}`]} alt="" />{:else}<Pix name={it.kind === "trash" ? "drop" : "layouts"} size={26} />{/if}{#if it.running}<i class="dot" aria-hidden="true"></i>{/if}{#if it.badge}<b class="badge">{it.badge}</b>{/if}</button>{/if}</span>{/each}</span>
+        <span class={["dock", { moving: icon.now }]}>{#each apps as { it, at }, n (at)}{const on = $derived(icon.now?.from === n ? icon.now : null)}<span class={["icon", { up: on, home: on?.home }]} data-icon={n} style:transform={icon.at(n)}>{#if it.kind === "line"}<i class="line" aria-hidden="true"></i>{:else}<button type="button" title={it.name} aria-label={`${it.name}${it.running ? ", 실행 중" : ""}${it.badge ? `, 알림 ${it.badge}` : ""}`} onclick={(e) => press(at, e.altKey ? "float" : "open")} oncontextmenu={(e) => { e.preventDefault(); press(at, "menu"); }}>{#if it.appId && !plain}<AppIcon id={it.appId} name={it.name} size={46} />{:else if icons[`${it.kind}-${it.name}`]}<img src={icons[`${it.kind}-${it.name}`]} alt="" />{:else}<Pix name={it.kind === "trash" ? "drop" : "layouts"} size={26} />{/if}{#if it.running}<i class="dot" aria-hidden="true"></i>{/if}{#if it.badge}<b class="badge">{it.badge}</b>{/if}</button>{/if}</span>{/each}</span>
       {/if}
       </div>
     {/each}
@@ -344,6 +352,9 @@
 
 <style>
   :global(:root[data-page="shelf"]), :global([data-page="shelf"] :is(body, #app)) { background: transparent; } :global([data-page="shelf"] .ground[data-light]) { border-radius: 21px 21px 0 0; }
+  /* On Windows the hollows at both ends are part of the page. */
+  :global([data-liquid][data-page="shelf"]) .shelf { padding: 0 calc(31px / var(--z)); } :global([data-liquid][data-page="shelf"] .ground[data-light]) { border-radius: 0; }
+  :global([data-plain] .under) { background: none; }
   .shelf { height: 66px; color: #fff; font-size: 12px; --text: #fff; --line: #ffffff33; --hover: #ffffff1f; --focus: #fff; }
   .row { display: flex; align-items: center; gap: 6px; width: max-content; height: 66px; padding: 0 8px; }
   /* What lies in the Dock follows the corner of the Dock from inside: its radius less the margin. */

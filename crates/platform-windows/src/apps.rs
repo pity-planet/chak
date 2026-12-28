@@ -14,6 +14,7 @@ use ::windows::{
 };
 use ol_core::{window::AppInfo, AppError, AppResult, ErrorCode};
 use std::{
+    collections::BTreeMap,
     collections::{HashMap, HashSet},
     sync::{mpsc, LazyLock, RwLock},
     time::{Duration, Instant},
@@ -129,8 +130,16 @@ pub fn desktop_id(path: &str) -> String {
         }
     });
     let key = hash(path);
-    IDS.read().ok().and_then(|v| v.as_ref()?.get(&key)?.clone()).unwrap_or_else(|| format!("exe-{key:016x}"))
+    IDS.read().ok().and_then(|v| v.as_ref()?.get(&key)?.clone()).unwrap_or_else(|| {
+        let id = format!("exe-{key:016x}");
+        if let Ok(mut all) = LOOSE.write() {
+            all.entry(id.clone()).or_insert_with(|| path.to_owned());
+        }
+        id
+    })
 }
+/// Programs that Start does not know, seen since this app runs. Only for their pictures: they are never started from here.
+static LOOSE: RwLock<BTreeMap<String, String>> = RwLock::new(BTreeMap::new());
 
 pub fn list() -> AppResult<Vec<AppInfo>> {
     let mut apps = catalog()?;
@@ -211,6 +220,14 @@ pub fn reveal(path: &std::path::Path) -> AppResult<()> {
 pub fn icon(id: &str, size: u32) -> AppResult<Vec<u8>> {
     if !(1..=1024).contains(&size) {
         return Err(AppError::invalid("잘못된 아이콘 크기입니다."));
+    }
+    if let Some(path) = LOOSE.read().ok().and_then(|all| all.get(id).cloned()) {
+        return shell(move |_| {
+            // SAFETY: a terminated text, and an interface of this thread.
+            let item: IShellItem =
+                unsafe { SHCreateItemFromParsingName(&HSTRING::from(path), None) }.map_err(|_| failure())?;
+            png(&item, size).map_err(|_| failure())
+        });
     }
     with_item(id, move |item| png(item, size).map_err(|_| failure()))
 }

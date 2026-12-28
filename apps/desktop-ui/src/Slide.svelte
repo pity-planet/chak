@@ -175,7 +175,7 @@
       }
     }, () => void refresh());
     // On the Mac the window server lets the panel flow.
-    const still = mac ? null : liquid();
+    const still = mac ? null : liquid(() => call("slide.flow", {}), "slide.flow");
     return () => {
       still?.();
       void stop.then((f) => f());

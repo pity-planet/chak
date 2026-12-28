@@ -91,9 +91,9 @@
     })}>{w.workflow.name}{w.running ? " · 실행 중" : ""}</button>
   {/each}
   {#each files as f (f.path)}
-    {const name = $derived(f.path.split("/").at(-1))}
+    {const name = $derived(f.path.split(/[\\/]/).at(-1))}
     <div class="item">
-      <button class="open" type="button" title={f.path} aria-label={f.path+" 열기"}
+      <button class="open" type="button" title={f.path.includes("\\") ? name : f.path} aria-label={(f.path.includes("\\") ? name : f.path)+" 열기"}
         onpointerdown={e => { start = [e.clientX,e.clientY]; e.currentTarget.setPointerCapture(e.pointerId); }}
         onpointermove={e => drag(e,f.path)}
         onclick={e => { if (!e.detail || start) void file(f.path,"open"); start = undefined; }}>

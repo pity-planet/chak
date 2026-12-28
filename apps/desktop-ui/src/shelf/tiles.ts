@@ -1,6 +1,9 @@
 import type { Load, PlanStep, ProjectRef, Trigger } from "../lib/api";
 import type { Pic } from "../look/Pix.svelte";
 import type { Seat } from "./order";
+const WINDOWS = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows");
+/** Windows tells no app how hot the computer is, and a guess would be a lie. */
+export const known = (t: string) => !(WINDOWS && t === "heat");
 export const lists = {
   files: ["파일", "stack"], shots: ["스크린샷", "crop"], projects: ["프로젝트", "layouts"], runs: ["자동 실행", "play"]
 } as const;
@@ -8,7 +11,7 @@ export type ListTile = keyof typeof lists;
 export const TILES = [
   ["files", lists.files[0]], ["shots", lists.shots[0]], ["projects", lists.projects[0]], ["runs", lists.runs[0]],
   ["over","Slide Over"], ["memo", "메모"], ["calc", "계산기"],  ["gauges", "배터리와 메모리"], ["clock", "시계"], ["week", "이번 주"], ["weather", "날씨"], ["photo", "사진"], ["today", "오늘 일정"], ["focus", "타이머"], ["sound", "배경 소리"], ["media", "음악"],
-  ["cpu", "CPU 사용량"], ["memory", "메모리 사용량"], ["network", "네트워크 속도"], ["heat", "발열 상태"], ["busy", "CPU를 많이 쓰는 앱"], ["dock", "macOS Dock의 앱과 휴지통"],
+  ["cpu", "CPU 사용량"], ["memory", "메모리 사용량"], ["network", "네트워크 속도"], ["heat", "발열 상태"], ["busy", "CPU를 많이 쓰는 앱"], ["dock", WINDOWS ? "즐겨찾는 앱과 실행 중인 앱" : "macOS Dock의 앱과 휴지통"],
 ] as const;
 export type Tile = (typeof TILES)[number][0] | "line";
 /** The sign and the short name in the picture of the Dock, and how wide the tile stands there. */

@@ -214,7 +214,7 @@ fn veil(h: HWND, seen: u8) {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Side {
+pub(crate) enum Side {
     Left,
     Top,
     Right,
@@ -244,7 +244,7 @@ fn freed(room: RECT, screen: RECT, at: Side) -> RECT {
         Side::Bottom => RECT { bottom: screen.bottom, ..room },
     }
 }
-fn at_edge(p: POINT, screen: RECT, at: Side) -> bool {
+pub(crate) fn at_edge(p: POINT, screen: RECT, at: Side) -> bool {
     inside(p, screen)
         && match at {
             Side::Left => p.x <= screen.left + 1,
@@ -253,19 +253,19 @@ fn at_edge(p: POINT, screen: RECT, at: Side) -> bool {
             Side::Bottom => p.y >= screen.bottom - 2,
         }
 }
-fn inside(p: POINT, r: RECT) -> bool {
+pub(crate) fn inside(p: POINT, r: RECT) -> bool {
     p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
 }
 
 /// What one taskbar does next, from look to look.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct Turn {
-    shown: bool,
+pub(crate) struct Turn {
+    pub shown: bool,
     count: u32,
 }
 impl Turn {
     /// `edge`: the pointer is at the edge. `held`: something of the taskbar is in use.
-    fn next(self, edge: bool, held: bool) -> Self {
+    pub fn next(self, edge: bool, held: bool) -> Self {
         match (self.shown, edge, held) {
             // Start was opened by its key.
             (false, _, true) => Self { shown: true, count: 0 },

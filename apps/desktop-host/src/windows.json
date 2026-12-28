@@ -406,6 +406,7 @@
     "over.show",
     "settings.get",
     "shelf.fit",
+    "shelf.flow",
     "shelf.hold",
     "shelf.icon",
     "shelf.items",

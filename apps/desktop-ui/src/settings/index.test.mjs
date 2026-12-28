@@ -46,7 +46,8 @@ describe("functions", () => {
     for (const p of PAGES) if (p.module) expect(modules, p.id).toContain(p.module);
     expect(along(pageOf("search"))).toEqual(["다이얼", "링 메뉴"]);
     expect(along(pageOf("files"))).toEqual([]);
-    expect(along(pageOf("panel"), false)).not.toContain("Dock");
+    expect(along(pageOf("panel"), false)).toContain("Dock");
+    expect(along(pageOf("panel"), false)).not.toContain("메뉴 막대");
   });
 });
 

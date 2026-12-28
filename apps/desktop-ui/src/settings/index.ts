@@ -32,7 +32,7 @@ export const GROUPS = [
     { id: "permissions", name: "권한", pic: "guard", line: "", words: "허용 손쉬운 사용 접근성 화면 기록 마이크 보안" },
   ]],
   ["화면", [
-    { id: "dock", name: "Dock", pic: "dock", line: "화면 아래에 앱과 위젯을 둡니다", module: "window", own: true, mac: true, words: "독 위젯 시계 아이콘 색 투명 숨기기" },
+    { id: "dock", name: "Dock", pic: "dock", line: "화면 아래에 앱과 위젯을 둡니다", module: "window", own: true, words: "독 위젯 시계 아이콘 색 투명 숨기기" },
     { id: "menubar", name: "메뉴 막대", pic: "menubar", line: "메뉴 막대의 색과 아이콘을 정리합니다", module: "window", own: true, mac: true, words: "메뉴바 상단바 투명도 배경 아이콘 폴더 정리" },
     { id: "taskbar", name: "작업 표시줄", pic: "dock", line: "", windows: true, words: "태스크바 작업표시줄 왼쪽 위로 옮기기 위치 자동 숨기기 시작 단추" },
     { id: "panel", name: "옆 패널", pic: "half_right", line: "화면 옆에서 오늘, 창, 앱을 꺼냅니다", module: "window", keys: ["today_open", "toggle_slide", "toggle_dock", "now", "pin"], words: "사이드 패널 사이드바 슬라이드" },

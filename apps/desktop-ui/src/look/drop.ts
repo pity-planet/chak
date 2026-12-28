@@ -124,14 +124,21 @@ export class Form {
     this.move = springs ? { from, speed, since: t, springs, seconds } : null;
     return seconds;
   }
+  /** Moves the first two of them, the ends along the side, while everything goes on as it was. */
+  slide(by: number) {
+    const to = (m: Measures) => m.map((v, i) => (i < 2 ? v + by : v));
+    this.at = to(this.at);
+    if (this.move) this.move = { ...this.move, from: to(this.move.from) };
+  }
   moving(t: number) { return !!this.move && t - this.move.since < this.move.seconds; }
 }
 
 // ---- panels: what hangs on the frame
 
-export type Kind = "card" | "circle" | "quarter" | "bulge" | "sheet" | "hang";
+export type Kind = "card" | "circle" | "quarter" | "bulge" | "sheet" | "hang" | "rise" | "dock";
 export type Edge = "left" | "right";
-export interface Shape { kind: Kind; edge: Edge | null; w: number; h: number }
+/** `from`: where the tile is that a card rises out of, along the Dock. */
+export interface Shape { kind: Kind; edge: Edge | null; w: number; h: number; from?: P | null }
 
 /** The form at rest. A card and a circle: two corners and how round it is. A quarter: its radius and the hollows. What
     hangs: from, to, depth, and how much of a drop it still is. */
@@ -142,16 +149,18 @@ export function whole({ kind, w, h }: Shape): Measures {
     case "quarter": return [w - ROOM, HOLLOW, 0, 0, 0];
     case "bulge": return [END, h - END, w - BULGE_ROOM, 0, 0];
     case "sheet": return [END, h - END, w, 0, 0];
-    case "hang": return [END, w - END, h, 0, 0];
+    case "hang": case "rise": case "dock": return [END, w - END, h, 0, 0];
   }
 }
 /** The drop it begins as, at the edge it comes from. */
-export function seed({ kind, edge, w, h }: Shape): Measures {
+export function seed({ kind, edge, w, h, from }: Shape): Measures {
   switch (kind) {
     case "quarter": return [2, 1, 0, 0, 0];
     case "bulge": return [h / 2 - 20, h / 2 + 20, 0, 1, 0];
     case "sheet": return [h / 2 - 34, h / 2 + 34, 0, 1, 0];
     case "hang": return [w / 2 - 46, w / 2 + 46, 0, 1, 0];
+    case "dock": return [w / 2 - 70, w / 2 + 70, 0, 1, 0];
+    case "rise": return from ? [from[0], from[1], 1, 1, 0] : [w * 0.35, w * 0.65, 1, 1, 0];
     case "circle": return [w * 0.4, h * 0.4, w * 0.6, h * 0.6, w * 0.1];
     case "card": {
       if (edge) return [edge === "left" ? 0 : w - 8, h / 2 - 46, edge === "left" ? 8 : w, h / 2 + 46, CORNER];
@@ -163,10 +172,17 @@ export function seed({ kind, edge, w, h }: Shape): Measures {
 /** The side in front is on a stiffer spring than the sides that only widen, and it stays a drop until it is nearly there. */
 export function springs(kind: Kind, opening: boolean): readonly Spring[] {
   const ahead: Spring = [250, 29], after: Spring = [170, 25.5], lively: Spring = [290, 25], back: Spring = [520, 45], round: Spring = [112, 20.4];
+  if (kind === "dock") return opening ? [[160, 24.5], [160, 24.5], [260, 27], [120, 21], [120, 21]] : Array<Spring>(5).fill([420, 40]);
+  // Up first, then wide.
+  if (kind === "rise") return opening ? [[210, 27], [210, 27], [240, 29], round, round] : Array<Spring>(5).fill([330, 34]);
   if (!opening) return [back, back, back, back, back];
   if (kind === "sheet" || kind === "hang") return [after, after, ahead, round, round];
   if (kind === "card") return [ahead, after, ahead, after, after];
   return kind === "circle" ? [ahead, ahead, ahead, ahead, ahead] : [lively, lively, lively, lively, lively];
+}
+/** How small the page begins on a drop that rises, and the point along the lower edge it grows from. */
+export function swell({ kind, w, from }: Shape): [scale: number, x: number] | null {
+  return kind === "dock" ? [0.86, w / 2] : kind === "rise" ? [0.55, from ? (from[0] + from[1]) / 2 : w / 2] : null;
 }
 /** How far beside its place the page begins: it rides on the drop, always behind its front. */
 export function beside({ kind, edge, w, h }: Shape): P {
@@ -195,6 +211,7 @@ export function outline(s: Shape, m: Measures): Piece {
     }
     case "quarter": return quarter(edge, w, m);
     case "hang": return hung(m[0]!, m[1]!, m[2]!, m[3]!, w, (along, away) => [along, away]);
+    case "rise": case "dock": return hung(m[0]!, m[1]!, m[2]!, m[3]!, w, (along, away) => [along, h - away]);
     default: return hung(m[0]!, m[1]!, m[2]!, m[3]!, h, (along, away) => [edge === "left" ? away : w - away, along]);
   }
 }

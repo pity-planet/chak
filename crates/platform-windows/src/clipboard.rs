@@ -168,6 +168,24 @@ pub fn picture() -> Option<Vec<u8>> {
     image.write_to(&mut png, image::ImageFormat::Png).ok()?;
     Some(png.into_inner())
 }
+/// Files, as a file manager copies them.
+pub fn set_files(paths: &[std::path::PathBuf]) -> Option<()> {
+    use std::os::windows::ffi::OsStrExt;
+    // Where the names begin, a point and a flag that are not used, and that the names are wide.
+    let mut b: Vec<u8> = [20_u32, 0, 0, 0, 1].iter().flat_map(|n| n.to_le_bytes()).collect();
+    for p in paths {
+        let p = std::path::absolute(p).ok()?;
+        b.extend(p.as_os_str().encode_wide().chain([0]).flat_map(u16::to_le_bytes));
+    }
+    b.extend([0, 0]);
+    // SAFETY: opened and emptied here, and closed when `_open` goes.
+    unsafe {
+        OpenClipboard(None).ok()?;
+        let _open = Open;
+        EmptyClipboard().ok()?;
+        put(CF_HDROP.0.into(), &b)
+    }
+}
 pub fn set_picture(png: &[u8]) -> Option<()> {
     let image = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?;
     let mut bmp = std::io::Cursor::new(Vec::new());

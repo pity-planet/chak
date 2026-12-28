@@ -16,7 +16,7 @@
   onMount(() => {
     const look = () => {
       void call("capabilities.snapshot", {}).then((all) => (missing = all.some((c) => c.state === "needs_permission")), () => {});
-      if (mac) void call("bar.get", {}).then((b) => (dock = b.on), () => {});
+      void call("bar.get", {}).then((b) => (dock = b.on), () => {});
     };
     look();
     void call("app.status", {}).then((s) => (broken = s.storage.state === "recovered"), () => {});

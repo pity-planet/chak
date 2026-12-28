@@ -46,7 +46,11 @@ pub use media::WinMedia;
 #[cfg(windows)]
 pub use player::WinPlayers;
 #[cfg(windows)]
+pub mod catch;
+#[cfg(windows)]
 mod clock;
+#[cfg(windows)]
+pub mod dock;
 #[cfg(windows)]
 mod events;
 #[cfg(windows)]
@@ -62,6 +66,9 @@ mod sendto;
 pub mod shot;
 #[cfg(windows)]
 pub mod taskbar;
+/// Only counts pixels, so both systems use the one file.
+#[path = "../../platform-macos/src/tint.rs"]
+pub mod tint;
 #[cfg(windows)]
 pub mod veil;
 
@@ -74,12 +81,6 @@ pub fn unavailable(command: &str) -> Option<&'static str> {
     UNAVAILABLE.iter().find(|(.., names)| names.contains(&command)).map(|(_, _, reason, _)| *reason)
 }
 pub const UNAVAILABLE: &[(&str, &str, &str, &[&str])] = &[
-    (
-        "bar",
-        "메뉴 막대",
-        "Windows에는 메뉴 막대가 없습니다.",
-        &["bar.get", "bar.set", "shelf.fit", "shelf.items", "shelf.icon", "shelf.press", "shelf.load", "tile.open"],
-    ),
     (
         "menubar",
         "메뉴 막대 꾸미기",

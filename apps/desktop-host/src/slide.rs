@@ -383,8 +383,13 @@ fn tile() -> Option<Tile> {
 pub fn set_tile(spot: Rect, size: (f64, f64), dock: f64, x: f64) {
     *TILE.lock().unwrap_or_else(PoisonError::into_inner) = Some((spot, (size.0 + 2.0 * END_ROOM, size.1), dock, x));
 }
+/// The same in the pixels of the screen, with the room for the hollows already in the width of the card.
+#[cfg(windows)]
+pub fn set_tile_at(spot: Rect, size: (f64, f64), dock: f64, x: f64) {
+    *TILE.lock().unwrap_or_else(PoisonError::into_inner) = Some((spot, size, dock, x));
+}
 /// Whether a tile of the Dock is unfolded.
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn tile_is_open(app: &AppHandle) -> bool {
     is_visible(app) && place_of(&app.state::<Slide>().page()) == Place::Tile
 }
@@ -585,7 +590,9 @@ fn webview(app: &AppHandle, page: &str) -> AppResult<(WebviewWindow, bool)> {
     let w = builder.build().map_err(ui)?;
     #[cfg(not(windows))]
     w.set_background_color(Some(crate::shell::background(app, &w)?)).map_err(ui)?;
+    #[cfg(not(windows))]
     let handle = app.clone();
+    #[cfg(not(windows))]
     // A window with a single webview gets its drags as window events, even though the panel now shows that webview.
     w.on_window_event(move |e| {
         if let tauri::WindowEvent::DragDrop(d) = e {

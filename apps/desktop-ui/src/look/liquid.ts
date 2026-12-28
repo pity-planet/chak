@@ -3,8 +3,8 @@
  * the Mac. The window is clear and larger than the form. Everything in it is cut to the outline, which is drawn anew for
  * every frame while it moves and costs nothing at rest.
  */
-import { call, subscribe, type Flow } from "../lib/api";
-import { beside, css, Form, outline, seed, springs, whole, type Measures, type Shape } from "./drop";
+import { subscribe, type Flow } from "../lib/api";
+import { beside, css, Form, outline, seed, springs, swell, whole, type Measures, type Shape } from "./drop";
 import { pageHue } from "./hues";
 import { DropLight, lit, type Aim } from "./lamp";
 import type { Hue } from "./light";
@@ -71,7 +71,12 @@ class Liquid {
     this.turn = flow.turn;
     const t = performance.now() / 1000, opening = flow.way === "come", body = document.body;
     if (flow.way === "none") { this.stop(); this.shape = null; this.cut(NOTHING); return; }
-    const next: Shape = { kind: flow.kind, edge: flow.edge, w: flow.w, h: flow.h };
+    const next: Shape = { kind: flow.kind, edge: flow.edge, w: flow.w, h: flow.h, from: flow.from ?? null };
+    // The Dock gets wider and narrower with what stands in it, around the same middle.
+    if (next.kind === "dock" && this.shape?.kind === "dock" && Math.abs(next.w - this.shape.w) >= 1 && flow.way === "come") {
+      this.form.slide((next.w - this.shape.w) / 2);
+      this.shape = next;
+    }
     const goes_on = !flow.fresh && !!this.shape && same(this.shape, next);
     this.under.dataset["page"] = flow.page;
     if (!goes_on) {
@@ -99,6 +104,11 @@ class Liquid {
       if (goes_on) this.fade(body, Number(getComputedStyle(body).opacity), 1, 120); else body.getAnimations().forEach((a) => a.cancel());
       // First the drop, then what is written on it.
       this.fade(this.page, shown, 1, 240, goes_on ? 0 : 100);
+      const small = swell(next);
+      if (small && !goes_on) {
+        this.page.style.transformOrigin = `${small[1]}px 100%`;
+        this.page.animate([{ scale: small[0] }, { scale: 1 }], { duration: 420, easing: "cubic-bezier(0.2, 0.9, 0.25, 1)" });
+      }
     } else {
       // The drop goes back empty, and is seen until it is nearly in the edge.
       this.fade(this.page, 1, 0, 100);
@@ -120,20 +130,20 @@ class Liquid {
       if (this.form.moving(t)) { this.frame = requestAnimationFrame(step); return; }
       this.stop();
       if (opening) this.rest();
-      else { this.cut(NOTHING); document.body.getAnimations().forEach((a) => a.cancel()); }
+      else { this.shape = null; this.cut(NOTHING); document.body.getAnimations().forEach((a) => a.cancel()); }
     };
     step(this.last);
   }
 }
 
-/** Lets the window of this page flow. Answers how to end that. */
-export function liquid(): () => void {
+/** Lets the window of this page flow, as the host tells it. Answers how to end that. */
+export function liquid(first: () => Promise<Flow | null>, event: "slide.flow" | "shelf.flow"): () => void {
   const page = document.getElementById("app");
   if (!page) return () => {};
   const l = new Liquid(page);
   // The host waits for this question before it shows the window for the first time.
-  const ask = () => void call("slide.flow", {}).then((f) => { if (f) l.play(f); }, () => {});
-  const stop = subscribe(({ type, payload }) => { if (type === "slide.flow") l.play(payload as Flow); }, ask);
+  const ask = () => void first().then((f) => { if (f) l.play(f); }, () => {});
+  const stop = subscribe(({ type, payload }) => { if (type === event) l.play(payload as Flow); }, ask);
   void stop.then(ask);
   return () => void stop.then((f) => f());
 }

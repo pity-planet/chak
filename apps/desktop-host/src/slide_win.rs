@@ -23,6 +23,8 @@ enum Kind {
     Bulge,
     Sheet,
     Hang,
+    /// On the Dock, out of one of its tiles.
+    Rise,
 }
 impl Kind {
     fn name(self) -> &'static str {
@@ -33,6 +35,7 @@ impl Kind {
             Self::Bulge => "bulge",
             Self::Sheet => "sheet",
             Self::Hang => "hang",
+            Self::Rise => "rise",
         }
     }
     fn of(place: Place, edge: Option<Edge>) -> Self {
@@ -42,6 +45,7 @@ impl Kind {
             (Place::Corner, Some(_)) => Self::Quarter,
             (Place::Strip, Some(_)) => Self::Bulge,
             (Place::Side, Some(_)) => Self::Sheet,
+            (Place::Tile, _) => Self::Rise,
             (Place::Now | Place::Center | Place::Question | Place::Canvas, _) => Self::Hang,
             _ => Self::Card,
         }
@@ -90,7 +94,10 @@ fn is_now(turn: u64) -> bool {
 /// What the page is told to do, and when it asks for it.
 fn tell(app: &AppHandle, turn: u64, way: &str, up: &Up, fresh: bool, whole: bool, reduce: bool) {
     let k = up.screen.scale;
+    let from = tile().filter(|_| up.kind == Kind::Rise);
+    let from = from.map(|(spot, ..)| [(spot.x - up.at.x) / k, (spot.x + spot.w - up.at.x) / k]);
     let flow = json!({
+        "from": from,
         "turn": turn, "way": way, "kind": up.kind.name(), "edge": up.edge, "w": up.at.w / k, "h": up.at.h / k,
         "page": app.state::<Slide>().page(), "fresh": fresh, "whole": whole, "reduce": reduce,
     });
@@ -201,6 +208,9 @@ fn spots(up: &Up) -> Vec<Spot> {
         Kind::Sheet => vec![at_side(w, e, h - 2.0 * e), at_side(e, 0.0, h)],
         Kind::Hang => {
             vec![Spot::Box(Rect::new(e - k, 0.0, w - 2.0 * (e - k), h)), Spot::Box(Rect::new(0.0, 0.0, w, e))]
+        }
+        Kind::Rise => {
+            vec![Spot::Box(Rect::new(e - k, 0.0, w - 2.0 * (e - k), h)), Spot::Box(Rect::new(0.0, h - e, w, e))]
         }
         Kind::Bulge => vec![at_side(w - (EDGE_ROOM - 2.0) * k, e, h - 2.0 * e), at_side(14.0 * k, 0.0, h)],
         Kind::Quarter => vec![at_side(w - (CORNER_ROOM - 18.0) * k, 0.0, h - (CORNER_ROOM - 18.0) * k)],

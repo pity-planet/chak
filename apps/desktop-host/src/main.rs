@@ -11,6 +11,9 @@ mod ask;
 mod atlas;
 #[cfg(target_os = "macos")]
 mod bar;
+#[cfg(windows)]
+#[path = "bar_win.rs"]
+mod bar;
 mod bureau;
 mod commands;
 mod context;
@@ -105,6 +108,7 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
     {
         handle.manage(Arc::new(over::Over::new(&state)));
         handle.manage(Arc::new(air::Air::default()));
+        handle.manage(bar::Bar::load(&state)?);
     }
     handle.manage(Arc::new(agenda::Connected::new(&state)));
     handle.manage(Arc::new(focus::Focus::new(&state)));
@@ -134,6 +138,8 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
                 operator::front_changed(&app, pid);
                 recall::front_changed(&app, pid);
                 context::front_changed(&app, pid);
+                #[cfg(windows)]
+                bar::front_changed(&app);
             });
         }))?;
     }
@@ -173,7 +179,10 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
     }
     let _ = slide::refresh(handle);
     #[cfg(windows)]
-    taskbar::refresh(&state);
+    {
+        taskbar::refresh(&state);
+        let _ = bar::refresh(handle);
+    }
     if state.is_enabled(ModuleId::Window) {
         // Windows an interrupted run left at the side go back to where the user had them.
         let app = handle.clone();
@@ -233,6 +242,8 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
                 over::put_aside(&app);
                 slide::displays_changed(&app);
                 let _ = ambient_commands::start(&app);
+                #[cfg(windows)]
+                let _ = bar::refresh(&app);
                 #[cfg(target_os = "macos")]
                 {
                     let _ = bar::refresh(&app);
@@ -396,7 +407,10 @@ fn main() {
             RunEvent::Exit => {
                 hotkeys::release_all(handle);
                 #[cfg(windows)]
-                ol_platform_windows::veil::stop();
+                {
+                    bar::stop(handle);
+                    ol_platform_windows::veil::stop();
+                }
                 #[cfg(windows)]
                 shot::clear(handle);
                 #[cfg(windows)]

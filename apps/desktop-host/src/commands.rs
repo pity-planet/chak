@@ -165,7 +165,10 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
                 let _ = crate::ambient_commands::start(&h);
             }
             #[cfg(windows)]
-            crate::taskbar::refresh(&a);
+            {
+                crate::taskbar::refresh(&a);
+                let _ = crate::bar::refresh(&h);
+            }
             #[cfg(target_os = "macos")]
             {
                 let _ = crate::bar::refresh(&h);
@@ -371,6 +374,8 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
             let _ = crate::gestures::refresh(&h);
             let _ = crate::media_keys::refresh(&h);
         }
+        #[cfg(windows)]
+        let _ = crate::bar::refresh(&h);
         let _ = crate::slide::refresh(&h);
         if !a.is_paused() {
             h.state::<Hotkeys>().resume(&h, &a);
@@ -449,15 +454,10 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
         crate::air::register(&mut r, handle);
         crate::slide::register_surface(&mut r);
         crate::taskbar::register(&mut r, app);
+        crate::bar::register(&mut r, handle);
         for &(_, _, reason, names) in ol_platform_windows::UNAVAILABLE {
             for &name in names {
-                let spec = if name.ends_with(".get")
-                    || matches!(name, "shelf.fit" | "shelf.items" | "shelf.icon" | "shelf.load")
-                {
-                    read(name)
-                } else {
-                    write(name)
-                };
+                let spec = if name.ends_with(".get") { read(name) } else { write(name) };
                 r.register(spec, move |_, _| Err(AppError::unsupported(reason)));
             }
         }

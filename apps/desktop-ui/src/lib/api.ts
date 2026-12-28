@@ -16,7 +16,9 @@ export interface Flow {
   /** Raised with every change of mind, so that an older one ends. */
   turn: number;
   way: "come" | "go" | "none";
-  kind: "card" | "circle" | "quarter" | "bulge" | "sheet" | "hang";
+  kind: "card" | "circle" | "quarter" | "bulge" | "sheet" | "hang" | "rise" | "dock";
+  /** The tile of the Dock it rises out of: from and to, in points of the window. */
+  from?: [number, number] | null;
   edge: "left" | "right" | null;
   w: number;
   h: number;
@@ -780,6 +782,7 @@ interface Commands {
   "slide.hide": [Record<string, never>, null];
   "taskbar.get": [Record<string, never>, Taskbar];
   "taskbar.set": [{ edge?: Taskbar["edge"]; hides?: boolean; thin?: boolean }, Taskbar];
+  "shelf.flow": [Record<string, never>, Flow | null];
   "slide.flow": [Record<string, never>, Flow | null];
   "air.ask": [Record<string, never>, AirDrop | null];
   "air.tell": [{ turn: number; what: string }, null];

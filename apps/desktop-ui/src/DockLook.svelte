@@ -12,14 +12,15 @@
   import { Carry } from "./shelf/carry.svelte";
   import Face from "./shelf/Face.svelte";
   import { moved, without } from "./shelf/order";
-  import { nameOf, TILES, type Tile } from "./shelf/tiles";
+  import { known, nameOf, TILES, type Tile } from "./shelf/tiles";
 
   let { act }: { act: (work: () => Promise<unknown>, done?: string) => Promise<void> } = $props();
   let p = $state<BarPrefs | null>(null);
   let problem = $state("");
+  const mac = navigator.userAgent.includes("Mac");
   let busy = false;
   onMount(() => {
-    const load = async () => { try { p = await call("bar.get", {}); } catch { problem = "macOS에서만 사용할 수 있습니다"; } };
+    const load = async () => { try { p = await call("bar.get", {}); } catch { problem = "Dock 설정을 읽지 못했습니다"; } };
     void load();
     const stop = subscribe(({ type, payload }) => { if (type === "bar.changed" && !busy) p = payload as BarPrefs; }, () => void load());
     return () => { carry.free(); void stop.then((f) => f()); };
@@ -37,7 +38,7 @@
   let list = $state<HTMLElement>();
   let said = $state("");
   const widgets = $derived((p?.widgets ?? []) as Tile[]);
-  const rest = $derived<Tile[]>([...TILES.map(([id]) => id).filter((id) => !widgets.includes(id)), "line"]);
+  const rest = $derived<Tile[]>([...TILES.map(([id]) => id).filter((id) => !widgets.includes(id) && known(id)), "line"]);
   /** Lines are alike, so they are told apart by their number. */
   const keys = $derived(widgets.map((t, i) => (t === "line" ? `line-${widgets.slice(0, i).filter((w) => w === "line").length}` : t)));
   const seats = () => [...(list?.querySelectorAll<HTMLElement>("[data-seat]") ?? [])];
@@ -86,7 +87,10 @@
   <div class="group">
     <div class="row"><span class="grow">Operating Layer Dock<span class="why" id="bar-why">화면 아래에 표시됩니다</span></span>
       <Switch checked={p.on} label="Operating Layer Dock" describedby="bar-why" onchange={(on) => set({ on })} /></div>
+    {#if mac}
     <div class="row"><span class="grow">macOS Dock{#if p.conflict}<span class="note">두 Dock이 겹칩니다. macOS Dock을 왼쪽이나 오른쪽으로 옮기거나 숨기세요.</span>{/if}</span><div class="seg" role="radiogroup" aria-label="macOS Dock">{#each [[true, "표시"], [false, "숨기기"]] as const as [keep, label] (label)}<button type="button" role="radio" aria-checked={p.keep === keep} onclick={() => set({ keep })}>{label}</button>{/each}</div></div>
+    {:else if p.conflict}<div class="row"><span class="grow">작업 표시줄<span class="note">Dock과 같은 아래쪽에 있어 겹칠 수 있습니다. ‘작업 표시줄’ 설정에서 왼쪽이나 오른쪽으로 옮기세요.</span></span></div>
+    {/if}
     <div class="row"><Mini of="hide" /><span class="grow">자동으로 숨기기<span class="why" id="hide-why">화면 아래쪽에 마우스를 대면 나타납니다</span></span>
       <Switch checked={p.autoHide} label="자동으로 숨기기" describedby="hide-why" onchange={(autoHide) => set({ autoHide })} /></div>
     <div class="row"><span class="grow">전체 화면에서도 사용</span>
