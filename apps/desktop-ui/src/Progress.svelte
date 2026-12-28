@@ -11,7 +11,6 @@
 
   let { act, onset }: { act: (work: () => Promise<string | void>) => Promise<void>; /** Opens the settings of this page. */ onset: () => void } = $props();
   let timer = $state<TimerView | null>(null);
-  const mac = navigator.userAgent.includes("Mac");
   let agents = $state<AgentState | null>(null);
   let elapsed = $state(0);
   /** When the last view arrived, so the display counts by itself between events. */
@@ -34,7 +33,7 @@
 
   const load = async () => {
     take(await call("timer.view", {}));
-    if (mac) agents = await call("agent.status", {}).catch(() => null);
+    agents = await call("agent.status", {}).catch(() => null);
   };
   onMount(() => {
     void load();
@@ -103,9 +102,9 @@
   </section>
 {/if}
 
-{#if mac && !agents}
+{#if !agents}
   <Blank pic="usage" name="AI 사용량" hue="violet" note="Claude와 Codex를 얼마나 썼는지, 작업이 끝났는지 보여 줍니다" label="켜기" onclick={() => act(async () => { await call("modules.set", { id: "agent", enabled: true }); await load(); })} />
-{:else if mac}
+{:else}
   <Spend {act} />
   <div class="end"><button class="btn" type="button" aria-label="AI 사용량 설정" onclick={onset}>설정</button></div>
 {/if}

@@ -605,6 +605,15 @@ fn webview(app: &AppHandle, page: &str) -> AppResult<(WebviewWindow, bool)> {
     Ok((w, true))
 }
 
+/// Makes the panel ahead of time, unseen.
+#[cfg(windows)]
+pub fn prepare(app: &AppHandle) {
+    if app.state::<Arc<App>>().is_enabled(ol_core::ModuleId::Window) {
+        let page = app.state::<Slide>().page();
+        let _ = webview(app, &page);
+    }
+}
+
 pub fn is_visible(app: &AppHandle) -> bool {
     surface::is_visible(app)
 }

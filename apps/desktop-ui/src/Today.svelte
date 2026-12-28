@@ -34,7 +34,6 @@
   /** Why there is nothing to show. */
   let trouble = $state("");
   let cards = $state<CardId[]>([...ROW]);
-  const mac = navigator.userAgent.includes("Mac");
   let selected = $state<CardId | null>(null);
   let now = $state(new Date());
   let visible = $state(true);
@@ -183,7 +182,7 @@
     {#key open}
       <section class="open" tabindex="-1" aria-label={say(g)} {@attach light(() => heart(large(g)))}><div class="scroll inner">
         <div class="tools">{#if SET.includes(open)}<button class="tool" type="button" title="설정" aria-label={`${g.name} 설정`} onclick={onset}><Pix name="settings" size={14} /></button>{/if}
-        {#if mac && FLOATS.includes(open)}<button class="tool" type="button" title={out === open ? "화면에서 닫기" : "화면에 띄우기"} aria-label={`${g.name} 카드, 화면에 띄우기`} aria-pressed={out === open} onclick={() => act(async () => { await call("pip.set", { card: out === open ? "" : (open ?? "") }); })}><Pix name="out" size={14} /></button>{/if}</div>
+        {#if FLOATS.includes(open)}<button class="tool" type="button" title={out === open ? "화면에서 닫기" : "화면에 띄우기"} aria-label={`${g.name} 카드, 화면에 띄우기`} aria-pressed={out === open} onclick={() => act(async () => { await call("pip.set", { card: out === open ? "" : (open ?? "") }); })}><Pix name="out" size={14} /></button>{/if}</div>
         <Card g={large(g)} size={large(g).shape?.kind === "ring" ? 52 : 74} lead />
         {#if (open !== "battery" || s.battery) && (open !== "pager" || pages.length)}<div class="pane">
           {#if open === "clock"}<Zones />

@@ -133,6 +133,17 @@ impl PlatformAdapter for WinAdapter {
     ) -> AppResult<(u16, Vec<u8>)> {
         crate::net::post(url, headers, body, wait)
     }
+    fn snapshot_support(&self) -> AppResult<()> {
+        Ok(())
+    }
+    fn document_url(&self, id: &str) -> AppResult<Option<String>> {
+        let (_, w) = win::lookup(id)?;
+        let file = w.title.as_deref().and_then(crate::papers::shown);
+        Ok(file.and_then(|f| crate::papers::address(&f)))
+    }
+    fn open_document(&self, _app: &str, path: &str) -> AppResult<()> {
+        self.open_path(std::path::Path::new(path))
+    }
     fn open_path(&self, path: &std::path::Path) -> AppResult<()> {
         // What would run instead of being shown is left to the Explorer, which asks first.
         if crate::logic::runs(path) {

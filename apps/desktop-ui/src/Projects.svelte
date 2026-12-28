@@ -185,9 +185,12 @@
         {:else}<p class="dim">저장할 탭이 없습니다</p>{/each}
       {:else}
       {#each [...new Map(picking.windows.map((w) => [w.appId, w.appName])).entries()] as [id, name] (id)}<label class="line"><input type="checkbox" disabled={busy} checked={picking.apps.includes(id)} onchange={() => { if (picking) picking.apps = picking.apps.includes(id) ? picking.apps.filter((x) => x !== id) : [...picking.apps, id]; }} /><AppIcon {id} {name} size={20} /><span class="grow">{name}</span><small>창 {picking.windows.filter((w) => w.appId === id).length}개</small></label>{:else}<p class="dim">열린 창이 없습니다</p>{/each}
+        {#if os === "Windows"}<div class="line"><span class="grow">열린 문서도 함께 저장합니다<span class="note">최근에 연 파일만 찾을 수 있습니다. 브라우저 탭은 링크로 직접 추가하세요</span></span></div>
+        {:else}
         <div class="line"><span class="grow">열린 문서와 탭도 저장<span class={snapshotReason ? "note" : "why"} id="snapshot-help">{snapshotReason ?? "전에 저장한 문서와 탭은 새 내용으로 바뀝니다"}</span></span>
           <Switch label="열린 문서와 탭도 저장" describedby="snapshot-help" disabled={!!snapshotReason || busy} checked={includeTabs} onchange={(v) => includeTabs = v} />
         </div>
+        {/if}
       {/if}
       <div class="line">
         <button class="btn" type="button" data-esc disabled={busy} onclick={() => snapshot(true)}>취소</button>

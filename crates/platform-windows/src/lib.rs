@@ -83,6 +83,8 @@ pub mod over;
 #[cfg(windows)]
 pub mod overlay;
 #[cfg(windows)]
+mod papers;
+#[cfg(windows)]
 pub mod pipe;
 #[cfg(windows)]
 pub mod press;
@@ -105,6 +107,15 @@ pub mod taskbar;
 pub mod tint;
 #[cfg(windows)]
 pub mod veil;
+
+/// Whether this computer has memory enough to keep pages that are often used, instead of making them anew each time.
+#[cfg(windows)]
+pub fn roomy() -> bool {
+    use ::windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    // SAFETY: a sized record.
+    unsafe { GlobalMemoryStatusEx(&mut m) }.is_ok() && m.ullTotalPhys > 7 << 30 && m.dwMemoryLoad < 88
+}
 
 /// Stands where the Mac asks for its main thread. Nothing here needs one, so what both systems share runs where it is.
 #[derive(Debug, Clone, Copy)]

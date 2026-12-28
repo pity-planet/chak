@@ -153,6 +153,9 @@ fn window(app: &AppHandle) -> Option<isize> {
     let ready = wait(2500, |t| t.ready).ready;
     ready.then(|| handle(app))?
 }
+pub fn prepare(app: &AppHandle) {
+    let _ = window(app);
+}
 fn tell(app: &AppHandle, turn: u64, mut v: Value) {
     v["turn"] = json!(turn);
     v["reduce"] = json!(crate::slide::reduce_motion(app));

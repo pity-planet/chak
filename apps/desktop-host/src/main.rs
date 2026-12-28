@@ -362,6 +362,13 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
             // Its page takes a moment, and nothing at the start waits for it.
             std::thread::sleep(std::time::Duration::from_secs(4));
             hud::prepare(&app);
+            // What is opened most, one after the other, so that the first time is as quick as any other.
+            if ol_platform_windows::roomy() {
+                for make in [slide::prepare, air::prepare, menu::prepare] {
+                    std::thread::sleep(std::time::Duration::from_millis(700));
+                    make(&app);
+                }
+            }
         });
     }
     #[cfg(target_os = "macos")]

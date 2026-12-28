@@ -83,6 +83,12 @@ fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
     }
     me.wait(label, Duration::from_millis(2500), |p| p.ready).then_some(w)
 }
+/// Makes both ahead of time.
+pub fn prepare(app: &AppHandle) {
+    for label in [AIR, NOTE] {
+        let _ = window(app, label);
+    }
+}
 fn handle(w: &WebviewWindow) -> Option<isize> {
     w.hwnd().ok().map(|h| h.0 as isize)
 }
@@ -99,7 +105,8 @@ fn done(app: &AppHandle, label: &'static str, turn: u64) {
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(KEPT);
-        if current() {
+        // Made anew it comes a third of a second late, which is felt. Its page takes about 20 MB.
+        if current() && !ol_platform_windows::roomy() {
             if let Some(w) = app.get_webview_window(label) {
                 held(app.state::<Arc<Air>>().page(label)).ready = false;
                 let _ = w.destroy();

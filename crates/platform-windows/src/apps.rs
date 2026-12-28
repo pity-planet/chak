@@ -13,6 +13,8 @@ use ::windows::{
     },
 };
 use ol_core::{window::AppInfo, AppError, AppResult, ErrorCode};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::{Mutex, PoisonError};
 use std::{
     collections::BTreeMap,
     collections::{HashMap, HashSet},
@@ -90,6 +92,21 @@ fn enumerate(
     Ok(())
 }
 
+/// What Start knows, and when it was read. Reading takes half a second, which is long for a page that has just opened.
+static KNOWN: Mutex<Option<(Instant, Vec<AppInfo>)>> = Mutex::new(None);
+/// At once what was known last; whatever is older than a moment is read again behind it, for the next time.
+fn known() -> AppResult<Vec<AppInfo>> {
+    static READING: AtomicBool = AtomicBool::new(false);
+    let last = KNOWN.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let Some((at, apps)) = last else { return catalog() };
+    if at.elapsed() > Duration::from_secs(10) && !READING.swap(true, SeqCst) {
+        std::thread::spawn(|| {
+            let _ = catalog();
+            READING.store(false, SeqCst);
+        });
+    }
+    Ok(apps)
+}
 fn catalog() -> AppResult<Vec<AppInfo>> {
     shell(|deadline| {
         let mut apps = Vec::new();
@@ -118,6 +135,7 @@ fn catalog() -> AppResult<Vec<AppInfo>> {
         })?;
         *IDS.write().map_err(|_| failure())? = Some(index);
         apps.sort_by_cached_key(|a| a.name.to_lowercase());
+        *KNOWN.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), apps.clone()));
         Ok(apps)
     })
 }
@@ -142,7 +160,7 @@ pub fn desktop_id(path: &str) -> String {
 static LOOSE: RwLock<BTreeMap<String, String>> = RwLock::new(BTreeMap::new());
 
 pub fn list() -> AppResult<Vec<AppInfo>> {
-    let mut apps = catalog()?;
+    let mut apps = known()?;
     let running: HashSet<_> = crate::windows::list()?.into_iter().map(|w| w.app_id).collect();
     for a in &mut apps {
         a.running = running.contains(&a.id)
