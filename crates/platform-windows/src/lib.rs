@@ -64,6 +64,8 @@ pub mod hold;
 #[cfg(windows)]
 pub mod hud;
 #[cfg(windows)]
+pub mod iphone;
+#[cfg(windows)]
 pub mod keys_media;
 #[cfg(windows)]
 mod later;

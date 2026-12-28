@@ -495,6 +495,11 @@ pub enum About {
     Rest,
     /// Something that was asked for could not be done.
     Trouble,
+    /// A notice of the phone, and a call on it.
+    #[cfg(windows)]
+    Phone,
+    #[cfg(windows)]
+    Call,
 }
 pub struct Note {
     pub about: About,
@@ -580,6 +585,8 @@ fn show(app: &AppHandle, n: Note, token: Option<u64>) {
                 About::Timer => ("timer", "ember"),
                 About::Rest => ("games", "lime"),
                 About::Trouble => ("close", "steel"),
+                About::Phone => ("phone", "sky"),
+                About::Call => ("phone", "lime"),
             };
             let said = crate::air::Said {
                 icon,

@@ -1,0 +1,57 @@
+<script lang="ts">
+  /** An iPhone near this computer: its notices, as they come and as a list. Windows only; the Mac has this in the system. */
+  import { onMount } from "svelte";
+  import { call, subscribe, type Iphone } from "../lib/api";
+  import State from "../lib/State.svelte";
+  import Switch from "../lib/Switch.svelte";
+  import Pix from "../look/Pix.svelte";
+  import type { Act } from "./index";
+  let { act }: { act: Act } = $props();
+  let s = $state<Iphone | null>(null);
+  onMount(() => {
+    const load = () => void call("iphone.get", {}).then((v) => (s = v), () => {});
+    load();
+    const stop = subscribe(({ type, payload }) => { if (type === "iphone.changed") s = payload as Iphone; }, load);
+    return () => void stop.then((f) => f());
+  });
+  const set = (to: { on?: boolean; words?: boolean }) => act(async () => { s = await call("iphone.set", to); });
+  const put = (uid: number, yes: boolean) => act(async () => { await call("iphone.act", { uid, yes }); });
+  const hush = (app: string, name: string, quiet: boolean) => act(async () => { s = await call("iphone.hush", { app, name, quiet }); });
+  const at = (d: string) => (/^\d{8}T\d{4}/.test(d) ? `${d.slice(9, 11)}:${d.slice(11, 13)}` : "");
+  const HELP = {
+    missing: "아이폰의 설정 › Bluetooth를 연 채로, 여기서 아이폰을 추가하세요",
+    away: "아이폰이 가까이 있고 Bluetooth가 켜져 있으면 저절로 연결됩니다",
+    refused: "아이폰의 설정 › Bluetooth에서 이 컴퓨터 옆의 ⓘ를 누르고 ‘시스템 알림 공유’를 켜세요",
+  } as const;
+</script>
+
+{#if s}
+  <div class="group">
+    <div class="row"><span class="grow">아이폰 알림 받기<span class="note" id="why-iphone">{s.on && s.status in HELP ? HELP[s.status as keyof typeof HELP] : "아이폰에 온 알림과 전화를 화면 위쪽에 보여 줍니다. 저장하지 않습니다"}</span></span>
+      {#if s.on}{#if s.status === "on"}<State tone="good" text={s.battery === null ? "연결됨" : `연결됨, 배터리 ${s.battery}%`} />{:else if s.status === "refused"}<State tone="bad" text="알림 공유 꺼짐" />{:else if s.status === "missing"}<button class="btn" type="button" onclick={() => act(async () => { await call("permissions.open", { id: "bluetooth" }); })}>아이폰 추가</button>{:else}<State tone="wait" text="기다리는 중" />{/if}{/if}
+      <Switch checked={s.on} label="아이폰 알림 받기" describedby="why-iphone" onchange={(on) => set({ on })} /></div>
+    {#if s.on}<div class="row"><span class="grow">화면에 내용 표시<span class="why" id="why-words">끄면 앱 이름만 나옵니다</span></span><Switch checked={s.words} label="화면에 내용 표시" describedby="why-words" onchange={(words) => set({ words })} /></div>{/if}
+  </div>
+  {#if s.on && s.status === "on"}
+    <h2>알림</h2>
+    <div class="group">
+      {#each s.notices as n (n.uid)}
+        {const hushed = $derived(n.app in s!.quiet)}
+        <div class="row notice"><span class="grow"><b>{n.title || n.name}</b>{#if n.text}<span class="text">{n.text}</span>{/if}<span class="from">{n.name}{at(n.date) && ` · ${at(n.date)}`}</span></span>
+          {#if n.rings && n.yes}<button class="btn strong" type="button" onclick={() => put(n.uid, true)}>받기</button>{/if}
+          <button class="btn" type="button" aria-pressed={hushed} onclick={() => hush(n.app, n.name, !hushed)}>{hushed ? "다시 띄우기" : "띄우지 않기"}</button>
+          {#if n.no}<button class="x" type="button" aria-label={`${n.title || n.name} ${n.rings ? "거절" : "지우기"}`} title={n.rings ? "거절" : "아이폰에서도 지우기"} onclick={() => put(n.uid, false)}><Pix name="close" size={11} /></button>{/if}</div>
+      {:else}<div class="row"><span class="grow dim">알림이 없습니다</span></div>{/each}
+    </div>
+  {/if}
+  {#if Object.keys(s.quiet).length}
+    <h2>띄우지 않는 앱</h2>
+    <div class="group">{#each Object.entries(s.quiet) as [app, name] (app)}<div class="row"><span class="grow">{name || app}</span><button class="btn" type="button" onclick={() => hush(app, name, false)}>다시 띄우기</button></div>{/each}</div>
+  {/if}
+{/if}
+
+<style>
+  .notice { align-items: flex-start; } .notice .grow { display: grid; gap: 3px; min-width: 0; }
+  .text { white-space: pre-line; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow-wrap: anywhere; }
+  .from { font-size: 12px; color: var(--dim); }
+</style>

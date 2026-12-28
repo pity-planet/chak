@@ -66,6 +66,7 @@ export const GROUPS = [
     { id: "share", name: "기기 함께 쓰기", pic: "air", line: "내 컴퓨터끼리 클립보드와 파일을 주고받습니다", module: "share", words: "에어드롭 airdrop 클립보드 공유 유니버설 복사 붙여넣기 파일 보내기 받기 맥 윈도우 동기화" },
     { id: "usage", name: "AI 사용량", pic: "usage", line: "Claude와 Codex를 얼마나 썼는지 봅니다", module: "agent", words: "클로드 코드 코덱스 gpt 토큰 한도 요금 작업 알림 연결" },
     { id: "ai", name: "AI", pic: "agent", line: "문서를 요약할 AI를 고릅니다", words: "인공지능 클로드 로컬 모델 api 키" },
+    { id: "iphone", name: "아이폰", pic: "phone", line: "", windows: true, words: "휴대폰 알림 전화 문자 메시지 블루투스 연결 배터리 카카오톡" },
     { id: "remote", name: "휴대폰", pic: "phone", line: "휴대폰으로 이 컴퓨터를 조절합니다", module: "remote", words: "리모컨 아이폰 안드로이드 원격 qr" },
   ]],
   ["앱", [
@@ -110,6 +111,7 @@ export const SETTINGS: readonly (readonly [page: PageId, name: string, words?: s
   ["usage", "사용량 보기", "한도 토큰"], ["usage", "화면에 표시할 위치", "점 가장자리"], ["usage", "높이"], ["usage", "하루 예산", "돈 요금 달러"], ["usage", "Claude Code 연결", "클로드"], ["usage", "답을 기다리면 알림 받기", "작업 알림"], ["usage", "폴더와 도구 이름 표시"], ["usage", "화면에 카드로 띄우기", "작업 상태"],
   ["ai", "이 컴퓨터의 AI", "로컬 올라마"], ["ai", "API 키"], ["ai", "하루 최대 횟수", "제한"],
   ["share", "새 기기 연결", "페어링 추가"], ["share", "받은 파일 저장 위치", "다운로드 폴더"],
+  ["iphone", "아이폰 알림 받기", "블루투스 전화 문자"], ["iphone", "화면에 내용 표시", "숨기기"],
   ["remote", "휴대폰 연결 허용"], ["remote", "새 휴대폰 연결", "qr 코드"],
   ["keys", "연습하기"],
   ["look", "화면 모드", "다크 라이트 어둡게 밝게 테마"], ["look", "색", "흑백 주황 파랑 픽셀 팔레트"], ["look", "글자 크기", "폰트 크게"], ["look", "동작 줄이기", "애니메이션 모션"], ["look", "대비 증가", "고대비"], ["look", "기본 설정으로 되돌리기", "초기화"],

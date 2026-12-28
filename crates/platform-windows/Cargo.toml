@@ -25,6 +25,7 @@ windows = { version = "0.101.0", features = [
   "Win32_System_WinRT", "ApplicationModel_DataTransfer", "Foundation", "Foundation_Collections", "Storage", "UI", "Data_Pdf", "Graphics_Imaging", "Storage_Streams",
   "Media_Control", "Media_Playback", "Storage_Search", "Media_Core", "Media_MediaProperties", "Media_Transcoding",
   "Win32_Media_Audio_Endpoints",
+  "Devices_Bluetooth", "Devices_Bluetooth_GenericAttributeProfile", "Devices_Enumeration",
   "Win32_Devices_Display", "Win32_Devices_HumanInterfaceDevice", "Win32_UI_Input",
   "Win32_System_Wmi",
   "Win32_System_Ole", "Win32_System_SystemServices",

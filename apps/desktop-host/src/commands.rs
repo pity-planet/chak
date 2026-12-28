@@ -48,6 +48,7 @@ pub const PAGES: &[&str] = &[
     "share",
     "usage",
     "ai",
+    "iphone",
     "remote",
     "look",
     "activity",
@@ -173,6 +174,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
                 let _ = crate::media_keys::refresh(&h);
                 let _ = crate::pip::refresh(&h);
                 let _ = crate::slide::refresh_edges(&h);
+                crate::iphone::refresh(&h);
             }
             #[cfg(target_os = "macos")]
             {
@@ -469,6 +471,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
         crate::hud::register(&mut r, handle);
         crate::meter::register(&mut r, handle);
         crate::gestures::register(&mut r, handle);
+        crate::iphone::register(&mut r, handle);
         crate::edges::register(&mut r, app);
         crate::slide::register_surface(&mut r);
         crate::taskbar::register(&mut r, app);

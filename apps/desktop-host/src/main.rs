@@ -36,6 +36,9 @@ mod hotkeys;
 #[cfg(windows)]
 #[path = "hud_win.rs"]
 mod hud;
+#[cfg(windows)]
+#[path = "iphone_win.rs"]
+mod iphone;
 #[cfg(any(windows, target_os = "macos"))]
 mod media_keys;
 #[cfg(windows)]
@@ -137,6 +140,7 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
     {
         handle.manage(Arc::new(over::Over::new(&state)));
         handle.manage(Arc::new(air::Air::default()));
+        handle.manage(iphone::Phone::default());
         handle.manage(bar::Bar::load(&state)?);
     }
     handle.manage(Arc::new(agenda::Connected::new(&state)));
@@ -337,6 +341,7 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
     }
     #[cfg(windows)]
     {
+        iphone::refresh(handle);
         hud::listen(handle);
         meter::listen(handle);
         media_keys::listen(handle);

@@ -67,6 +67,7 @@ impl PlatformAdapter for WinAdapter {
         let uri: PCWSTR = match capability_id {
             "accessibility" => return Err(AppError::unsupported("Windows에서는 필요하지 않은 권한입니다.")),
             "displays" => w!("ms-settings:display"),
+            "bluetooth" => w!("ms-settings:bluetooth"),
             "startup_apps" => w!("ms-settings:startupapps"),
             _ => return Err(AppError::unsupported("시스템 설정에서 열 수 없는 항목입니다.")),
         };

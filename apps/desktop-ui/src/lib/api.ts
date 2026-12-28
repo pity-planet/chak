@@ -212,6 +212,10 @@ export interface UsageReport { days: { day: string; total: number; longestBreak:
 /** `own` was written down here and can be taken away here. */
 export interface DayEvent { uid: string; title: string; location: string | null; startUnix: number | null; endUnix: number | null; allDay: boolean; day: string; own: boolean }
 /** How things stand with a list of the Mac; null where there is none. */
+export interface Iphone {
+  on: boolean; words: boolean; battery: number | null; status: "off" | "missing" | "away" | "refused" | "on"; quiet: Record<string, string>;
+  notices: { uid: number; app: string; name: string; title: string; text: string; date: string; rings: boolean; yes: string | null; no: string | null }[];
+}
 export type Link2Mac = "off" | "asking" | "on" | "refused" | null;
 export interface Reminder { id: string; title: string; day: string | null; time: string | null }
 export interface TodayState {
@@ -804,6 +808,10 @@ interface Commands {
   "slide.set": [Partial<Omit<SlidePrefs, "floating">>, SlidePrefs];
   "slide.pin": [Record<string, never>, SlidePrefs];
   "slide.hide": [Record<string, never>, null];
+  "iphone.get": [Record<string, never>, Iphone];
+  "iphone.set": [{ on?: boolean; words?: boolean }, Iphone];
+  "iphone.hush": [{ app: string; name: string; quiet: boolean }, Iphone];
+  "iphone.act": [{ uid: number; yes: boolean }, null];
   "taskbar.get": [Record<string, never>, Taskbar];
   "taskbar.set": [{ edge?: Taskbar["edge"]; hides?: boolean; thin?: boolean }, Taskbar];
   "shelf.flow": [Record<string, never>, Flow | null];
