@@ -121,7 +121,6 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
         state.platform.watch_front(Arc::new(move |pid| {
             let app = app.clone();
             std::thread::spawn(move || {
-                #[cfg(target_os = "macos")]
                 over::front_changed(&app, pid);
                 window_commands::front_changed(&app);
                 focus::front_changed(&app, pid);

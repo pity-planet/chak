@@ -155,7 +155,12 @@ fn inspect(h: HWND) -> Option<WindowInfo> {
         }
         QueryFullProcessImageNameW(*p, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n).ok()?;
         let path = wide(&path[..n as usize]);
-        let app_name = std::path::Path::new(&path).file_stem()?.to_string_lossy().into_owned();
+        // The windows of store apps belong to one program of the system, whose name says nothing.
+        let app_name = if wide(&class) == "ApplicationFrameWindow" {
+            title.clone()
+        } else {
+            std::path::Path::new(&path).file_stem()?.to_string_lossy().into_owned()
+        };
         let app_id = package(*p)
             .or_else(|| {
                 if wide(&class) != "ApplicationFrameWindow" {
@@ -185,7 +190,15 @@ fn inspect(h: HWND) -> Option<WindowInfo> {
 
             _ => return None,
         };
-        let fullscreen = !minimized && !IsZoomed(h).as_bool() && bounds.distance(&display.frame) <= 1.;
+        let style = GetWindowLongW(h, GWL_STYLE) as u32;
+        let fullscreen = !minimized
+            && !IsZoomed(h).as_bool()
+            && bounds.distance(&display.frame) <= 1.
+            && crate::logic::without_frame(
+                style & WS_CAPTION.0 == WS_CAPTION.0,
+                wide(&class) == "ApplicationFrameWindow",
+                display.work_area == display.frame,
+            );
         if identity(h)?.0 != key {
             return None;
         }
@@ -199,7 +212,7 @@ fn inspect(h: HWND) -> Option<WindowInfo> {
             minimized,
             focused: GetForegroundWindow() == h,
             movable: !fullscreen,
-            resizable: !fullscreen && GetWindowLongW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0,
+            resizable: !fullscreen && style & WS_THICKFRAME.0 != 0,
             fullscreen,
         })
     }
@@ -313,7 +326,14 @@ pub fn activate(id: &str) -> AppResult<()> {
     show(h, id, false, false)?;
     // SAFETY: validated foreign window; OS controls focus policy.
     unsafe {
-        if !SetForegroundWindow(h).as_bool() {
+        // Only who had the last input may do so. An empty one of ours, which nobody receives, counts as that.
+        let mut done = SetForegroundWindow(h).as_bool();
+        if !done || GetForegroundWindow() != h {
+            use ::windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE};
+            SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32);
+            done = SetForegroundWindow(h).as_bool();
+        }
+        if !done {
             return Err(AppError::new(ErrorCode::PermissionDenied, "창을 앞으로 가져오지 못했습니다."));
         }
         for _ in 0..20 {

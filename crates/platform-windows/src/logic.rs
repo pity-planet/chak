@@ -51,6 +51,19 @@ pub fn adjust(r: Rect, outer: Rect, visible: Rect) -> Option<[i32; 4]> {
     .then_some([x as _, y as _, w as _, h as _])
 }
 
+/// Whether a window as large as the screen is in full screen. An ordinary one that was only made so large has kept its
+/// title bar; with a taskbar that hides, that is every window that fills the screen. A store app keeps the bar in full
+/// screen, too, and can only be told where the taskbar takes room.
+pub fn without_frame(caption: bool, store_app: bool, no_taskbar: bool) -> bool {
+    !caption || store_app && !no_taskbar
+}
+#[test]
+fn a_window_that_fills_the_screen_is_not_full_screen() {
+    assert!(!without_frame(true, false, true) && !without_frame(true, false, false));
+    assert!(without_frame(false, false, true) && without_frame(true, true, false));
+    assert!(!without_frame(true, true, true));
+}
+
 #[derive(Default)]
 pub struct Filter {
     pub own: bool,

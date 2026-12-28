@@ -62,6 +62,26 @@ mod native {
         }
         Ok(())
     }
+    /// Whether there is such a window at all, also one that cannot be used right now.
+    pub fn exists(id: &str) -> bool {
+        crate::logic::Key::parse(id).is_some_and(|k| check(windows::Win32::Foundation::HWND(k.0 as _), id).is_ok())
+    }
+    /// Above the others again, without the keyboard.
+    pub fn raise(id: &str) {
+        if let Ok((h, _)) = lookup(id) {
+            let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+            // SAFETY: validated window, only changes stacking order.
+            let _ = unsafe { SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, how) };
+        }
+    }
+    /// One that waits unseen goes below all others, or the system would choose it when another window is closed.
+    pub fn rest(id: &str) -> AppResult<()> {
+        set_topmost(id, false)?;
+        let (h, _) = lookup(id)?;
+        let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        // SAFETY: validated window, only changes stacking order.
+        unsafe { SetWindowPos(h, Some(HWND_BOTTOM), 0, 0, 0, 0, how) }.map_err(|_| denied())
+    }
     pub fn slide(id: &str, area: Rect, edge: Edge, width: f64, show: bool, reduce: bool) -> AppResult<Rect> {
         let (h, w) = lookup(id)?;
         let left = edge == Edge::Left;
@@ -72,7 +92,9 @@ mod native {
             if reduce {
                 start.x = target(area, edge, start.w).x;
             }
-            let actual = place(id, start)?;
+            // One that waited has its size already. Making sure of that would take longer than the whole movement.
+            let fits = (w.bounds.w - start.w).abs() < 1. && (w.bounds.h - start.h).abs() < 1.;
+            let actual = if fits && !w.minimized && !w.fullscreen { start } else { place(id, start)? };
             set_topmost(id, true)?;
             actual
         } else {
