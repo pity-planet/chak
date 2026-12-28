@@ -3176,7 +3176,7 @@ dependencies = [
 
 [[package]]
 name = "ol-agent"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "ol-core",
  "serde",
@@ -3186,7 +3186,7 @@ dependencies = [
 
 [[package]]
 name = "ol-atlas"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "image",
  "ol-core",
@@ -3199,7 +3199,7 @@ dependencies = [
 
 [[package]]
 name = "ol-bureau"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "cfb",
  "encoding_rs",
@@ -3216,7 +3216,7 @@ dependencies = [
 
 [[package]]
 name = "ol-context"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "ol-core",
  "ol-window",
@@ -3226,7 +3226,7 @@ dependencies = [
 
 [[package]]
 name = "ol-core"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3236,7 +3236,7 @@ dependencies = [
 
 [[package]]
 name = "ol-file"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "image",
  "lopdf",
@@ -3251,8 +3251,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ol-find"
+version = "0.5.0"
+dependencies = [
+ "libc",
+ "ol-core",
+ "serde",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "ol-flow"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "image",
  "libc",
@@ -3268,7 +3279,7 @@ dependencies = [
 
 [[package]]
 name = "ol-focus"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "ol-core",
  "serde",
@@ -3277,7 +3288,7 @@ dependencies = [
 
 [[package]]
 name = "ol-jobs"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "ol-core",
  "serde",
@@ -3286,7 +3297,7 @@ dependencies = [
 
 [[package]]
 name = "ol-operator"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "ol-core",
  "serde",
@@ -3296,7 +3307,7 @@ dependencies = [
 
 [[package]]
 name = "ol-platform-macos"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "block2",
  "dispatch2",
@@ -3326,7 +3337,7 @@ dependencies = [
 
 [[package]]
 name = "ol-platform-windows"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "ol-core",
  "windows 0.101.0",
@@ -3334,11 +3345,11 @@ dependencies = [
 
 [[package]]
 name = "ol-recall"
-version = "0.4.9"
+version = "0.5.0"
 
 [[package]]
 name = "ol-remote"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
@@ -3352,7 +3363,7 @@ dependencies = [
 
 [[package]]
 name = "ol-spend"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3361,7 +3372,7 @@ dependencies = [
 
 [[package]]
 name = "ol-storage"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "ol-core",
  "ol-recall",
@@ -3374,7 +3385,7 @@ dependencies = [
 
 [[package]]
 name = "ol-timer"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "libc",
  "ol-core",
@@ -3384,7 +3395,7 @@ dependencies = [
 
 [[package]]
 name = "ol-window"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "ol-core",
  "serde",
@@ -3399,7 +3410,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "operating-layer"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -3411,6 +3422,7 @@ dependencies = [
  "ol-context",
  "ol-core",
  "ol-file",
+ "ol-find",
  "ol-flow",
  "ol-focus",
  "ol-jobs",
@@ -3437,7 +3449,7 @@ dependencies = [
 
 [[package]]
 name = "operating-layer-remote"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "ol-core",
  "ol-remote",

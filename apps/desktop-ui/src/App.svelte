@@ -21,7 +21,7 @@
   const BODIES: Partial<Record<PageId, Body>> = {
     permissions: () => import("./settings/Permissions.svelte"), dock: () => import("./DockLook.svelte"), menubar: () => import("./MenuBar.svelte"), panel: () => import("./settings/Panel.svelte"), windows: () => import("./settings/Windows.svelte"), music: () => import("./Music.svelte"), songs: () => import("./settings/Songs.svelte"),
     pad: () => import("./settings/Pad.svelte"), edges: () => import("./settings/Edges.svelte"), dial: () => import("./settings/Dial.svelte"), ring: () => import("./settings/Ring.svelte"), hotkeys: () => import("./settings/Hotkeys.svelte"), keys: () => import("./settings/Keys.svelte"),
-    today: () => import("./settings/Today.svelte"), search: () => import("./settings/Search.svelte"), files: () => import("./settings/Files.svelte"), recall: () => import("./settings/Recall.svelte"), atlas: () => import("./Atlas.svelte"), projects: () => import("./settings/Projects.svelte"), bureau: () => import("./Bureau.svelte"), flow: () => import("./Flow.svelte"), operator: () => import("./Operator.svelte"), games: () => import("./settings/Games.svelte"),
+    today: () => import("./settings/Today.svelte"), search: () => import("./settings/Search.svelte"), files: () => import("./settings/Files.svelte"), storage: () => import("./settings/Storage.svelte"), recall: () => import("./settings/Recall.svelte"), atlas: () => import("./Atlas.svelte"), projects: () => import("./settings/Projects.svelte"), bureau: () => import("./Bureau.svelte"), flow: () => import("./Flow.svelte"), operator: () => import("./Operator.svelte"), games: () => import("./settings/Games.svelte"),
     usage: () => import("./settings/Plans.svelte"), ai: () => import("./Ai.svelte"), remote: () => import("./Remote.svelte"), look: () => import("./settings/Look.svelte"), activity: () => import("./settings/Activity.svelte"), general: () => import("./settings/General.svelte"),
   };
   /** What a page can open at once. The others are the thing itself. */
@@ -217,7 +217,7 @@
     <div class="drag" data-tauri-drag-region><h1 id="title" data-tauri-drag-region>{here.name}</h1></div>
     <div class="content" bind:this={content}>
       {#key page}
-        <section class={{ fill: page === "overview" }}>
+        <section class={{ fill: page === "overview", wide: page === "storage" }}>
           {#if failed}
             <div class="group"><div class="row"><State tone="bad" text="오류" /><span class="grow">{failed}</span><button class="btn" type="button" onclick={reload}>다시 시도</button></div></div>
           {:else if status}
@@ -267,6 +267,7 @@
   @keyframes enter { from { opacity: 0; transform: translateY(4px); } }
   /* The first page has the whole window and scrolls by itself. */
   .fill { display: flex; flex-direction: column; max-width: 880px; height: calc(100% + 30px); margin: 0 -12px; } .content:has(.fill) { overflow: hidden; }
+  .wide { max-width: 880px; }
   .paused { margin-bottom: 10px; }
   .head { display: flex; align-items: center; gap: 16px; min-height: 84px; margin-bottom: 14px; padding: 16px 18px 16px 20px; } .head p { font-size: 15px; font-weight: 600; line-height: 1.35; } .head .note { margin-top: 3px; font-weight: 400; }
   .off { margin: 0 4px 10px; } .faint { opacity: 0.42; }

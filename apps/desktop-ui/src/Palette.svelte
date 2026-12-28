@@ -1,12 +1,14 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { call, CommandError, subscribe, type AppInfo, type Link, type Preset, type SelectionContext, type WindowInfo } from "./lib/api";
+  import { call, CommandError, subscribe, type AppInfo, type Found, type Link, type Preset, type SelectionContext, type WindowInfo } from "./lib/api";
   import AppIcon from "./lib/AppIcon.svelte";
+  import { picOf, way, when } from "./lib/places";
   import { score } from "./lib/search";
   import Ground from "./look/Ground.svelte";
   import { placeOf } from "./look/light.svelte";
   import Pix, { type Pic } from "./look/Pix.svelte";
   import Ring, { type Slice } from "./look/Ring.svelte";
+  import { bytes } from "./shelf/tiles";
 
   const PICS: Record<string, Pic> = { 창: "windows", 시스템: "settings", 타이머: "timer", "선택한 항목": "checks", 바로가기: "out", "복사 기록": "recall" };
 
@@ -20,8 +22,14 @@
     run: () => Promise<string | void>;
     /** Option+Enter: open it in Slide Over instead. */
     beside?: () => Promise<string | void>;
+    /** Command+Enter: show where it lies. */
+    reveal?: () => Promise<void>;
+    pic?: Pic;
+    /** Of a file: how large, and when it last changed. */
+    facts?: [string, string];
   }
 
+  const MAC = navigator.userAgent.includes("Mac");
   let query = $state("");
   let at = $state(0);
   let notice = $state("");
@@ -35,8 +43,8 @@
   let fileModule = $state(false);
   let mediaModule = $state(false);
   /** How it opens: a list, favourites and recent apps as orbs, or every app. Typing always goes to the list. */
-  type Look = "list" | "ring" | "grid";
-  const LOOKS: [Look, string][] = [["list", "목록"], ["ring", "원형"], ["grid", "모든 앱"]];
+  type Look = "list" | "ring" | "grid" | "files";
+  const LOOKS: [Look, string, Pic][] = [["list", "목록", "list"], ["ring", "원형", "ring"], ["grid", "모든 앱", "grid"], ["files", "파일", "notes"]];
   const saved = (): Look => LOOKS.find(([l]) => l === localStorage.getItem("palette.look"))?.[0] ?? "list";
   let look = $state<Look>(saved());
   let favourites = $state<string[]>([]);
@@ -68,6 +76,7 @@
   onMount(() => {
     void load();
     const stop = subscribe(({ type, payload }) => {
+      if (type === "find.changed") again++;
       if (type === "slide.visibility") { if ((payload as { visible: boolean }).visible) void load(); else query = ""; }
     }, () => {});
     return () => void stop.then((f) => f());
@@ -92,6 +101,28 @@
       if (mine === recalled) memories = l.map((m): Item => ({ id: `mem-${m.id}`, group: "복사 기록", label: m.text, detail: m.kind === "text" ? "복사" : m.kind === "link" ? "링크 열기" : "폴더에서 보기", ...(m.source ? { appId: m.source } : {}), run: async () => { await call("recall.use", { id: m.id, open: m.kind !== "text" }); } }));
     }, () => { if (mine === recalled) memories = []; }), 120);
     return () => clearTimeout(wait);
+  });
+  /** Files by their name, from the host as well. `again` counts up when its list has been brought up to date. */
+  let found = $state.raw<Found | null>(null);
+  let again = $state(0);
+  let asked = 0;
+  $effect(() => {
+    const q = query.trim(), only = look === "files";
+    void again;
+    const mine = ++asked;
+    if (q.length < (only ? 1 : 2)) { found = null; return; }
+    const wait = setTimeout(() => void call("find.search", { text: q, limit: only ? 200 : 8 }).then((f) => { if (mine === asked) found = f; }, () => { if (mine === asked) found = null; }), 40);
+    return () => clearTimeout(wait);
+  });
+  const files = $derived.by((): Item[] => {
+    const f = found;
+    if (!f || !query.trim()) return [];
+    // Off until the user has said yes once: the system may ask for folders the first time.
+    if (!f.on) return [{ id: "files-on", group: "파일", label: "내 파일도 이름으로 찾기", detail: "켜기", run: async () => { await call("find.set", { on: true }); again++; return "파일 이름을 읽고 있습니다. 폴더 접근을 물으면 허용하세요."; } }];
+    return f.hits.map((h, at): Item => {
+      const open = (reveal: boolean) => call("find.open", { turn: f.turn ?? 0, at, reveal });
+      return { id: `file-${at}-${h.place}/${h.name}`, group: "파일", label: h.name.normalize("NFC"), detail: way(h.place.normalize("NFC")), pic: picOf(h.name, h.folder), facts: [h.size === null ? "" : bytes(h.size), when(h.changed)], run: async () => { await open(false); }, reveal: async () => { await open(true); } };
+    });
   });
   const kindText: Record<string, string> = { image: "이미지", pdf: "PDF", video: "동영상", audio: "오디오", document: "문서", archive: "압축 파일", folder_or_other: "폴더·기타", other: "기타" };
 
@@ -143,6 +174,7 @@
         if (audio?.muted == null) return "이 출력 장치는 음소거를 지원하지 않습니다.";
         return (await call("control.set", { target: "mute", muted: !audio.muted })).audio?.muted ? "음소거했습니다." : "음소거를 해제했습니다.";
       } },
+      { id: "storage", group: "시스템", label: "저장 공간 보기", run: async () => { await call("surface.show", { page: "storage" }); } },
       { id: "pause", group: "시스템", label: "모든 기능 일시 정지", run: async () => { await call("app.pause", { paused: true }); return ""; } },
     );
     out.push(...links.map((l): Item => ({ id: l.id, group: "바로가기", label: l.label, detail: l.path ? "파일" : new URL(l.url).host, run: async () => { await call("links.open", { id: l.id }); } })));
@@ -151,6 +183,7 @@
   });
 
   const shown = $derived.by(() => {
+    if (look === "files") return files;
     if (!query.trim()) return items;
     return items
       .map((item, i) => ({ item, i, s: score(query, `${item.label} ${item.detail ?? ""}`) }))
@@ -158,7 +191,7 @@
       .sort((a, b) => a.s - b.s || a.i - b.i)
       .slice(0, 60)
       .map((x) => x.item)
-      .concat(memories);
+      .concat(files, memories);
   });
   const launch = (a: AppInfo): Item => ({
     id: `app-${a.id}`, group: "", label: a.name, appId: a.id, ...(a.running ? { detail: "실행 중" } : {}),
@@ -175,7 +208,7 @@
   const all = $derived(look === "grid" && !query ? apps.map(launch) : []);
   const active = $derived(round.length ? round : all.length ? all : shown);
   function setLook(next: Look) { look = next; at = 0; localStorage.setItem("palette.look", next); input?.focus(); }
-  $effect(() => { void query; at = 0; });
+  $effect(() => { void query; at = 0; notice = ""; });
   /** The light stays with the chosen line, tile or orb. */
   let spot = $state({ x: 0.5, y: 0.2 });
   $effect(() => {
@@ -187,11 +220,11 @@
     spot = placeOf(el) ?? { x: 0.5, y: 0.14 };
   });
 
-  async function run(item: Item | undefined, aside = false) {
+  async function run(item: Item | undefined, aside = false, where = false) {
     if (!item) return;
     notice = "";
     try {
-      const message = await (aside && item.beside ? item.beside() : item.run());
+      const message = await (where && item.reveal ? item.reveal() : aside && item.beside ? item.beside() : item.run());
       if (message) notice = message;
       else if (message === undefined) await call("palette.toggle", {});
     } catch (e) {
@@ -207,7 +240,7 @@
     else if (all.length && tile) at = Math.min(all.length - 1, Math.max(0, at + tile));
     else if (e.key === "ArrowDown") at = Math.min(at + 1, shown.length - 1);
     else if (e.key === "ArrowUp") at = Math.max(at - 1, 0);
-    else if (e.key === "Enter") void run(active[at], e.altKey);
+    else if (e.key === "Enter") void run(active[at], e.altKey, e.metaKey || e.ctrlKey);
     else if (e.key === "Escape") { if (query) query = ""; else void call("palette.toggle", {}).catch(() => {}); }
     else return;
     e.preventDefault();
@@ -218,9 +251,9 @@
 <Ground hue="sky" x={spot.x} y={spot.y} rx={0.72} ry={0.7} rest={0.42} root={["top"]} />
 <!-- The field keeps the keyboard, whatever is pressed. -->
 <div class="palette" role="presentation" onmousedown={(e) => { if (e.target !== input) e.preventDefault(); }}>
-  <div class="head"><input bind:this={input} bind:value={query} onkeydown={onKey} type="text" placeholder="검색" spellcheck="false" autocomplete="off"
+  <div class="head"><input bind:this={input} bind:value={query} onkeydown={onKey} type="text" placeholder={look === "files" ? "파일 이름" : "검색"} spellcheck="false" autocomplete="off"
     role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={active.length ? `${round.length ? "orb" : "opt"}-${at}` : undefined} aria-label="검색" />
-    <div class="seg" role="radiogroup" aria-label="보기 방식">{#each LOOKS as [id, name] (id)}<button type="button" role="radio" aria-checked={look === id} aria-label={name} title={name} onclick={() => setLook(id)}><Pix name={id} size={16} /></button>{/each}</div></div>
+    <div class="seg" role="radiogroup" aria-label="보기 방식">{#each LOOKS as [id, name, pic] (id)}<button type="button" role="radio" aria-checked={look === id} aria-label={name} title={name} onclick={() => setLook(id)}><Pix name={pic} size={16} /></button>{/each}</div></div>
   {#if round.length}
     <div class="ring">
       <Ring list {slices} bind:aim={at} hue="sky" name="즐겨찾기와 최근 앱" onwander={() => {}} onpick={(i, e) => run(round[i], e?.altKey)}>{#snippet core()}<div><b>{round[at]?.label ?? ""}</b>{#if round[at]?.detail}<small>{round[at]?.detail}</small>{/if}</div>{/snippet}</Ring>
@@ -235,21 +268,22 @@
   {:else}
   <div class="list" id="palette-list" role="listbox" aria-label="결과" bind:this={list}>
     {#each shown as item, i (item.id)}
-      {#if !query && item.group !== shown[i - 1]?.group}<div class="heading" role="presentation">{item.group}</div>{/if}
+      {#if !query && look === "list" && item.group !== shown[i - 1]?.group}<div class="heading" role="presentation">{item.group}</div>{/if}
       <!-- Keyboard use goes through the search field, which keeps the focus. -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
-      <div class="item plate" role="option" tabindex="-1" id={`opt-${i}`} aria-selected={i === at} onpointermove={() => (at = i)} onclick={(e) => run(item, e.altKey)}>
-        {#if item.appId}<AppIcon id={item.appId} name={item.label} size={24} />{:else}<span class="dot"><Pix name={PICS[item.group] ?? "right"} size={16} /></span>{/if}
+      <div class="item plate" role="option" tabindex="-1" id={`opt-${i}`} aria-selected={i === at} onpointermove={() => (at = i)} onclick={(e) => run(item, e.altKey, e.metaKey || e.ctrlKey)}>
+        {#if item.appId}<AppIcon id={item.appId} name={item.label} size={24} />{:else}<span class="dot"><Pix name={item.pic ?? PICS[item.group] ?? "right"} size={16} /></span>{/if}
         <span class="label">{item.label}</span>
         {#if item.detail}<small>{item.detail}</small>{/if}
+        {#if item.facts && look === "files"}<small class="size">{item.facts[0]}</small><small class="date">{item.facts[1]}</small>{/if}
       </div>
     {:else}
-      <p class="dim">검색 결과가 없습니다</p>
+      <p class="dim">{look === "files" && !query.trim() ? "이름의 일부나 초성을 입력하세요. 폴더 이름을 함께 쓰면 좁혀집니다." : found?.failed ?? (found?.reading ? "파일 이름을 읽고 있습니다" : "검색 결과가 없습니다")}</p>
     {/each}
   </div>
   {/if}
   <footer>
-    <span role="status">{notice}</span>{#if !notice && active[at]?.beside}<span aria-hidden="true">{navigator.userAgent.includes("Mac") ? "⌥↩" : "Alt+Enter"} Slide Over로 열기</span>{/if}
+    <span role="status">{notice || (look === "files" && found?.on && query.trim() && found.total ? `${found.total.toLocaleString("ko-KR")}개${found.total > found.hits.length ? ` 중 ${found.hits.length}개` : ""}` : "")}</span>{#if !notice && (active[at]?.beside || active[at]?.reveal)}<span aria-hidden="true">{#if active[at]?.reveal}{MAC ? "⌘↩" : "Ctrl+Enter"} 위치 보기{:else}{MAC ? "⌥↩" : "Alt+Enter"} Slide Over로 열기{/if}</span>{/if}
   </footer>
 </div>
 
@@ -272,6 +306,6 @@
   .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   small { flex: none; max-width: 45%; overflow: hidden; color: var(--dim); text-overflow: ellipsis; white-space: nowrap; }
   .dot { width: 24px; height: 24px; flex: none; display: grid; place-items: center; }
-  p { padding: 16px 12px; }
-  footer { flex: none; padding: 6px 24px 14px; color: var(--dim); font-size: 12px; }
+  .size { width: 62px; max-width: none; text-align: right; } .date { width: 82px; max-width: none; text-align: right; } p { padding: 16px 12px; }
+  footer { display: flex; flex: none; justify-content: space-between; min-height: 38px; padding: 6px 24px 14px; color: var(--dim); font-size: 12px; }
 </style>

@@ -37,6 +37,7 @@ pub const PAGES: &[&str] = &[
     "files",
     "shot",
     "recall",
+    "storage",
     "atlas",
     "projects",
     "bureau",
@@ -409,6 +410,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
     crate::flow::register(&mut r, handle);
     crate::operator::register(&mut r, handle);
     crate::atlas::register(&mut r, handle);
+    crate::find::register(&mut r, handle);
     crate::bureau::register(&mut r, handle);
     crate::ai::register(&mut r, handle);
     crate::data::register(&mut r, handle, app);

@@ -243,6 +243,7 @@ impl PlatformAdapter for MacAdapter {
             "battery" => Some("com.apple.Battery-Settings.extension"),
             "calendar" => Some("com.apple.preference.security?Privacy_Calendars"),
             "reminders" => Some("com.apple.preference.security?Privacy_Reminders"),
+            "full_disk" => Some("com.apple.preference.security?Privacy_AllFiles"),
             _ => None,
         };
         if let Some(page) = page {
@@ -399,6 +400,26 @@ impl PlatformAdapter for MacAdapter {
     }
     fn clipboard_text(&self) -> Option<String> {
         clipboard::text()
+    }
+    fn disk(&self, path: &std::path::Path) -> AppResult<(u64, u64)> {
+        use std::os::unix::ffi::OsStrExt;
+        let fail = || AppError::internal("디스크 크기를 읽지 못했습니다.");
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| fail())?;
+        // SAFETY: all zeros is a valid value, and the call fills it for a path that ends in zero.
+        let mut s: libc::statfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statfs(path.as_ptr(), &mut s) } != 0 {
+            return Err(fail());
+        }
+        let block = u64::from(s.f_bsize);
+        Ok((s.f_blocks * block, s.f_bavail * block))
+    }
+    fn sees_whole_disk(&self) -> bool {
+        // The trash may only be listed by apps with access to the whole disk; others are refused without a question.
+        std::env::var_os("HOME").is_some_and(|h| std::fs::read_dir(std::path::Path::new(&h).join(".Trash")).is_ok())
+    }
+    fn open_trash(&self) -> AppResult<()> {
+        let home = std::env::var_os("HOME").ok_or_else(|| AppError::internal("휴지통을 열지 못했습니다."))?;
+        self.open_path(&std::path::Path::new(&home).join(".Trash"))
     }
     fn trash(&self, path: &std::path::Path) -> AppResult<()> {
         let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));

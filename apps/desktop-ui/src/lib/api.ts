@@ -66,6 +66,15 @@ export interface RecallState {
   leftOut: number;
   listening: boolean;
 }
+export interface FindStatus { on: boolean; scope: "mine" | "all"; more: string[]; reading: boolean; failed: string | null }
+export interface FoundFile { name: string; place: string; folder: boolean; size: number | null; changed: number | null }
+export interface Found { on: boolean; reading: boolean; failed?: string | null; turn?: number; total: number; hits: FoundFile[] }
+export interface Disk { total: number; free: number; whole: boolean; reading: boolean; ready: boolean }
+export interface Part { id: number; name: string; size: number; files: number; kind: "folder" | "file" | "small" | "package" | "closed"; denied: boolean; parts: Part[] }
+export interface SpaceView { part: Part; trail: [number, string][]; movable: number[]; unseen: number; all: number; disk: boolean; home: boolean }
+/** Files with the same content; the first is the one most worth keeping. */
+export interface Twins { size: number; files: { id: number; name: string; folder: string }[] }
+export interface Spare { id: number; why: "remade" | "installer" | "download" | "large"; name: string; folder: string; size: number; days: number }
 export interface AtlasItem { path:string|null;original:string|null;
   id: string; title: string; kind: "image" | "video" | "audio" | "pdf" | "text" | "link" | "other";folder:boolean;
   tags: string[]; collections: string[]; rating: number; note: string; projectIds: string[]; addedAt: string;
@@ -560,6 +569,22 @@ interface Commands {
   "recall.preview_limit": [{ megabytes?:number; days: number }, { count: number }];
   "recall.add_files": [Record<string, never>, { count: number }];
   "recall.export": [Record<string, never>, { saved: boolean; count?: number }];
+  "find.status": [Record<string, never>, FindStatus];
+  "find.set": [{ on?: boolean; scope?: FindStatus["scope"]; without?: string }, FindStatus];
+  "find.folder": [Record<string, never>, FindStatus];
+  "find.search": [{ text: string; limit: number }, Found];
+  "find.open": [{ turn: number; at: number; reveal: boolean }, null];
+  "space.disk": [Record<string, never>, Disk];
+  "space.read": [{ what: "disk" | "home" | "folder" }, { started: boolean }];
+  "space.close": [Record<string, never>, null];
+  "space.look": [{ id: number }, SpaceView];
+  "space.spare": [Record<string, never>, Spare[]];
+  "space.reveal": [{ id: number }, null];
+  "space.compare": [Record<string, never>, null];
+  "space.stop": [Record<string, never>, null];
+  "space.twins": [Record<string, never>, Twins[] | null];
+  "space.move": [{ ids: number[]; twins?: boolean }, { moved: number; size: number; failed: [string, string][] }];
+  "space.trash": [Record<string, never>, null];
   "atlas.search": [{ text: string; kinds: (AtlasItem["kind"]|"folder")[]; tags: string[]; collection: string | null; project: string | null; minRating: number; sort: "newest" | "title" | "rating" }, AtlasView];
   "atlas.remap":[{old:string},number];
  "atlas.files":[{ids:string[]},null];

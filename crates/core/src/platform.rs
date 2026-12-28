@@ -294,6 +294,18 @@ pub trait PlatformAdapter: Send + Sync {
     fn clipboard_text(&self) -> Option<String> {
         None
     }
+    /// How large the disk is that holds this folder, and how much of it is free, in bytes.
+    fn disk(&self, _path: &std::path::Path) -> AppResult<(u64, u64)> {
+        missing()
+    }
+    /// Whether the sizes of what belongs to other apps can be read. Never asks the user.
+    fn sees_whole_disk(&self) -> bool {
+        true
+    }
+    /// Shows what is in the trash.
+    fn open_trash(&self) -> AppResult<()> {
+        missing()
+    }
     /// Moves one file to the trash, from where the user can put it back.
     fn trash(&self, _path: &std::path::Path) -> AppResult<()> {
         missing()

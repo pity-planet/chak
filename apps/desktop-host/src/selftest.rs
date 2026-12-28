@@ -13,8 +13,16 @@ use std::time::{Duration, Instant};
 /// Whether this run only takes pictures. Then the shortcuts, the trackpad, the edges and the volume keys stay with the
 /// copy of the app the person uses.
 pub fn hands_off() -> bool {
-    const LOOK: [&str; 7] =
-        ["--over-look", "--gallery", "--flow-test", "--shot-test", "--meter-test", "--keys-test", "--today-test"];
+    const LOOK: [&str; 8] = [
+        "--over-look",
+        "--gallery",
+        "--flow-test",
+        "--shot-test",
+        "--meter-test",
+        "--keys-test",
+        "--today-test",
+        "--find-test",
+    ];
     std::env::args().any(|a| LOOK.contains(&a.as_str()))
 }
 
@@ -5638,6 +5646,163 @@ fn today_test(_: &tauri::AppHandle) -> bool {
     false
 }
 
+/// `--find-test <result.json> <folder>`: searches for files and looks at the disk on the real pages, with a home made up
+/// for it in OL_FIND_HOME. What is moved to the trash goes to OL_TEST_TRASH instead.
+#[cfg(target_os = "macos")]
+fn find_test(app: &tauri::AppHandle) -> bool {
+    let args: Vec<String> = std::env::args().skip_while(|a| a != "--find-test").skip(1).take(2).collect();
+    let [out, dir] = args.as_slice() else { return false };
+    let Some(home) = std::env::var_os("OL_FIND_HOME").map(std::path::PathBuf::from) else { return false };
+    let (app, out, dir) = (app.clone(), out.clone(), dir.clone());
+    crate::slide::LOOK_ONLY.store(true, std::sync::atomic::Ordering::SeqCst);
+    std::thread::spawn(move || {
+        use tauri::Manager;
+        pause(900);
+        let mut t = Today { app: app.clone(), n: 0, rows: Vec::new(), page: "slide", part: "파일 찾기" };
+        let picture = |name: &str| {
+            pause(500);
+            if let Some(id) = ol_platform_macos::probe::window_of(std::process::id().cast_signed()) {
+                let to = format!("{dir}/{name}.png");
+                let _ = std::process::Command::new("/usr/sbin/screencapture")
+                    .args(["-x", "-o", "-l", &id.to_string(), &to])
+                    .status();
+            }
+        };
+        let field = ".palette input";
+        t.run("modules.set", json!({ "id": "system", "enabled": true }));
+        t.run("find.set", json!({ "on": false }));
+        t.run("palette.toggle", json!({}));
+        pause(700);
+        t.js("localStorage.setItem('palette.look', 'list')");
+        t.type_in(field, "보고");
+        let asks = t.shows("내 파일도 이름으로 찾기");
+        t.check("꺼져 있으면 먼저 묻기", asks && !t.shows_now("보고서"), Value::Null);
+        t.act("T.click('내 파일도 이름으로 찾기', '[role=option]')", "내 파일도 찾기");
+        let found = t.shows("보고서 최종.hwp");
+        t.check("켜자마자 이름으로 찾기", found, t.js("T.text('.list')"));
+        picture("찾기-목록");
+        t.type_in(field, "ㅇㄷㄱㅇ");
+        let found = t.shows("임대 계약서.pdf");
+        t.check("초성으로 찾기", found, Value::Null);
+        t.act("T.click('파일', '.seg [role=radio]')", "파일 보기");
+        t.type_in(field, "여행 jpg");
+        let found = t.shows("바다.jpg") && !t.shows_now("산책.jpg");
+        t.check("폴더 이름을 함께 써서 좁히기", found, t.js("T.text('.list')"));
+        t.type_in(field, "jpg");
+        t.shows("산책.jpg");
+        picture("찾기-파일");
+        // Something happens on the disk while the search is open.
+        let fresh = home.join("Documents/방금 만든 문서.txt");
+        let _ = std::fs::write(&fresh, "x");
+        let start = std::time::Instant::now();
+        let mut seen = false;
+        while !seen && start.elapsed() < Duration::from_secs(8) {
+            t.type_in(field, "방금");
+            pause(250);
+            seen = t.shows_now("방금 만든 문서.txt");
+            t.type_in(field, "방금 만");
+            pause(250);
+        }
+        t.check("새 파일이 바로 나오기", seen, json!(format!("{:?}", start.elapsed())));
+        let _ = std::fs::remove_file(&fresh);
+        t.type_in(field, "방금");
+        let gone = t.hides("방금 만든 문서.txt");
+        t.check("없어진 파일은 빼기", gone, Value::Null);
+        t.type_in(field, "zzzz없는이름");
+        let none = t.shows("검색 결과가 없습니다");
+        t.check("없는 이름", none, Value::Null);
+        t.run("palette.toggle", json!({}));
+        let find = app.state::<Arc<crate::find::Find>>().inner().clone();
+        t.check("검색하는 동안 이름을 들고 있기", find.awake(), Value::Null);
+
+        t.part = "저장 공간";
+        t.page = "main";
+        t.run("surface.show", json!({ "page": "storage" }));
+        t.shows("디스크 전체");
+        pause(700);
+        picture("공간-처음");
+        t.at(".content .group .row:nth-child(2) button");
+        let read = t.shows("동영상");
+        t.check("내 폴더 재기", read, t.js("T.text('.split ul')"));
+        picture("공간-지도");
+        let before = t.js("T.text('.core strong')");
+        t.act("T.click('동영상', '.name')", "동영상");
+        let inside = t.shows("긴 영상.mov");
+        t.check("폴더 안으로 들어가기", inside, t.js("T.text('nav[aria-label=위치]')"));
+        picture("공간-안");
+        t.at(".core");
+        let out_again = t.shows("다운로드");
+        t.check("가운데를 눌러 위로", out_again, Value::Null);
+        let locked = t.js("[...document.querySelectorAll('.split li')].filter((l) => l.innerText.includes('문서')).every((l) => l.querySelector('input').disabled)");
+        t.check("홈의 기본 폴더는 고를 수 없음", locked == true, locked);
+        t.act("T.click('정리할 만한 파일', '[role=radio]')", "정리할 만한 파일");
+        let shown = t.shows("다시 만들어지는 파일") && t.shows("설치 파일");
+        t.check("정리할 만한 파일 보기", shown, Value::Null);
+        t.act("T.click('다시 만들어지는 파일 모두 선택')", "모두 선택");
+        picture("공간-정리");
+        t.click("휴지통으로 옮기기");
+        let modules = home.join("작업/웹/node_modules");
+        t.check("한 번 눌러서는 옮기지 않기", modules.is_dir(), Value::Null);
+        t.click("한 번 더 누르면 옮깁니다");
+        let moved = t.until(|_| !modules.exists());
+        let trash = std::env::var_os("OL_TEST_TRASH").map(std::path::PathBuf::from).unwrap_or_default();
+        t.check(
+            "고른 것만 휴지통으로",
+            moved && trash.join("node_modules").is_dir() && home.join("Downloads/설치.dmg").is_file(),
+            Value::Null,
+        );
+        t.act("T.click('중복 파일', '[role=radio]')", "중복 파일");
+        t.at(".content .btn.strong");
+        let shown = t.shows("겹치는 용량");
+        t.check(
+            "내용이 같은 파일 찾기",
+            shown && t.js("T.count('.twins')") == 1 && t.js("T.count('.twins label')") == 3,
+            t.js("T.text('.content')"),
+        );
+        t.click("하나씩만 남기기");
+        let lasts = t.js("T.count('.twins input:disabled')");
+        t.check("마지막 하나는 고를 수 없음", lasts == 1, lasts);
+        picture("공간-중복");
+        // One of them changes after it was compared.
+        let (down, desk, kept) = (
+            home.join("Downloads/긴 영상 (1).mov"),
+            home.join("Desktop/긴 영상 복사본.mov"),
+            home.join("Movies/긴 영상.mov"),
+        );
+        let _ = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&desk)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, b"changed"));
+        t.click("휴지통으로 옮기기");
+        t.click("한 번 더 누르면 옮깁니다");
+        let moved = t.until(|_| !down.exists());
+        pause(400);
+        t.check(
+            "같은 것만 옮기고 바뀐 것과 원본은 남기기",
+            moved && desk.is_file() && kept.is_file(),
+            json!([down.exists(), desk.exists(), kept.exists()]),
+        );
+        t.act("T.click('전체 보기', '[role=radio]')", "전체 보기");
+        let after = t.js("T.text('.core strong')");
+        t.check("옮긴 만큼 줄어들기", before != after, json!([before, after]));
+        t.run("surface.hide", json!({}));
+
+        t.part = "가벼움";
+        pause(27_000);
+        t.check("검색이 끝나면 이름을 내려놓기", !find.awake(), Value::Null);
+        t.run("find.set", json!({ "on": false }));
+        let failed = t.rows.iter().filter(|r| r["ok"] != true).count();
+        let text = json!({ "passed": t.rows.len() - failed, "failed": failed, "smallTargets": t.js("T.small()"), "results": t.rows });
+        let _ = std::fs::write(&out, format!("{text:#}\n"));
+        app.exit(0);
+    });
+    true
+}
+#[cfg(not(target_os = "macos"))]
+fn find_test(_: &tauri::AppHandle) -> bool {
+    false
+}
+
 #[cfg(target_os = "macos")]
 struct Today {
     app: tauri::AppHandle,
@@ -5716,6 +5881,9 @@ impl Today {
     fn shows(&mut self, text: &str) -> bool {
         let code = format!("T.has({})", json!(text));
         self.until(|t| t.js(&code) == true)
+    }
+    fn shows_now(&self, text: &str) -> bool {
+        self.js(&format!("T.has({})", json!(text))) == true
     }
     fn hides(&mut self, text: &str) -> bool {
         let code = format!("T.has({})", json!(text));
@@ -6620,6 +6788,7 @@ pub fn start(app: &tauri::AppHandle, os: Arc<dyn PlatformAdapter>) -> bool {
         || pointer_test(app)
         || gallery(app)
         || today_test(app)
+        || find_test(app)
         || dial_test(app)
         || snap_test(app)
         || convert_test(app)

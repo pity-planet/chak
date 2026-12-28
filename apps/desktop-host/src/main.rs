@@ -18,6 +18,7 @@ mod data;
 #[cfg(target_os = "macos")]
 mod drag_snap;
 mod file_commands;
+mod find;
 mod flow;
 mod focus;
 #[cfg(target_os = "macos")]
@@ -136,6 +137,8 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
     handle.manage(Arc::new(flow::Flow::new(&state)));
     handle.manage(Arc::new(atlas::Atlas::new(&state)));
     handle.manage(Arc::new(bureau::Bureau::new(&state)));
+    handle.manage(Arc::new(find::Find::new(handle, &state)));
+    handle.manage(Arc::new(find::Space::new(&state)));
     handle.manage(Arc::new(ai::Ai::new(&state)));
     handle.manage(context::Context::default());
     pager::listen(handle, &state);

@@ -8,7 +8,7 @@ export const PAGE: Record<string, Name> = {
   palette: "sky", drop: "teal", confirm: "steel", challenge: "clay",
   // Only in the settings window; the others have the hue they have in the panel.
   overview: "ink", features: "sky", permissions: "steel", menubar: "teal", panel: "ink", music: "rose", songs: "rose", pad: "violet", edges: "teal", dial: "sun", ring: "coral", hotkeys: "violet", keys: "lilac", search: "sky", files: "teal", shot: "ember",
-  atlas: "dusk", projects: "teal", bureau: "ember", flow: "lime", operator: "coral", usage: "violet", ai: "lilac", remote: "teal", look: "rose", activity: "ink", general: "steel",
+  storage: "sun", atlas: "dusk", projects: "teal", bureau: "ember", flow: "lime", operator: "coral", usage: "violet", ai: "lilac", remote: "teal", look: "rose", activity: "ink", general: "steel",
 };
 export const pageHue = (page: string): Name => PAGE[page] ?? "sky";
 

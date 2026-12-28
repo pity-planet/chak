@@ -181,6 +181,28 @@ impl PlatformAdapter for WinAdapter {
             }
         }
     }
+    fn disk(&self, path: &std::path::Path) -> AppResult<(u64, u64)> {
+        let (mut free, mut total) = (0, 0);
+        // SAFETY: both numbers outlive the call.
+        unsafe {
+            windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+                &windows::core::HSTRING::from(path),
+                Some(&mut free),
+                Some(&mut total),
+                None,
+            )
+        }
+        .map_err(|_| AppError::internal("디스크 크기를 읽지 못했습니다."))?;
+        Ok((total, free))
+    }
+    fn open_trash(&self) -> AppResult<()> {
+        // The Explorer knows it by this name; it is no folder on the disk.
+        std::process::Command::new("explorer.exe")
+            .arg("shell:RecycleBinFolder")
+            .spawn()
+            .map(|_| ())
+            .map_err(|_| AppError::internal("휴지통을 열지 못했습니다."))
+    }
     fn trash(&self, path: &std::path::Path) -> AppResult<()> {
         let path = path.to_owned();
         // The shell wants a single-threaded apartment of its own.

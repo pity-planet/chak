@@ -15,7 +15,7 @@ use tauri_plugin_autostart::ManagerExt;
 static ERASE: AtomicBool = AtomicBool::new(false);
 /// Beginnings of the names of files this app writes into its own folder. Nothing else there is touched.
 const OURS: &[&str] =
-    &["operating-layer.db", "backup-v", "damaged-", "agent.sock", "dock-keeper", "claude-settings.json"];
+    &["operating-layer.db", "backup-v", "damaged-", "agent.sock", "dock-keeper", "claude-settings.json", "file-names"];
 
 pub fn folder(app: &AppHandle, state: &App) -> AppResult<PathBuf> {
     let dir = app.path().app_data_dir().map_err(|_| AppError::internal("데이터 폴더를 찾지 못했습니다."))?;
