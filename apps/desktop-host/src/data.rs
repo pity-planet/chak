@@ -98,6 +98,7 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
             if auto.is_enabled().unwrap_or(false) {
                 auto.disable().map_err(|_| AppError::internal("로그인 시 자동으로 열기를 끄지 못했습니다."))?;
             }
+            h.state::<std::sync::Arc<crate::feeds::Feeds>>().forget()?;
             for account in ["remote-host", "claude-api-key", crate::share::ACCOUNT] {
                 vault().delete(account)?;
             }

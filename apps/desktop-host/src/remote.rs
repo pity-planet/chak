@@ -257,8 +257,11 @@ impl Remote {
         let list = v["schedule"]["events"].as_array().cloned().unwrap_or_default();
         json!(list
             .iter()
-            // What the system's calendar holds stays on this computer.
-            .filter(|e| !e["uid"].as_str().unwrap_or_default().starts_with(crate::agenda::MARK))
+            // What the system's calendar and those from an address hold stays on this computer.
+            .filter(|e| {
+                let uid = e["uid"].as_str().unwrap_or_default();
+                !uid.starts_with(crate::agenda::MARK) && !uid.starts_with(crate::feeds::MARK)
+            })
             .filter(|e| e["day"] == day(0) && e["startUnix"].as_i64().is_none_or(|t| t >= now - 1800))
             .take(4)
             .map(|e| json!({ "title": e["title"], "startUnix": e["startUnix"], "allDay": e["allDay"] }))

@@ -120,6 +120,9 @@ impl PlatformAdapter for WinAdapter {
     fn fetch(&self, url: &str) -> AppResult<Vec<u8>> {
         crate::net::fetch(url)
     }
+    fn fetch_long(&self, url: &str, largest: usize) -> AppResult<Vec<u8>> {
+        crate::net::fetch_long(url, largest)
+    }
     fn post(
         &self,
         url: &str,

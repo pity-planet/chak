@@ -272,6 +272,10 @@ pub trait PlatformAdapter: Send + Sync {
     fn fetch(&self, _url: &str) -> AppResult<Vec<u8>> {
         missing()
     }
+    /// The same for an answer that may be longer, up to a size.
+    fn fetch_long(&self, url: &str, _largest: usize) -> AppResult<Vec<u8>> {
+        self.fetch(url)
+    }
     /// Sends one https request and gives back the status and a small answer. Used only for what the user has agreed to send.
     fn post(
         &self,

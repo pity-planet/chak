@@ -9,7 +9,13 @@ use windows::Win32::Networking::WinHttp::*;
 const LARGEST: usize = 1 << 20;
 
 pub fn fetch(url: &str) -> AppResult<Vec<u8>> {
-    match send(url, None, Duration::from_secs(8))? {
+    fetch_within(url, LARGEST, Duration::from_secs(8))
+}
+pub fn fetch_long(url: &str, largest: usize) -> AppResult<Vec<u8>> {
+    fetch_within(url, largest, Duration::from_secs(20))
+}
+fn fetch_within(url: &str, largest: usize, wait: Duration) -> AppResult<Vec<u8>> {
+    match send(url, None, wait, largest)? {
         (200, body) => Ok(body),
         _ => Err(offline()),
     }
@@ -17,7 +23,7 @@ pub fn fetch(url: &str) -> AppResult<Vec<u8>> {
 /// Headers and body.
 type Payload<'a> = (&'a [(&'a str, &'a str)], &'a [u8]);
 pub fn post(url: &str, headers: &[(&str, &str)], body: &[u8], wait: Duration) -> AppResult<(u16, Vec<u8>)> {
-    send(url, Some((headers, body)), wait)
+    send(url, Some((headers, body)), wait, LARGEST)
 }
 
 fn offline() -> AppError {
@@ -51,7 +57,7 @@ fn parts(url: &str) -> Option<(&str, u16, &str)> {
     (!host.is_empty() && host.chars().all(fine) && path.is_ascii()).then_some((host, port, path))
 }
 
-fn send(url: &str, payload: Option<Payload>, wait: Duration) -> AppResult<(u16, Vec<u8>)> {
+fn send(url: &str, payload: Option<Payload>, wait: Duration, largest: usize) -> AppResult<(u16, Vec<u8>)> {
     if !url.starts_with("https://") {
         return Err(AppError::invalid("https://로 시작하는 주소만 사용할 수 있습니다."));
     }
@@ -111,7 +117,7 @@ fn send(url: &str, payload: Option<Payload>, wait: Duration) -> AppResult<(u16, 
                 return Ok((u16::try_from(status).map_err(|_| offline())?, answer));
             }
             answer.extend_from_slice(&piece[..got as usize]);
-            if answer.len() > LARGEST || std::time::Instant::now() > until {
+            if answer.len() > largest || std::time::Instant::now() > until {
                 return Err(offline());
             }
         }

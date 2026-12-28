@@ -217,7 +217,7 @@ export interface Reminder { id: string; title: string; day: string | null; time:
 export interface TodayState {
   layout: { id: string; size?: CardSize; wide?: boolean }[] | null;
   battery: { percent: number; charging: boolean; plugged: boolean; minutesLeft: number | null } | null;
-  schedule: { calendars: string[]; events: DayEvent[]; unreadable: string[] };
+  schedule: { calendars: string[]; links: { id: string; name: string }[]; events: DayEvent[]; unreadable: string[] };
   agenda: { calendar: Link2Mac; reminders: Link2Mac };
   usage: { apps: { id: string; name: string; seconds: number }[]; total: number; longestBreak: number; hours: number[] } | null;
   usageOn: boolean;
@@ -594,6 +594,8 @@ interface Commands {
   "pager.dismiss": [{ id: number | null }, PagerPage[]];
   "pager.open": [{ id: number }, null];
   "calendar.add": [Record<string, never>, { added: boolean }];
+  "calendar.link": [{ address: string }, { name: string }];
+  "calendar.unlink": [{ id: string }, null];
   "calendar.remove": [{ index: number }, null];
   "guard.set": [TodayState["guard"], TodayState["guard"]];
   "guard.answer": [{ choice: "code"; code: string } | { choice: "anyway" } | { choice: "leave" }, null];

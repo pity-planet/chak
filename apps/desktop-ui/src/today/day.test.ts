@@ -8,7 +8,7 @@ const NOW = new Date(2026, 11, 26, 9, 0, 0);
 const at = (h: number, m = 0, days = 0) => new Date(2026, 11, 26 + days, h, m).getTime() / 1000;
 const day = (days = 0) => dayOf(new Date(2026, 11, 26 + days));
 const event = (title: string, start: number | null, end: number | null, days = 0) => ({ uid: title, title, location: null, startUnix: start, endUnix: end, allDay: start === null, day: day(days), own: true });
-const facts = (change: Record<string, unknown>, events: unknown[] = []) => ({ now: NOW, today: { schedule: { calendars: [], events, unreadable: [] } }, checks: [], reminders: [], alarms: [], alarm: null, timer: null, timerSeconds: 0, ...change }) as unknown as Facts;
+const facts = (change: Record<string, unknown>, events: unknown[] = []) => ({ now: NOW, today: { schedule: { calendars: [], links: [], events, unreadable: [] } }, checks: [], reminders: [], alarms: [], alarm: null, timer: null, timerSeconds: 0, ...change }) as unknown as Facts;
 const alarm = (id: string, time: string, change = {}) => ({ id, time, label: id, weekdays: Array<boolean>(7).fill(false), on: true, updatedAt: "", ...change });
 const check = (title: string, due?: string, done = false) => ({ id: title, title, done, updatedAt: "", ...(due ? { due } : {}) });
 const names = (f: Facts) => dayList(f).map((e) => e.title);

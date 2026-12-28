@@ -25,6 +25,7 @@ mod drag_snap;
 #[cfg(windows)]
 #[path = "edges_win.rs"]
 mod edges;
+mod feeds;
 mod file_commands;
 mod find;
 mod flow;
@@ -139,6 +140,7 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
         handle.manage(bar::Bar::load(&state)?);
     }
     handle.manage(Arc::new(agenda::Connected::new(&state)));
+    handle.manage(Arc::new(feeds::Feeds::new(&state)));
     handle.manage(Arc::new(focus::Focus::new(&state)));
     #[cfg(target_os = "macos")]
     handle.manage(Arc::new(over::Over::new(&state)));

@@ -4,6 +4,7 @@
 use crate::agenda::Connected;
 use crate::app::App;
 use crate::commands::{read, write, NoArgs, UI_AND_WORKFLOW};
+use crate::feeds::Feeds;
 use crate::slide;
 use ol_core::platform::Presence;
 use ol_core::{parse_args, AppError, AppResult, CommandSpec, ErrorCode, ModuleId, Router};
@@ -521,7 +522,7 @@ struct Calendar {
     path: PathBuf,
 }
 
-fn schedule(app: &App, connected: &Connected, from: &str, to: &str) -> Value {
+fn schedule(app: &App, connected: &Connected, feeds: &Arc<Feeds>, from: &str, to: &str) -> Value {
     let files: Vec<Calendar> = load(app, CALENDARS);
     let mut events = Vec::new();
     let mut problems = Vec::new();
@@ -537,6 +538,9 @@ fn schedule(app: &App, connected: &Connected, from: &str, to: &str) -> Value {
         Ok(l) => events.extend(l),
         Err(_) => problems.push("맥 캘린더".to_owned()),
     }
+    let (theirs, links, bad) = feeds.events(from, to);
+    events.extend(theirs);
+    problems.extend(bad);
     for (id, body, _) in list(app, "event").unwrap_or_default() {
         let Ok(e) = serde_json::from_value::<Appointment>(body) else { continue };
         if e.day.as_str() < from || e.day.as_str() > to {
@@ -567,7 +571,7 @@ fn schedule(app: &App, connected: &Connected, from: &str, to: &str) -> Value {
             v
         })
         .collect();
-    json!({ "calendars": files.iter().map(|c| &c.name).collect::<Vec<_>>(), "events": events, "unreadable": problems })
+    json!({ "calendars": files.iter().map(|c| &c.name).collect::<Vec<_>>(), "links": links, "events": events, "unreadable": problems })
 }
 
 pub fn register(r: &mut Router, handle: &AppHandle) {
@@ -726,6 +730,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         }
         let f = me(&h);
         let connected = h.state::<Arc<Connected>>().inner().clone();
+        let feeds = h.state::<Arc<Feeds>>().inner().clone();
         let offset = f.app.platform.local_offset(unix());
         let usage = {
             let s = f.state();
@@ -757,7 +762,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         Ok(json!({
             "layout": layout,
             "battery": f.app.platform.battery(),
-            "schedule": schedule(&f.app, &connected, &today, &last),
+            "schedule": schedule(&f.app, &connected, &feeds, &today, &last),
             "agenda": connected.view(),
             "usage": usage,
             "usageOn": s.usage.on,
@@ -863,6 +868,25 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         }
         save(&f.app, CALENDARS, &all)?;
         chosen(&f.app);
+        Ok(Value::Null)
+    });
+
+    // Google Calendar and others, read from the private address they give out.
+    let h = handle.clone();
+    r.register(on(write("calendar.link")), move |ctx, args| {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            address: String,
+        }
+        let v = h.state::<Arc<Feeds>>().link(ctx.request_id, &parse_args::<Args>(args)?.address)?;
+        chosen(&me(&h).app);
+        Ok(v)
+    });
+    let h = handle.clone();
+    r.register(on(write("calendar.unlink")), move |_, args| {
+        h.state::<Arc<Feeds>>().unlink(&parse_args::<ById>(args)?.id)?;
+        chosen(&me(&h).app);
         Ok(Value::Null)
     });
 
