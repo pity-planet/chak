@@ -195,6 +195,9 @@ impl PlatformAdapter for WinAdapter {
         .map_err(|_| AppError::internal("디스크 크기를 읽지 못했습니다."))?;
         Ok((total, free))
     }
+    fn offer_in_menu(&self, places: &[(String, String)]) -> AppResult<()> {
+        crate::sendto::set(places)
+    }
     fn open_trash(&self) -> AppResult<()> {
         // The Explorer knows it by this name; it is no folder on the disk.
         std::process::Command::new("explorer.exe")

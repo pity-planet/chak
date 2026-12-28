@@ -47,6 +47,8 @@ pub mod over;
 #[cfg(windows)]
 pub mod overlay;
 #[cfg(windows)]
+mod sendto;
+#[cfg(windows)]
 pub mod shot;
 
 pub(crate) const BACKGROUND: &str = "Windows에서는 사용할 수 없습니다.";

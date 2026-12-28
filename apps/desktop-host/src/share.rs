@@ -23,6 +23,25 @@ const LOOK: Duration = Duration::from_millis(600);
 const REST: Duration = Duration::from_secs(3);
 const LONGEST_TEXT: usize = 4_000_000;
 
+/// What the entries in the menu of the file manager start this app with: the device, then the files.
+pub const SEND: &str = "--send-to";
+
+/// The device and the files, when the app was started from there. Anything else on the line is not for this.
+pub fn asked_to_send(args: &[String]) -> Option<(String, Vec<PathBuf>)> {
+    let mut rest = args.iter().skip_while(|a| *a != SEND).skip(1);
+    let id = rest.next().filter(|i| i.len() == 8 && i.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let paths: Vec<PathBuf> = rest.map(PathBuf::from).filter(|p| p.is_absolute()).collect();
+    (!paths.is_empty()).then(|| (id.clone(), paths))
+}
+#[test]
+fn only_a_device_and_whole_paths_are_taken() {
+    let line = |a: &[&str]| asked_to_send(&a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+    let file = if cfg!(windows) { r"C:\일\a.txt" } else { "/일/a.txt" };
+    assert_eq!(line(&["app", SEND, "0a1b2c3d", file, "b.txt"]), Some(("0a1b2c3d".into(), vec![file.into()])));
+    assert!(line(&["app", SEND, "0a1b2c3d"]).is_none() && line(&["app", file]).is_none());
+    assert!(line(&["app", SEND, "../x", file]).is_none());
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -95,6 +114,7 @@ impl Shares {
                 s.stop();
             }
             drop(share);
+            self.offer();
             self.changed();
             return Ok(());
         }
@@ -109,6 +129,7 @@ impl Shares {
         *share = Some(s.clone());
         drop(share);
         self.watch(&Arc::downgrade(&s));
+        self.offer();
         self.changed();
         Ok(())
     }
@@ -191,10 +212,33 @@ impl Shares {
             .collect();
         json!({ "running": share.is_some(), "name": self.name(), "peers": peers, "inbox": self.inbox(), "now": status })
     }
+    /// From the menu of the file manager. What goes wrong is said on the page, since nothing else is open.
+    pub fn send_from_outside(&self, id: &str, paths: &[PathBuf]) {
+        if let Err(e) = self.send(id, paths) {
+            eprintln!("send: {}", e.code.as_str());
+            crate::commands::run_in_background(&self.handle, "surface.show", json!({ "page": "share" }));
+        }
+    }
+    /// Keeps the menu of the file manager in step with the devices.
+    fn offer(&self) {
+        if self.app.demo {
+            return;
+        }
+        let all = if self.wanted() { self.peers() } else { Vec::new() };
+        let places: Vec<_> = all.into_iter().map(|p| (p.name, format!("{SEND} {}", p.id))).collect();
+        if let Err(e) = self.app.platform.offer_in_menu(&places) {
+            eprintln!("menu: {}", e.message);
+        }
+    }
     fn store(&self, all: Vec<Peer>) -> AppResult<()> {
         let text = serde_json::to_string(&all).map_err(|_| AppError::internal("기기 목록을 저장하지 못했습니다."))?;
         self.app.store().set_setting(PEERS, &text)?;
-        *lock(&self.peers) = Some(all);
+        let named = |l: &[Peer]| l.iter().map(|p| (p.id.clone(), p.name.clone())).collect::<Vec<_>>();
+        let new = named(&all);
+        let old = lock(&self.peers).replace(all).map(|l| named(&l));
+        if old.as_ref() != Some(&new) {
+            self.offer();
+        }
         Ok(())
     }
     #[cfg(feature = "selftest")]

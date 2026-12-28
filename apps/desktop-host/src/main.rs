@@ -272,6 +272,10 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
             if let Err(e) = shares.refresh() {
                 eprintln!("share failed: {}", e.message);
             }
+            // Started just for this.
+            if let Some((id, paths)) = share::asked_to_send(&std::env::args().collect::<Vec<_>>()) {
+                shares.send_from_outside(&id, &paths);
+            }
         });
     }
     #[cfg(target_os = "macos")]
@@ -328,7 +332,12 @@ fn main() {
     let mut builder = tauri::Builder::default();
     // Demo and test runs have their own data, so they may run beside the copy the user works with.
     if !perf && !demo {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if let Some((id, paths)) = share::asked_to_send(&args) {
+                let shares = app.state::<Arc<share::Shares>>().inner().clone();
+                std::thread::spawn(move || shares.send_from_outside(&id, &paths));
+                return;
+            }
             commands::run_in_background(app, "surface.show", json!({}));
         }));
     }
@@ -348,7 +357,7 @@ fn main() {
                 std::process::exit(1);
             }
             // Started by hand there is something to see at once; at login it stays quietly in the menu bar.
-            if !demo && !perf && !has(AT_LOGIN) {
+            if !demo && !perf && !has(AT_LOGIN) && !has(share::SEND) {
                 commands::run_in_background(app.handle(), "surface.show", json!({}));
             }
             Ok(())

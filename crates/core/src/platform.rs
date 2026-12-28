@@ -310,6 +310,11 @@ pub trait PlatformAdapter: Send + Sync {
     fn sees_whole_disk(&self) -> bool {
         true
     }
+    /// Places files can be sent to from the menu of the file manager: a name, and what this app is started with. Those of
+    /// before that are not among them any more go away.
+    fn offer_in_menu(&self, _places: &[(String, String)]) -> AppResult<()> {
+        Ok(())
+    }
     /// Shows what is in the trash.
     fn open_trash(&self) -> AppResult<()> {
         missing()
