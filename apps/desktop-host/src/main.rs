@@ -17,10 +17,11 @@ mod bar;
 mod bureau;
 mod commands;
 mod context;
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
+#[cfg_attr(windows, allow(dead_code))]
 mod corners;
 mod data;
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 mod drag_snap;
 #[cfg(windows)]
 #[path = "edges_win.rs"]
@@ -31,8 +32,15 @@ mod flow;
 mod focus;
 #[cfg(target_os = "macos")]
 mod gestures;
+#[cfg(windows)]
+#[path = "gestures_win.rs"]
+mod gestures;
 mod hotkeys;
-#[cfg(target_os = "macos")]
+#[cfg(windows)]
+#[path = "hud_win.rs"]
+mod hud;
+#[cfg(any(windows, target_os = "macos"))]
+#[cfg_attr(windows, allow(dead_code))]
 mod media_keys;
 #[cfg(windows)]
 #[path = "menu_win.rs"]
@@ -55,7 +63,7 @@ mod remote;
 #[cfg(windows)]
 #[path = "rim_win.rs"]
 mod rim;
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 mod ring;
 #[cfg(feature = "selftest")]
 mod selftest;
@@ -79,6 +87,12 @@ use tauri::{Emitter, Manager, RunEvent};
 
 /// Given by the system when it starts the app at login.
 const AT_LOGIN: &str = "--at-login";
+
+/// What the system offers. Both have the same names for what the app does on either.
+#[cfg(target_os = "macos")]
+use ol_platform_macos as native;
+#[cfg(windows)]
+use ol_platform_windows as native;
 
 #[cfg(target_os = "macos")]
 fn platform() -> Arc<dyn PlatformAdapter> {
@@ -310,6 +324,21 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
             }
         });
     }
+    #[cfg(windows)]
+    {
+        hud::listen(handle);
+        media_keys::listen(handle);
+        ring::refresh(handle);
+        let app = handle.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = media_keys::refresh(&app) {
+                eprintln!("volume keys failed: {}", e.message);
+            }
+            // Its page takes a moment, and nothing at the start waits for it.
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            hud::prepare(&app);
+        });
+    }
     #[cfg(target_os = "macos")]
     {
         // Reading the Dock and restarting it wait on other processes.
@@ -354,7 +383,7 @@ fn main() {
     }
     // The same for the helper that gives the taskbar back.
     #[cfg(windows)]
-    if ol_platform_windows::veil::guard() {
+    if ol_platform_windows::veil::guard() || ol_platform_windows::drag::guard() {
         return;
     }
     // The helper that gives the system Dock back never becomes an app.
@@ -421,6 +450,8 @@ fn main() {
                 #[cfg(windows)]
                 {
                     bar::stop(handle);
+                    let _ = drag_snap::refresh(handle, false);
+                    native::hold::stop();
                     ol_platform_windows::veil::stop();
                 }
                 #[cfg(windows)]

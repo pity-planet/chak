@@ -126,7 +126,7 @@ extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         let (take, switch) = c.next(up, with);
         CAPS.set(c);
         if switch {
-            send(&[(VK_HANGUL, false), (VK_HANGUL, true)]);
+            crate::later::run(|| send(&[(VK_HANGUL, false), (VK_HANGUL, true)]));
         }
         return if take { LRESULT(1) } else { pass() };
     }
@@ -141,8 +141,8 @@ extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         Do::Pass => return pass(),
         Do::Swallow => {}
         // Alt comes first: the Windows key let go by itself would open Start.
-        Do::Hold => send(&[(VK_LMENU, false), (VK_LSHIFT, true), (VK_LWIN, true)]),
-        Do::Let => send(&[(VK_LMENU, true)]),
+        Do::Hold => crate::later::run(|| send(&[(VK_LMENU, false), (VK_LSHIFT, true), (VK_LWIN, true)])),
+        Do::Let => crate::later::run(|| send(&[(VK_LMENU, true)])),
     }
     LRESULT(1)
 }

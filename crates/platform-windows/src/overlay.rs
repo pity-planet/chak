@@ -226,9 +226,9 @@ pub(crate) fn display() -> AppResult<Display> {
         crate::displays::info(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST)).ok_or_else(fail)
     }
 }
-static SERIAL: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+static SERIAL: AtomicU64 = AtomicU64::new(0);
 pub fn quiet() {
-    SERIAL[2].fetch_add(1, Ordering::SeqCst);
+    SERIAL.fetch_add(1, Ordering::SeqCst);
 }
 pub fn alarm(
     text: String,
@@ -244,7 +244,6 @@ pub fn alarm(
         return Err(fail());
     }
     spawn(
-        2,
         Duration::from_secs_f64(seconds.clamp(1., 3600.)),
         move || {
             let mut windows = vec![popup(r, 1 | 0x80, 245, true, &text)?];
@@ -259,33 +258,12 @@ pub fn alarm(
         Some(Box::new(answer)),
     )
 }
-pub(crate) fn meter(id: Option<&str>, level: f64) -> AppResult<()> {
-    let d = match id {
-        Some(id) => crate::displays::list()?.into_iter().find(|d| d.id == id).ok_or_else(fail)?,
-        None => display()?,
-    };
-    let r = crate::logic::meter(d.work_area, d.scale, id.is_some());
-    spawn(
-        usize::from(id.is_some()),
-        Duration::from_millis(900),
-        move || {
-            let mut panels = vec![popup(r, 4, 185, true, "")?];
-            let h = (r.h * level.clamp(0., 1.)).round();
-            if h >= 1. {
-                panels.push(popup(Rect { y: r.y + r.h - h, h, ..r }, 6, 245, true, "")?);
-            }
-            Ok(panels)
-        },
-        None,
-    )
-}
 fn spawn(
-    index: usize,
     hold: Duration,
     make: impl FnOnce() -> AppResult<Vec<Popup>> + Send + 'static,
     answer: Option<Box<dyn Fn(usize) + Send>>,
 ) -> AppResult<()> {
-    let serial = &SERIAL[index];
+    let serial = &SERIAL;
     let token = serial.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::Builder::new()

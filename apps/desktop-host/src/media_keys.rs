@@ -2,13 +2,13 @@
 //! long as the app runs, unless the user turns it off.
 
 use crate::app::App;
+use crate::native::hud;
+use crate::native::keys_media::{self, Key, Press};
+use crate::native::{brightness, on_main};
 use crate::slide::{self, Slide};
 use ol_core::platform::Audio;
 use ol_core::window::{Display, Edge};
 use ol_core::{AppError, AppResult, ErrorCode, ModuleId};
-use ol_platform_macos::hud;
-use ol_platform_macos::keys_media::{self, Key, Press};
-use ol_platform_macos::{brightness, on_main};
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
@@ -38,7 +38,8 @@ fn look(state: &App) {
     let audio = state.platform.audio().ok();
     LOUD.store(audio.as_ref().is_some_and(|a| a.level.is_some()), Ordering::Relaxed);
     SILENT.store(audio.is_some_and(|a| a.muted.is_some()), Ordering::Relaxed);
-    let light = state.platform.brightness().unwrap_or_default();
+    // Windows tells nobody of those keys, and asking a display takes it a while.
+    let light = if cfg!(windows) { Vec::new() } else { state.platform.brightness().unwrap_or_default() };
     BRIGHT.store(light.iter().any(|b| b.level.is_some() && brightness::is_direct(&b.display_id)), Ordering::Relaxed);
 }
 

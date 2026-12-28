@@ -182,13 +182,13 @@ impl Shares {
     }
 
     fn sign(&self, icon: &'static str, n: Option<u32>) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         crate::media_keys::sign(&self.handle, icon, n);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         let _ = (icon, n);
     }
     /// For the ring under the pointer, which is only on the Mac.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn linked(&self) -> Vec<Value> {
         let Some(s) = lock(&self.share).clone() else { return Vec::new() };
         let linked = s.status().linked;

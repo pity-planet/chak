@@ -787,6 +787,17 @@ fn picture(p: &Path, small: bool) -> AppResult<Vec<u8>> {
     image.write_to(&mut buf, image::ImageFormat::Png).map_err(|_| bad())?;
     Ok(buf.into_inner())
 }
+/// Puts files on the tile that holds some for later.
+pub fn hold_files(h: &AppHandle, paths: &[PathBuf]) {
+    let bar = h.state::<Bar>();
+    let count = {
+        let mut tray = held(&bar.tray);
+        let new: Vec<_> = paths.iter().filter(|p| !tray.files.contains(p)).cloned().collect();
+        tray.files.extend(new);
+        tray.files.len()
+    };
+    h.state::<Arc<App>>().bus.publish("tray.changed", None, json!(count));
+}
 fn register_tray(r: &mut Router, handle: &AppHandle, on: impl Fn(ol_core::CommandSpec) -> ol_core::CommandSpec) {
     use base64::Engine;
     let h = handle.clone();

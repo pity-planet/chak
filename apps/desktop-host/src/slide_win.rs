@@ -246,7 +246,8 @@ pub fn show(
     // One that is just going turns around.
     LEAVING.store(false, Ordering::SeqCst);
     let mut whole = false;
-    if up.kind.free() && !seen && !reduce {
+    // What is under a held button has to be there at once, and spreads from its own middle.
+    if up.kind.free() && place != Place::Pointer && !seen && !reduce {
         COMING.store(true, Ordering::SeqCst);
         *held(&UP) = Some(up.clone());
         whole = air::come(app, &way(app, &up));

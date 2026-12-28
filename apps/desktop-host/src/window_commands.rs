@@ -5,7 +5,7 @@ use crate::commands::{read, write, NoArgs, ANYWHERE, UI_AND_HOTKEY, UI_AND_REMOT
 use crate::slide::{self, Mode, Slide};
 use base64::Engine;
 use ol_core::window::{Edge, Preset};
-use ol_core::{parse_args, AppError, AppResult, CommandSpec, ModuleId, Router};
+use ol_core::{parse_args, AppError, CommandSpec, ModuleId, Router};
 use ol_window::{FoldMode, WindowService};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -37,17 +37,6 @@ struct Id {
 #[serde(deny_unknown_fields)]
 struct SlotId {
     slot: u32,
-}
-
-/// Settings of the panel that only macOS can carry out, by the names the page has for them.
-const MAC_ONLY: [&str; 6] = ["overFullscreen", "cornerDial", "edgeCalls", "allDisplays", "keyDisplay", "dragSnap"];
-
-/// Elsewhere they are refused before anything is stored, so that no setting only looks as if it did something.
-fn can_be_set(args: &Value, mac: bool) -> AppResult<()> {
-    if !mac && MAC_ONLY.iter().any(|name| args.get(name).is_some_and(|v| !v.is_null())) {
-        return Err(AppError::unsupported("이 설정은 macOS에서만 사용할 수 있습니다."));
-    }
-    Ok(())
 }
 
 /// Windows an interrupted run left behind can only be put back once their app shows them again.
@@ -359,14 +348,6 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
             all_displays: Option<bool>,
         }
         #[cfg(windows)]
-        let can_be_set = |args: &Value, mac| {
-            let mut other = args.clone();
-            if let Some(map) = other.as_object_mut() {
-                map.remove("edgeCalls");
-            }
-            can_be_set(&other, mac)
-        };
-        can_be_set(&args, cfg!(target_os = "macos"))?;
         let a: Args = parse_args(args)?;
         if a.width.is_some_and(|w| !(slide::WIDTH.0..=slide::WIDTH.1).contains(&w)) {
             return Err(AppError::invalid("패널 너비는 320~640 사이로 정하세요."));
@@ -397,29 +378,8 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
             p.all_displays = a.all_displays.unwrap_or(p.all_displays);
         })?;
         slide::refresh(&h)?;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         crate::media_keys::refresh(&h)?;
         Ok(json!(prefs))
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ol_core::ErrorCode;
-
-    #[test]
-    fn what_only_macos_can_do_is_refused_elsewhere() {
-        let known = json!(slide::Prefs::default());
-        for name in MAC_ONLY {
-            assert!(!known[name].is_null(), "{name} is a setting of the panel");
-            for on in [true, false] {
-                let args = json!({ "edgeTrigger": true, name: on });
-                assert_eq!(can_be_set(&args, false).unwrap_err().code, ErrorCode::Unsupported);
-                assert!(can_be_set(&args, true).is_ok());
-            }
-        }
-        let rest = json!({ "edge": "left", "edgeTrigger": true, "edgeOpensSlider": true, "cornerDial": null });
-        assert!(can_be_set(&rest, false).is_ok());
-    }
 }

@@ -293,7 +293,7 @@ fn on(spec: CommandSpec) -> CommandSpec {
 }
 
 /// Files from elsewhere in the app, held for the next tool.
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn hold(app: &AppHandle, paths: &[PathBuf]) {
     app.state::<Arc<Files>>().take(paths);
 }

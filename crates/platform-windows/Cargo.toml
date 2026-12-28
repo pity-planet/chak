@@ -17,9 +17,11 @@ ol-core.workspace = true
 image = { version = "0.25.10", default-features = false, features = ["png", "bmp"] }
 # The same one `windows` is built on; its macro for our own COM objects asks for it by name.
 windows-core = "0.101.0"
+# Comes with `windows` as well; asked for by name to hand a list of our own to the system.
+windows-collections = "0.101.0"
 windows = { version = "0.101.0", features = [
   "Win32_Foundation", "Win32_System_Time", "Win32_System_Diagnostics_Debug",
-  "Win32_System_WinRT", "Foundation", "UI", "Data_Pdf", "Graphics_Imaging", "Storage_Streams",
+  "Win32_System_WinRT", "ApplicationModel_DataTransfer", "Foundation", "Foundation_Collections", "Storage", "UI", "Data_Pdf", "Graphics_Imaging", "Storage_Streams",
   "Media_Control", "Media_Playback", "Storage_Search", "Media_Core", "Media_MediaProperties", "Media_Transcoding",
   "Win32_Media_Audio_Endpoints",
   "Win32_Devices_Display",

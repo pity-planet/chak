@@ -363,15 +363,17 @@ pub fn set_canvas(size: (f64, f64)) {
 }
 /// Where the ring under the pointer stands.
 static POINTER: Mutex<Rect> = Mutex::new(Rect::new(0.0, 0.0, RING, RING));
-/// Puts it around a point, as far as the screen allows. Answers its middle.
-#[cfg(target_os = "macos")]
-pub fn set_pointer(app: &AppHandle, x: f64, y: f64) -> AppResult<(f64, f64)> {
+/// Puts it around a point, as far as the screen allows. Answers its middle, and how many of these units one point is.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn set_pointer(app: &AppHandle, x: f64, y: f64) -> AppResult<((f64, f64), f64)> {
     let displays = app.state::<Arc<App>>().platform.list_displays()?;
-    let at = Rect::new(x - RING / 2.0, y - RING / 2.0, RING, RING);
-    let d = display_for(&Rect::new(x, y, 1.0, 1.0), &displays).map_or(at, |d| d.work_area);
-    let r = at.clamped_to(&d);
+    let d = display_for(&Rect::new(x, y, 1.0, 1.0), &displays);
+    let k = if cfg!(target_os = "macos") { 1.0 } else { d.map_or(1.0, |d| d.scale) };
+    let size = RING * k;
+    let at = Rect::new(x - size / 2.0, y - size / 2.0, size, size);
+    let r = at.clamped_to(&d.map_or(at, |d| d.work_area));
     *POINTER.lock().unwrap_or_else(PoisonError::into_inner) = r;
-    Ok((r.x + RING / 2.0, r.y + RING / 2.0))
+    Ok(((r.x + size / 2.0, r.y + size / 2.0), k))
 }
 static TILE: Mutex<Option<Tile>> = Mutex::new(None);
 /// Its place, the size of the card, the upper edge of the Dock, and where the card begins.
@@ -684,7 +686,7 @@ pub fn show(app: &AppHandle, page: Option<&str>, take_keyboard: bool) -> AppResu
         return Err(AppError::new(ErrorCode::PermissionDenied, "화면이 잠겨 있습니다."));
     }
     let slide = app.state::<Slide>();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     if take_keyboard
         && !slide.prefs().over_fullscreen
         && app.state::<Arc<App>>().platform.foreground_window().ok().flatten().is_some_and(|w| w.fullscreen)
@@ -927,7 +929,7 @@ pub fn refresh_edges(app: &AppHandle) -> AppResult<()> {
     )?;
     let dial = live && p.corner_dial && state.is_enabled(ol_core::ModuleId::System);
     surface::corner(app, if dial { at(&[p.edge]) } else { Vec::new() }, &p)?;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     crate::drag_snap::refresh(app, p.drag_snap && state.is_enabled(ol_core::ModuleId::Window) && !state.is_paused())?;
     Ok(())
 }
@@ -973,7 +975,7 @@ pub fn stop(app: &AppHandle) {
         &Prefs::default(),
     );
     let _ = surface::corner(app, Vec::new(), &Prefs::default());
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     let _ = crate::drag_snap::refresh(app, false);
 }
 

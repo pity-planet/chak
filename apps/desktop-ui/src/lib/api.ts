@@ -12,6 +12,8 @@ export interface Capability {
 /** Windows only. The bulge at an edge; `share` is how much of the push is done, null when it goes. */
 export interface NubState { turn: number; side: "left" | "right" | "top"; share: number | null; reduce: boolean }
 /** Windows only. The form a Slide Over card hangs in; `card` is where the window lies in it, all in points. */
+/** A level, or a picture with perhaps a number, at a side of the screen. */
+export interface HudSign { turn: number; side: "left" | "right"; reduce: boolean; level?: number; end?: boolean; icon?: string; number?: number | null }
 /** A line of a menu; one without an id is a rule. */
 export interface MenuLine { id: string; text: string; checked?: boolean; off: boolean; sub: MenuLine[] }
 export interface MenuFlow { turn: number; way: "lay" | "open" | "gone"; lines: MenuLine[]; main?: [number, number]; sub?: [number, number] | null; reduce: boolean }
@@ -795,6 +797,7 @@ interface Commands {
   "edge.nub": [Record<string, never>, NubState | null];
   "keys.special": [Record<string, never>, SpecialKeys];
   "keys.set_special": [Partial<SpecialKeys>, SpecialKeys];
+  "hud.now": [Record<string, never>, HudSign | null];
   "menu.flow": [Record<string, never>, MenuFlow | null];
   "menu.size": [{ turn: number; size: { w: number; h: number; sub: readonly [number, number, number] | null } }, null];
   "menu.pick": [{ turn: number; id: string | null }, null];

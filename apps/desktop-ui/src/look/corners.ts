@@ -33,7 +33,7 @@ const DEEDS: readonly (readonly [string, string, Pic, string])[] = [
   ["timer_10", "타이머 10분", "timer", "도구"],
   ["timer_25", "타이머 25분", "timer", "도구"],
   ["palette", "검색", "search", "도구"],
-  ["spotlight", "Spotlight", "search", "도구"],
+  ["spotlight", typeof navigator === "undefined" || navigator.userAgent.includes("Mac") ? "Spotlight" : "Windows 검색", "search", "도구"],
   ["panel", "옆 패널 열기", "beside", "도구"],
   ["drop", "파일 변환", "drop", "도구"],
   ["dial", "다이얼", "ring", "도구"],

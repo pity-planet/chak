@@ -29,6 +29,8 @@
     const paint = follow(["motion", "contrast"]);
     const ask = () => void call("edge.nub", {}).then(take, () => {});
     const end = subscribe(({ type, payload }) => { if (type === "edge.nub") take(payload as NubState); }, ask);
+    // The first touch may have come before the page was there.
+    void end.then(ask);
     return () => { paint(); cancelAnimationFrame(frame); void end.then((f) => f()); };
   });
 </script>

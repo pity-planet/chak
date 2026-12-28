@@ -1,8 +1,8 @@
 use crate::app::App;
 use crate::commands::{read, run_quietly, write, NoArgs};
+use crate::native::actions::{self, View};
+use crate::native::keys_media::Key;
 use ol_core::{parse_args, AppError, AppResult, CommandSpec, ErrorCode, ModuleId, Router};
-use ol_platform_macos::actions::{self, View};
-use ol_platform_macos::keys_media::Key;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

@@ -306,17 +306,8 @@ pub fn selection(a: (i32, i32), b: (i32, i32)) -> Option<Rect> {
     adjust(r, r, r).map(|_| r)
 }
 
-pub fn meter(area: Rect, scale: f64, left: bool) -> Rect {
-    let w = (12. * scale).round();
-    let h = (176. * scale).round().min(area.h);
-    Rect::new(if left { area.x + 2. * w } else { area.x + area.w - 3. * w }, area.y + (area.h - h) / 2., w, h)
-}
-
 #[test]
-fn mixed_dpi_and_reverse_drag() {
-    let area = Rect::new(-1920., -200., 1920., 1080.);
-    assert_eq!(meter(area, 1.5, true).x, -1884.);
-    assert_eq!(meter(area, 2., false).x, -72.);
+fn reverse_drag() {
     assert_eq!(selection((20, 30), (-100, -50)), Some(Rect::new(-100., -50., 120., 80.)));
     assert!(selection((1, 1), (1, 10)).is_none());
 }

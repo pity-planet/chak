@@ -18,7 +18,7 @@ pub mod backdrop;
 #[cfg(windows)]
 mod backspace;
 #[cfg(windows)]
-mod brightness;
+pub mod brightness;
 #[cfg(windows)]
 pub mod clipboard;
 #[cfg(windows)]
@@ -56,9 +56,20 @@ pub mod copilot;
 #[cfg(windows)]
 pub mod dock;
 #[cfg(windows)]
+pub mod drag;
+#[cfg(windows)]
 mod events;
 #[cfg(windows)]
+pub mod hold;
+#[cfg(windows)]
+pub mod hud;
+#[cfg(windows)]
+pub mod keys_media;
+#[cfg(windows)]
+mod later;
+#[cfg(windows)]
 mod load;
+#[cfg(windows)]
 mod names;
 #[cfg(windows)]
 mod net;
@@ -70,6 +81,8 @@ pub mod push;
 #[cfg(windows)]
 mod sendto;
 #[cfg(windows)]
+mod share;
+#[cfg(windows)]
 pub mod shot;
 #[cfg(windows)]
 pub mod taskbar;
@@ -79,10 +92,16 @@ pub mod tint;
 #[cfg(windows)]
 pub mod veil;
 
+/// Stands where the Mac asks for its main thread. Nothing here needs one, so what both systems share runs where it is.
+#[derive(Debug, Clone, Copy)]
+pub struct Main;
+#[allow(clippy::unnecessary_wraps)]
+pub fn on_main<R>(f: impl FnOnce(Main) -> R) -> ol_core::AppResult<R> {
+    Ok(f(Main))
+}
+
 pub(crate) const BACKGROUND: &str = "Windows에서는 사용할 수 없습니다.";
 pub(crate) const PATH: &str = "실행 파일은 여기서 바로 열지 않습니다. 파일 탐색기에서 여세요.";
-pub(crate) const RING: &str =
-    "마우스 포인터 옆에 열리는 링은 아직 Windows에서 사용할 수 없습니다. F1을 누르면 검색에서 같은 일을 고를 수 있습니다.";
 /// Why this command does nothing here.
 pub fn unavailable(command: &str) -> Option<&'static str> {
     UNAVAILABLE.iter().find(|(.., names)| names.contains(&command)).map(|(_, _, reason, _)| *reason)
@@ -100,13 +119,6 @@ pub const UNAVAILABLE: &[(&str, &str, &str, &[&str])] = &[
         "트랙패드 제스처는 아직 Windows에서 사용할 수 없습니다.",
         &["gestures.get", "gestures.set"],
     ),
-    (
-        "corners",
-        "화면 모서리에서 열기",
-        "Windows에서는 화면 가장자리에서만 열 수 있습니다.",
-        &["corners.get", "corners.set", "corners.try", "today.wish"],
-    ),
-    ("ring", "링 메뉴", RING, &["ring.get", "ring.set", "ring.open", "ring.run"]),
     ("pip", "화면 속 화면", "Windows에서는 사용할 수 없습니다.", &["pip.get", "pip.set", "pip.drag"]),
     (
         "system_heat",
@@ -116,10 +128,18 @@ pub const UNAVAILABLE: &[(&str, &str, &str, &[&str])] = &[
     ),
     ("spend_dot", "AI 사용량 화면 표시", "AI 사용량 화면 표시는 아직 Windows에서 사용할 수 없습니다.", &[]),
     ("agent_parents", "AI 작업을 실행한 앱 확인", "Windows에서는 어느 앱의 작업인지 확인할 수 없습니다.", &[]),
-    ("display_edges", "모든 화면의 가장자리", "Windows에서는 주 화면의 가장자리만 사용할 수 있습니다.", &[]),
-    ("over_fullscreen", "전체 화면 앱 위에 표시", "전체 화면 게임 같은 앱 위에는 표시할 수 없습니다.", &[]),
-    ("drag_snap", "창을 화면 끝으로 끌어 크기 맞추기", "Windows의 창 맞춤 기능을 사용하세요.", &[]),
-    ("media_keys", "음량·밝기 키를 누르면 슬라이더 표시", "Windows에서는 기본 표시가 나타납니다.", &[]),
+    (
+        "over_fullscreen",
+        "전체 화면 게임 위에 표시",
+        "화면을 혼자 쓰는 전체 화면 게임 위에는 표시할 수 없습니다. 테두리 없는 전체 화면에서는 보입니다.",
+        &[],
+    ),
+    (
+        "brightness_keys",
+        "밝기 키를 누르면 슬라이더 표시",
+        "밝기 키는 Windows가 앱에 알려 주지 않아 기본 표시가 나타납니다.",
+        &[],
+    ),
 ];
 
 #[test]

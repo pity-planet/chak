@@ -348,20 +348,10 @@ impl PlatformAdapter for WinAdapter {
     fn set_volume(&self, v: f64) -> AppResult<Audio> {
         let audio = crate::sound::access(Some(v), None)?;
         // The panel shows it already.
-        if let Some(level) = audio.level {
-            if crate::overlay::meter(None, if audio.muted == Some(true) { 0. } else { level }).is_err() {
-                eprintln!("음량 막대 표시 실패");
-            }
-        }
         Ok(audio)
     }
     fn set_muted(&self, m: bool) -> AppResult<Audio> {
         let audio = crate::sound::access(None, Some(m))?;
-        if let Some(level) = audio.level {
-            if crate::overlay::meter(None, if audio.muted == Some(true) { 0. } else { level }).is_err() {
-                eprintln!("음량 막대 표시 실패");
-            }
-        }
         Ok(audio)
     }
     fn brightness(&self) -> AppResult<Vec<Brightness>> {
@@ -373,9 +363,6 @@ impl PlatformAdapter for WinAdapter {
             .find(|d| d.display_id == id)
             .and_then(|d| d.level)
             .ok_or_else(|| AppError::unsupported("화면 밝기를 조절하지 못했습니다."))?;
-        if crate::overlay::meter(Some(id), actual).is_err() {
-            eprintln!("밝기 막대 표시 실패");
-        }
         Ok(actual)
     }
     fn selection(&self) -> AppResult<Selected> {

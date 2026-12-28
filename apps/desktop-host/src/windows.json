@@ -467,6 +467,10 @@
     "rim.open",
     "settings.get"
   ],
+  "hud": [
+    "hud.now",
+    "settings.get"
+  ],
   "menu": [
     "menu.flow",
     "menu.pick",

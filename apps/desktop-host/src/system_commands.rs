@@ -245,9 +245,6 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
         h.state::<Picked>().set(picked);
         Ok(json!({ "visible": slide::toggle(&h, Some("palette"))? }))
     };
-    // Without the ring under the pointer, the search offers what can be done with the selection.
-    #[cfg(windows)]
-    r.register(CommandSpec { sources: UI_AND_HOTKEY, ..system(write("ring.help")) }, palette.clone());
     r.register(CommandSpec { sources: UI_AND_HOTKEY, ..system(write("palette.toggle")) }, palette);
     let h = handle.clone();
     r.register(CommandSpec { sources: UI_AND_HOTKEY, ..system(write("quick.toggle")) }, move |_, args| {

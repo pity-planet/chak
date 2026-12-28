@@ -8,7 +8,7 @@
   import Ring, { sliceAt, type Slice } from "./look/Ring.svelte";
 
   const FILES: Slice[] = [
-    { id: "airdrop", label: "AirDrop", pic: "air" },
+    { id: "airdrop", label: navigator.userAgent.includes("Mac") ? "AirDrop" : "공유", pic: "air" },
     { id: "convert", label: "변환", pic: "drop" },
     { id: "zip", label: "ZIP", pic: "stack" },
     { id: "keep", label: "Dock에 담기", pic: "dock" },

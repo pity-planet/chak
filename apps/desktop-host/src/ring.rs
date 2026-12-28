@@ -5,10 +5,10 @@
 use crate::app::App;
 use crate::commands::{read, run_quietly, write, NoArgs, UI_AND_HOTKEY};
 use crate::corners::{self, Action};
+use crate::native::hold::{self, Held};
 use crate::slide;
 use ol_core::platform::Selected;
 use ol_core::{parse_args, AppError, AppResult, CommandSpec, ErrorCode, ModuleId, Router};
-use ol_platform_macos::hold::{self, Held};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -42,6 +42,8 @@ struct Now {
     /// Where the button went down, and the middle of the ring.
     at: (f64, f64),
     middle: (f64, f64),
+    /// How many of the places above are one point of the page.
+    scale: f64,
 }
 static NOW: Mutex<Option<Now>> = Mutex::new(None);
 fn now() -> std::sync::MutexGuard<'static, Option<Now>> {
@@ -79,8 +81,8 @@ fn pointer(app: &AppHandle) -> AppResult<(f64, f64)> {
         .ok_or_else(|| AppError::new(ErrorCode::NotFound, "포인터의 위치를 찾지 못했습니다."))
 }
 fn show(app: &AppHandle, about: Selected, x: f64, y: f64) -> AppResult<()> {
-    let middle = slide::set_pointer(app, x, y)?;
-    *now() = Some(Now { about, at: (x, y), middle });
+    let (middle, scale) = slide::set_pointer(app, x, y)?;
+    *now() = Some(Now { about, at: (x, y), middle, scale });
     // The one that is up may be about something else.
     app.state::<Arc<App>>().bus.publish("ring.opened", None, view(app));
     slide::show(app, Some("ring"), true)
@@ -116,9 +118,9 @@ fn heard(app: &AppHandle, h: Held) {
             }
         }
         Held::Moved(x, y) | Held::Up(x, y) => {
-            let Some(m) = now().as_ref().map(|n| n.middle) else { return };
+            let Some((m, k)) = now().as_ref().map(|n| (n.middle, n.scale)) else { return };
             let up = matches!(h, Held::Up(..));
-            state.bus.publish("ring.aim", None, json!({ "x": x - m.0, "y": y - m.1, "up": up }));
+            state.bus.publish("ring.aim", None, json!({ "x": (x - m.0) / k, "y": (y - m.1) / k, "up": up }));
         }
     }
 }

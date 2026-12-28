@@ -176,3 +176,20 @@ fn internal(
     let percent = u32::try_from(&property(&row, w!("CurrentBrightness"))?).ok()?;
     (percent <= 100).then_some(f64::from(percent) / 100.)
 }
+
+/// Sets the level of one display. Answers what it is then.
+pub fn set_direct(id: &str, level: f64) -> AppResult<f64> {
+    Ok(read(Some((id.to_owned(), level)))?.into_iter().find_map(|b| b.level).unwrap_or(level))
+}
+/// Every display that has a level here can be told one.
+pub fn is_direct(_: &str) -> bool {
+    true
+}
+pub fn actual(id: &str) -> Option<f64> {
+    read(None).ok()?.into_iter().find(|b| b.display_id == id)?.level
+}
+pub fn system_key(_up: bool, _fine: bool) -> AppResult<()> {
+    Err(ol_core::AppError::unsupported("이 화면의 밝기는 조절할 수 없습니다."))
+}
+/// A change that fails is told to who asked for it, at once.
+pub fn on_failure(_: impl Fn(String) + Send + Sync + 'static) {}

@@ -1,0 +1,118 @@
+//! The volume keys. They are taken before the system sees them, so that its own sign does not appear, and handed to the
+//! app, which does what they say. Every other key passes untouched and unread. The keys for the brightness never reach
+//! Windows as keys on most computers, so those stay with the system.
+
+use ol_core::{AppError, AppResult};
+use std::cell::RefCell;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
+use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    VolumeUp,
+    VolumeDown,
+    Mute,
+    BrightnessUp,
+    BrightnessDown,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Press {
+    pub key: Key,
+    /// With Shift and Alt: a quarter of a step, as on the Mac.
+    pub fine: bool,
+}
+/// Whether a key is ours at this moment. Asked for every press and has to answer at once.
+type Wants = Arc<dyn Fn(Key) -> bool + Send + Sync>;
+type Listener = Arc<dyn Fn(Press) + Send + Sync>;
+
+struct State {
+    wants: Wants,
+    tell: Listener,
+    /// Ours since it went down, so that its end is not left to the system alone.
+    down: Option<u32>,
+}
+thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+fn key_of(code: u32) -> Option<Key> {
+    Some(match VIRTUAL_KEY(code as u16) {
+        VK_VOLUME_UP => Key::VolumeUp,
+        VK_VOLUME_DOWN => Key::VolumeDown,
+        VK_VOLUME_MUTE => Key::Mute,
+        _ => return None,
+    })
+}
+extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: handed on as it came.
+    let pass = || unsafe { CallNextHookEx(None, code, w, l) };
+    if code != HC_ACTION as i32 {
+        return pass();
+    }
+    // SAFETY: valid for the length of the call, as the system promises for this hook.
+    let e = unsafe { *(l.0 as *const KBDLLHOOKSTRUCT) };
+    let Some(key) = key_of(e.vkCode) else { return pass() };
+    let up = e.flags.0 & LLKHF_UP.0 != 0;
+    let ours = STATE.with_borrow_mut(|s| {
+        let Some(s) = s.as_mut() else { return false };
+        if up {
+            return s.down.take_if(|d| *d == e.vkCode).is_some();
+        }
+        let again = s.down == Some(e.vkCode);
+        if !again && !(s.wants)(key) {
+            return false;
+        }
+        s.down = Some(e.vkCode);
+        // Held down, the silence would come and go.
+        if !(again && key == Key::Mute) {
+            let held = crate::desktop::down;
+            (s.tell)(Press { key, fine: held(VK_SHIFT) && held(VK_MENU) });
+        }
+        true
+    });
+    if ours {
+        LRESULT(1)
+    } else {
+        pass()
+    }
+}
+
+static RUNNING: Mutex<Option<(u32, JoinHandle<()>)>> = Mutex::new(None);
+pub fn is_running() -> bool {
+    RUNNING.lock().unwrap_or_else(PoisonError::into_inner).as_ref().is_some_and(|(_, t)| !t.is_finished())
+}
+pub fn stop() {
+    if let Some((id, thread)) = RUNNING.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        // SAFETY: only asks that thread to leave its loop.
+        let _ = unsafe { PostThreadMessageW(id, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        let _ = thread.join();
+    }
+}
+pub fn watch(wants: Wants, tell: Listener) -> AppResult<()> {
+    stop();
+    let (ready, started) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        STATE.set(Some(State { wants, tell, down: None }));
+        // SAFETY: a static function; the hook lives as long as the loop of this thread and is taken away after it.
+        unsafe {
+            let module = GetModuleHandleW(None).unwrap_or_default();
+            let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), Some(module.into()), 0);
+            let _ = ready.send(hook.is_ok().then(|| GetCurrentThreadId()));
+            let Ok(hook) = hook else { return };
+            let mut m = MSG::default();
+            while GetMessageW(&mut m, None, 0, 0).0 > 0 {
+                DispatchMessageW(&m);
+            }
+            let _ = UnhookWindowsHookEx(hook);
+        }
+    });
+    let id = started.recv_timeout(Duration::from_secs(3)).ok().flatten();
+    let id = id.ok_or_else(|| AppError::internal("음량 키를 살피지 못했습니다."))?;
+    *RUNNING.lock().unwrap_or_else(PoisonError::into_inner) = Some((id, thread));
+    Ok(())
+}
