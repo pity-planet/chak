@@ -19,6 +19,9 @@ mod commands;
 mod context;
 #[cfg(any(windows, target_os = "macos"))]
 mod corners;
+#[cfg(windows)]
+#[path = "dark_win.rs"]
+mod dark;
 mod data;
 #[cfg(any(windows, target_os = "macos"))]
 mod drag_snap;

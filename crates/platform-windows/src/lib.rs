@@ -54,6 +54,8 @@ mod clock;
 #[cfg(windows)]
 pub mod copilot;
 #[cfg(windows)]
+pub mod dark;
+#[cfg(windows)]
 pub mod dock;
 #[cfg(windows)]
 pub mod drag;

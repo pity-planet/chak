@@ -130,6 +130,8 @@ impl Moved {
             }
         } else if to != was {
             brightness::set_direct(&self.display.id, to)?;
+            #[cfg(windows)]
+            crate::dark::level(app, &self.display.id, to);
         }
         let (frame, reduce) = (self.display.frame, slide::reduce_motion(app));
         on_main(move |m| hud::show(m, frame, edge, to, false, reduce))
@@ -270,6 +272,7 @@ fn follow_light(app: &AppHandle, wanted: bool) {
         let h = app.clone();
         *watch = Some(brightness::watch(move |id, level| {
             show(&h, Some(&id), Edge::Left, level, level >= 1.0);
+            crate::dark::level(&h, &id, level);
             let state = h.state::<Arc<App>>();
             state.bus.publish("control.changed", None, json!({ "displayId": id, "level": level }));
         }));

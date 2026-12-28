@@ -135,8 +135,8 @@ pub fn hardware_level(level: f64, min: u32, max: u32) -> Option<u32> {
         return None;
     }
     let span = f64::from(max - min);
-    let floor = ol_core::platform::MIN_BRIGHTNESS * span;
-    Some(min + (level.min(1.) * span).round().max(floor.ceil()) as u32)
+    // How low it may go is the choice of the person, and was looked at before. The lowest is where the screen goes dark.
+    Some(min + (level.clamp(0., 1.) * span).round() as u32)
 }
 pub fn panel_id(instance: &str) -> Option<String> {
     let (device, index) = instance.rsplit_once('_')?;
@@ -214,8 +214,8 @@ mod tests {
     }
     #[test]
     fn monitor_range() {
-        assert_eq!(hardware_level(0., 10, 111), Some(16));
-        assert_eq!(hardware_level(-1., 0, 100), Some(5));
+        assert_eq!(hardware_level(0., 10, 111), Some(10));
+        assert_eq!(hardware_level(-1., 0, 100), Some(0));
         assert_eq!(hardware_level(2., 10, 110), Some(110));
         assert_eq!(hardware_level(f64::NAN, 10, 110), None);
         assert_eq!(hardware_level(1., 20, 20), None);

@@ -226,6 +226,10 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
                 let far = ctx.source == ol_core::Source::Remote;
                 let lowest = if far { lowest.max(ol_core::platform::MIN_BRIGHTNESS) } else { lowest };
                 let actual = a.platform.set_brightness(&display_id, range(level)?.max(lowest))?;
+                #[cfg(windows)]
+                if !far {
+                    crate::dark::level(&h, &display_id, actual);
+                }
                 json!({ "displayId": display_id, "level": actual })
             }
         };
