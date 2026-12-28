@@ -50,6 +50,8 @@ pub mod overlay;
 mod sendto;
 #[cfg(windows)]
 pub mod shot;
+#[cfg(windows)]
+pub mod taskbar;
 
 pub(crate) const BACKGROUND: &str = "Windows에서는 사용할 수 없습니다.";
 pub(crate) const EVENTS: &str = "Windows에서는 잠금, 절전, 화면 변경을 바로 확인할 수 없습니다.";

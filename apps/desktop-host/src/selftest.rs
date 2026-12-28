@@ -1279,6 +1279,8 @@ fn remote_test(app: &tauri::AppHandle) -> bool {
                 .unwrap_or_default()
         };
         let shot = |name: &str| {
+            #[cfg(not(target_os = "macos"))]
+            let _ = (name, &shots);
             // Only our own window: whatever else the user has open is no business of a test.
             #[cfg(target_os = "macos")]
             if let Some(id) = ol_platform_macos::probe::window_of(std::process::id().cast_signed()) {
@@ -7010,7 +7012,9 @@ pub fn start(app: &tauri::AppHandle, os: Arc<dyn PlatformAdapter>) -> bool {
     {
         return true;
     }
+    #[cfg(target_os = "macos")]
     let backspace: Vec<String> = std::env::args().skip_while(|a| a != "--backspace-test").skip(1).take(2).collect();
+    #[cfg(target_os = "macos")]
     if let [out, folder] = backspace.as_slice() {
         let (app, os, out, folder) = (app.clone(), os.clone(), out.clone(), folder.clone());
         std::thread::spawn(move || {
@@ -7066,7 +7070,9 @@ pub fn start(app: &tauri::AppHandle, os: Arc<dyn PlatformAdapter>) -> bool {
         return true;
     }
     // `--speech-test <result.json> <locale> <audio file>`; macOS asks the user for permission the first time.
+    #[cfg(target_os = "macos")]
     let speech: Vec<String> = std::env::args().skip_while(|a| a != "--speech-test").skip(1).take(3).collect();
+    #[cfg(target_os = "macos")]
     if let [out, locale, file] = speech.as_slice() {
         struct Quiet;
         impl ol_core::media::Progress for Quiet {

@@ -266,6 +266,18 @@ fn chosen(id: &str, paused: bool) -> Option<(&'static str, Value)> {
     })
 }
 
+/// The icon is drawn in black. macOS colours it by itself; a dark taskbar would swallow it.
+fn tray_icon(white: bool) -> tauri::Result<tauri::image::Image<'static>> {
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
+    let mut rgba = icon.rgba().to_vec();
+    if white {
+        for p in rgba.as_chunks_mut::<4>().0 {
+            p[..3].fill(255);
+        }
+    }
+    Ok(tauri::image::Image::new_owned(rgba, icon.width(), icon.height()))
+}
+
 pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let entry = |id: &str, name: &str| MenuItem::with_id(app, id, name, true, None::<&str>);
     let settings = entry("settings", "설정…")?;
@@ -279,8 +291,20 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let line = PredefinedMenuItem::separator(app)?;
     let line2 = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&settings, &opens, &line, &pause, &release, &line2, &quit])?;
+    #[cfg(windows)]
+    let white = {
+        let h = app.clone();
+        ol_platform_windows::taskbar::watch(Arc::new(move |dark| {
+            if let (Some(tray), Ok(icon)) = (h.tray_by_id("tray"), tray_icon(dark)) {
+                let _ = tray.set_icon(Some(icon));
+            }
+        }));
+        ol_platform_windows::taskbar::is_dark()
+    };
+    #[cfg(not(windows))]
+    let white = false;
     TrayIconBuilder::with_id("tray")
-        .icon_templated(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
+        .icon_templated(tray_icon(white)?)
         .tooltip("Operating Layer")
         .menu(&menu)
         .on_menu_event(|app, event| {

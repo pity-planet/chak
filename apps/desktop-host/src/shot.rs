@@ -687,7 +687,9 @@ mod tests {
         let png = [b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".as_slice(), &[7; 40]].concat();
         let new = with_scale(&png, 2.0);
         assert_eq!((&new[..33], &new[54..]), (&png[..33], &png[33..]));
-        assert_eq!((&new[37..41], &new[41..45], new[49]), (b"pHYs".as_slice(), 5669u32.to_be_bytes().as_slice(), 1));
+        // 96 points to the inch on Windows, 72 elsewhere.
+        let per_metre: u32 = if cfg!(windows) { 7559 } else { 5669 };
+        assert_eq!((&new[37..41], &new[41..45], new[49]), (b"pHYs".as_slice(), per_metre.to_be_bytes().as_slice(), 1));
         assert_eq!(with_scale(&new, 2.0), new);
     }
     #[test]

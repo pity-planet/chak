@@ -628,6 +628,8 @@ mod tests {
     #[test]
     fn places_are_told_from_the_home_on() {
         let h = Path::new("/Users/someone");
+        // Windows shows its own separators.
+        let place = |path: &Path, home: &Path| super::place(path, home).replace('\\', "/");
         assert_eq!(place(&h.join("a.pdf"), h), "홈");
         assert_eq!(place(&h.join("Documents/일/a.pdf"), h), "Documents/일");
         assert_eq!(place(&h.join("Library/Mobile Documents/com~apple~CloudDocs/일/a.pdf"), h), "iCloud Drive/일");

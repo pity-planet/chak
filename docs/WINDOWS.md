@@ -52,7 +52,7 @@ winget install --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --
 `scripts/*.sh`는 Mac용입니다. Windows에서는 아래 명령을 직접 씁니다.
 
 ```powershell
-cd apps\desktop-ui; npm ci; npm run check; npm test; npm run build; cd ..\..
+cd apps\desktop-ui; npm ci; npm run check; npm test; npm run build; npm run build:remote; cd ..\..
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cd apps\desktop-host; ..\desktop-ui\node_modules\.bin\tauri.cmd build --bundles nsis; cd ..\..
@@ -60,6 +60,9 @@ cd apps\desktop-host; ..\desktop-ui\node_modules\.bin\tauri.cmd build --bundles 
 ```
 
 설치 파일은 `target\release\bundle\nsis`에 생깁니다.
+
+- `build:remote`를 빼면 `dist-remote`가 없어 Rust 빌드가 멈춥니다(휴대폰 리모컨 화면).
+- 저장소를 놓은 폴더의 경로가 길면(약 170자 이상) `npm run check`가 `lib.d.ts does not exist`로 멈춥니다. 윈도우의 260자 제한 때문이고 코드 오류가 아닙니다. `C:\src\chak`처럼 짧은 곳에 두세요.
 
 ## 순서
 앞의 것이 되어야 다음으로 갑니다. 막히면 그 자리에서 고칩니다.
