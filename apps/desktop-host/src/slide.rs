@@ -610,7 +610,7 @@ pub fn is_visible(app: &AppHandle) -> bool {
 }
 
 /// Whether the panel at the side is out, not the palette, a dial or the ring.
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn side_is_out(app: &AppHandle) -> bool {
     is_visible(app) && place_of(&app.state::<Slide>().page()) == Place::Side
 }

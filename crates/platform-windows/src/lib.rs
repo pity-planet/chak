@@ -91,6 +91,8 @@ mod share;
 #[cfg(windows)]
 pub mod shot;
 #[cfg(windows)]
+pub mod swipe;
+#[cfg(windows)]
 pub mod taskbar;
 /// Only counts pixels, so both systems use the one file.
 #[path = "../../platform-macos/src/tint.rs"]
@@ -118,12 +120,6 @@ pub const UNAVAILABLE: &[(&str, &str, &str, &[&str])] = &[
         "메뉴 막대 꾸미기",
         "Windows 작업 표시줄의 바탕과 아이콘은 바꿀 수 없습니다.",
         &["menubar.get", "menubar.set"],
-    ),
-    (
-        "gestures",
-        "트랙패드 제스처",
-        "트랙패드 제스처는 아직 Windows에서 사용할 수 없습니다.",
-        &["gestures.get", "gestures.set"],
     ),
     (
         "system_heat",

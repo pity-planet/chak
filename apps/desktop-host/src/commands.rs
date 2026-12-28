@@ -169,7 +169,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
                 crate::taskbar::refresh(&a);
                 let _ = crate::bar::refresh(&h);
                 let _ = crate::edges::refresh_keys(&a);
-                crate::ring::refresh(&h);
+                let _ = crate::gestures::refresh(&h);
                 let _ = crate::media_keys::refresh(&h);
                 let _ = crate::pip::refresh(&h);
                 let _ = crate::slide::refresh_edges(&h);
@@ -384,6 +384,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
             let _ = crate::bar::refresh(&h);
             if matches!(id, ModuleId::Window | ModuleId::Focus) {
                 let _ = crate::pip::refresh(&h);
+                let _ = crate::gestures::refresh(&h);
             }
         }
         let _ = crate::slide::refresh(&h);
@@ -467,8 +468,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
         crate::pip::register(&mut r, handle);
         crate::hud::register(&mut r, handle);
         crate::meter::register(&mut r, handle);
-        crate::corners::register(&mut r, handle);
-        crate::ring::register(&mut r, handle);
+        crate::gestures::register(&mut r, handle);
         crate::edges::register(&mut r, app);
         crate::slide::register_surface(&mut r);
         crate::taskbar::register(&mut r, app);

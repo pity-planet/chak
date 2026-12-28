@@ -41,7 +41,7 @@ export const GROUPS = [
     { id: "songs", name: "음악 보관함", pic: "recall", line: "날짜마다 들은 음악과 즐겨찾기를 모아 둡니다", module: "media", words: "들은 음악 기록 재생 내역 히스토리 일기 아카이브 즐겨찾기 좋아요 달력" },
   ]],
   ["조작", [
-    { id: "pad", name: "트랙패드", pic: "move", line: "트랙패드를 쓸어 앱을 열고 음량을 바꿉니다", module: "window", mac: true, words: "제스처 손가락 쓸기 모서리 밀기 터치패드 알림 센터" },
+    { id: "pad", name: "트랙패드", pic: "move", line: "트랙패드를 쓸어 앱을 열고 음량을 바꿉니다", module: "window", words: "제스처 손가락 쓸기 모서리 밀기 터치패드 알림 센터" },
     { id: "edges", name: "화면 가장자리", pic: "beside", line: "마우스를 화면 끝으로 밀면 열립니다", module: "window", words: "모서리 핫코너 마우스 끝 가장자리 슬라이더 모든 화면" },
     { id: "dial", name: "다이얼", pic: "volume", line: "음량, 밝기, 타이머를 돌려서 조절합니다", module: "system", keys: ["dial", "slider"], words: "음량 밝기 볼륨 소리 노브 슬라이더 최소 밝기 음소거" },
     { id: "ring", name: "링 메뉴", pic: "ring", line: "오른쪽 버튼을 길게 눌러 할 일을 고릅니다", module: "system", keys: ["ring_open", "help"], words: "원형 메뉴 바로 실행 둥근" },

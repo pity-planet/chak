@@ -18,7 +18,6 @@ mod bureau;
 mod commands;
 mod context;
 #[cfg(any(windows, target_os = "macos"))]
-#[cfg_attr(windows, allow(dead_code))]
 mod corners;
 mod data;
 #[cfg(any(windows, target_os = "macos"))]
@@ -30,17 +29,13 @@ mod file_commands;
 mod find;
 mod flow;
 mod focus;
-#[cfg(target_os = "macos")]
-mod gestures;
-#[cfg(windows)]
-#[path = "gestures_win.rs"]
+#[cfg(any(windows, target_os = "macos"))]
 mod gestures;
 mod hotkeys;
 #[cfg(windows)]
 #[path = "hud_win.rs"]
 mod hud;
 #[cfg(any(windows, target_os = "macos"))]
-#[cfg_attr(windows, allow(dead_code))]
 mod media_keys;
 #[cfg(windows)]
 #[path = "menu_win.rs"]
@@ -343,9 +338,11 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
         hud::listen(handle);
         meter::listen(handle);
         media_keys::listen(handle);
-        ring::refresh(handle);
         let app = handle.clone();
         std::thread::spawn(move || {
+            if let Err(e) = gestures::refresh(&app) {
+                eprintln!("gestures: {}", e.message);
+            }
             if let Err(e) = media_keys::refresh(&app) {
                 eprintln!("volume keys failed: {}", e.message);
             }
@@ -472,7 +469,7 @@ fn main() {
                 {
                     bar::stop(handle);
                     let _ = drag_snap::refresh(handle, false);
-                    native::hold::stop();
+                    gestures::stop();
                     ol_platform_windows::veil::stop();
                 }
                 #[cfg(windows)]

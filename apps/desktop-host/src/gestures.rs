@@ -5,11 +5,12 @@
 use crate::app::App;
 use crate::commands::{read, write, NoArgs};
 use crate::media_keys::{self, Along};
+use crate::native::swipe::{self, Swipe, Wanted};
 use crate::slide::{self, Slide};
 use ol_core::window::Edge;
 use ol_core::{parse_args, AppError, AppResult, CommandSpec, ErrorCode, ModuleId, Router};
+#[cfg(target_os = "macos")]
 use ol_platform_macos::notices;
-use ol_platform_macos::swipe::{self, Swipe, Wanted};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -32,7 +33,8 @@ struct Prefs {
 /// Both on: with fingers from the right taken for Slide Over, Notification Center needs another way in.
 impl Default for Prefs {
     fn default() -> Self {
-        Self { outside: true, down: true, sides: false }
+        // Windows has three fingers down for itself: they put all windows away.
+        Self { outside: true, down: !cfg!(windows), sides: false }
     }
 }
 
@@ -69,6 +71,7 @@ fn is_out(app: &AppHandle) -> bool {
 
 fn outside(app: &AppHandle, from: Edge) -> AppResult<()> {
     let Some(what) = moved(from, app.state::<Slide>().prefs().edge, is_out(app)) else { return Ok(()) };
+    #[cfg(target_os = "macos")]
     if from == Edge::Right {
         // macOS has the same stroke for Notification Center. When it was quicker, it goes again.
         std::thread::spawn(|| {
@@ -104,7 +107,10 @@ fn act(app: &AppHandle, s: Swipe) {
         Swipe::Rest(i) => crate::corners::hit(app, i, true),
         // These go another way, in their order.
         Swipe::Slide { .. } | Swipe::SlideEnd => Ok(()),
+        #[cfg(target_os = "macos")]
         Swipe::Down => notices::toggle(),
+        #[cfg(windows)]
+        Swipe::Down => ol_platform_windows::actions::notices(),
     };
     if let Err(e) = result {
         if matches!(s, Swipe::Corner(_) | Swipe::Rest(_)) {
@@ -133,7 +139,7 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
     };
     if !on {
         // Paused or switched off, nothing of ours goes on in secret.
-        let _ = ol_platform_macos::actions::keep_awake(false);
+        let _ = crate::native::actions::keep_awake(false);
     }
     let mut now = NOW.lock().unwrap_or_else(PoisonError::into_inner);
     if *now == Some(wanted) {
@@ -185,7 +191,7 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
 }
 
 pub fn stop() {
-    ol_platform_macos::hold::stop();
+    crate::native::hold::stop();
     swipe::stop();
 }
 
@@ -238,7 +244,10 @@ mod tests {
     }
     #[test]
     fn both_are_on_until_switched_off() {
-        assert_eq!(serde_json::from_str::<Prefs>("{}").unwrap(), Prefs { outside: true, down: true, sides: false });
+        assert_eq!(
+            serde_json::from_str::<Prefs>("{}").unwrap(),
+            Prefs { outside: true, down: !cfg!(windows), sides: false }
+        );
         let off: Prefs = serde_json::from_str(r#"{"outside":false}"#).unwrap();
         assert_eq!(off, Prefs { outside: false, ..Prefs::default() });
     }

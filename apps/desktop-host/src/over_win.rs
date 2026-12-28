@@ -600,3 +600,23 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         Ok(of(&h).view())
     });
 }
+
+// ---- for the trackpad
+
+pub fn has_apps(app: &AppHandle) -> bool {
+    app.try_state::<Arc<Over>>().is_some_and(|o| o.has_apps())
+}
+/// Whether a card is out.
+pub fn is_out(app: &AppHandle) -> bool {
+    let o = of(app);
+    let s = o.state();
+    s.wanted && !s.items.is_empty()
+}
+/// The following app of the stack; with a single one there is nothing to change.
+pub fn step(app: &AppHandle) -> AppResult<()> {
+    if of(app).state().items.len() > 1 {
+        next(app)
+    } else {
+        Ok(())
+    }
+}
