@@ -7,10 +7,13 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+#[cfg(not(windows))]
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::window::Color;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
+#[cfg(not(windows))]
+use tauri::Wry;
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 const LABEL: &str = "main";
 
@@ -305,12 +308,16 @@ pub fn size(app: &AppHandle, minimize: bool) -> AppResult<()> {
 }
 
 pub struct Tray {
+    #[cfg(not(windows))]
     pause: CheckMenuItem<Wry>,
 }
 
 impl Tray {
-    pub fn show_paused(&self, paused: bool) {
-        let _ = self.pause.set_checked(paused);
+    /// On Windows the menu is made anew every time, with the state of that moment.
+    #[cfg_attr(windows, allow(clippy::unused_self))]
+    pub fn show_paused(&self, _paused: bool) {
+        #[cfg(not(windows))]
+        let _ = self.pause.set_checked(_paused);
     }
 }
 
@@ -349,6 +356,8 @@ fn tray_icon(white: bool) -> tauri::Result<tauri::image::Image<'static>> {
     Ok(tauri::image::Image::new_owned(rgba, icon.width(), icon.height()))
 }
 
+/// The menu of the system.
+#[cfg(not(windows))]
 pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let entry = |id: &str, name: &str| MenuItem::with_id(app, id, name, true, None::<&str>);
     let settings = entry("settings", "설정…")?;
@@ -362,20 +371,8 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let line = PredefinedMenuItem::separator(app)?;
     let line2 = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&settings, &opens, &line, &pause, &release, &line2, &quit])?;
-    #[cfg(windows)]
-    let white = {
-        let h = app.clone();
-        ol_platform_windows::taskbar::watch(Arc::new(move |dark| {
-            if let (Some(tray), Ok(icon)) = (h.tray_by_id("tray"), tray_icon(dark)) {
-                let _ = tray.set_icon(Some(icon));
-            }
-        }));
-        ol_platform_windows::taskbar::is_dark()
-    };
-    #[cfg(not(windows))]
-    let white = false;
     TrayIconBuilder::with_id("tray")
-        .icon_templated(tray_icon(white)?)
+        .icon_templated(tray_icon(false)?)
         .tooltip("Operating Layer")
         .menu(&menu)
         .on_menu_event(|app, event| {
@@ -385,6 +382,49 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         })
         .build(app)?;
     app.manage(Tray { pause });
+    Ok(())
+}
+
+/// The same lines in a menu that looks as on the Mac, for either button of the mouse.
+#[cfg(windows)]
+pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    use crate::menu::{ask, line, rule};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+    let h = app.clone();
+    ol_platform_windows::taskbar::watch(Arc::new(move |dark| {
+        if let (Some(tray), Ok(icon)) = (h.tray_by_id("tray"), tray_icon(dark)) {
+            let _ = tray.set_icon(Some(icon));
+        }
+    }));
+    TrayIconBuilder::with_id("tray")
+        .icon(tray_icon(ol_platform_windows::taskbar::is_dark())?)
+        .tooltip("Operating Layer")
+        .on_tray_icon_event(|tray, event| {
+            let TrayIconEvent::Click { button, button_state: MouseButtonState::Up, .. } = event else { return };
+            if button == MouseButton::Middle {
+                return;
+            }
+            let app = tray.app_handle().clone();
+            // It waits for the choice.
+            std::thread::spawn(move || {
+                let paused = app.state::<Arc<App>>().is_paused();
+                let lines = [
+                    line("settings", "설정…"),
+                    line("opens", "바로 열기").with(OPENS.iter().map(|o| line(o.0, o.1)).collect()),
+                    rule(),
+                    line("pause", "모든 기능 일시 정지").checked(paused),
+                    line("release", "Slide Over 앱을 모두 원래 위치로"),
+                    rule(),
+                    line("quit", "종료"),
+                ];
+                let picked = ask(&app, &lines);
+                if let Some((command, args)) = picked.and_then(|id| chosen(&id, paused)) {
+                    commands::run_in_background(&app, command, args);
+                }
+            });
+        })
+        .build(app)?;
+    app.manage(Tray {});
     Ok(())
 }
 

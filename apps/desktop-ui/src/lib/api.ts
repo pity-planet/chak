@@ -12,6 +12,9 @@ export interface Capability {
 /** Windows only. The bulge at an edge; `share` is how much of the push is done, null when it goes. */
 export interface NubState { turn: number; side: "left" | "right" | "top"; share: number | null; reduce: boolean }
 /** Windows only. The form a Slide Over card hangs in; `card` is where the window lies in it, all in points. */
+/** A line of a menu; one without an id is a rule. */
+export interface MenuLine { id: string; text: string; checked?: boolean; off: boolean; sub: MenuLine[] }
+export interface MenuFlow { turn: number; way: "lay" | "open" | "gone"; lines: MenuLine[]; main?: [number, number]; sub?: [number, number] | null; reduce: boolean }
 export interface RimFlow { turn: number; way: "come" | "stay" | "shut" | "go" | "none"; edge: "left" | "right"; w: number; h: number; card: [number, number, number, number]; many: boolean; wide: boolean; reduce: boolean }
 /** Windows only. `moves`: whether this version lets it go to another side. */
 export interface Taskbar { edge: "left" | "top" | "right" | "bottom"; hides: boolean; moves: boolean; thin: boolean }
@@ -792,6 +795,9 @@ interface Commands {
   "edge.nub": [Record<string, never>, NubState | null];
   "keys.special": [Record<string, never>, SpecialKeys];
   "keys.set_special": [Partial<SpecialKeys>, SpecialKeys];
+  "menu.flow": [Record<string, never>, MenuFlow | null];
+  "menu.size": [{ turn: number; size: { w: number; h: number; sub: readonly [number, number, number] | null } }, null];
+  "menu.pick": [{ turn: number; id: string | null }, null];
   "rim.flow": [Record<string, never>, RimFlow | null];
   "rim.open": [{ on: boolean }, null];
   "over.tool": [{ what: string }, OverState];

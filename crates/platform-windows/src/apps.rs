@@ -217,6 +217,21 @@ pub fn reveal(path: &std::path::Path) -> AppResult<()> {
     })
 }
 
+/// The file of an app, where it has one that can be shown.
+pub fn file_of(id: &str) -> Option<std::path::PathBuf> {
+    if let Some(path) = LOOSE.read().ok().and_then(|all| all.get(id).cloned()) {
+        return Some(path.into());
+    }
+    let path = with_item(id, |item| {
+        // SAFETY: an interface of this thread; the shell returns a task string.
+        unsafe {
+            let item: IShellItem2 = item.cast().map_err(|_| failure())?;
+            string(item.GetString(&PKEY_Link_TargetParsingPath)).ok_or_else(failure)
+        }
+    });
+    path.ok().map(std::path::PathBuf::from).filter(|p| p.is_absolute() && p.exists())
+}
+
 pub fn icon(id: &str, size: u32) -> AppResult<Vec<u8>> {
     if !(1..=1024).contains(&size) {
         return Err(AppError::invalid("잘못된 아이콘 크기입니다."));

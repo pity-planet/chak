@@ -112,6 +112,20 @@ pub fn bare(hwnd: isize) {
     // SAFETY: a static function, on our own window.
     let _ = unsafe { SetWindowSubclass(HWND(hwnd as _), Some(quiet), 1, 0) };
 }
+/// Takes the frame off a clear window for good, for one that is given the keyboard: the system would draw it then. On the
+/// thread of the window.
+pub fn frameless(hwnd: isize) {
+    let h = HWND(hwnd as _);
+    let frame = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+    let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+    // SAFETY: our own window, plain numbers.
+    unsafe {
+        let style = GetWindowLongW(h, GWL_STYLE) as u32;
+        SetWindowLongW(h, GWL_STYLE, (style & !frame.0 | WS_POPUP.0) as i32);
+        let _ = SetWindowPos(h, None, 0, 0, 0, 0, how);
+    }
+    bare(hwnd);
+}
 /// All of a window.
 pub fn whole(hwnd: isize) {
     let mut r = RECT::default();
@@ -151,6 +165,26 @@ pub fn cut(hwnd: isize, spots: &[Spot]) {
         SetWindowRgn(HWND(hwnd as _), all, false);
     }
 }
+/// Gives a window of ours the keyboard, also where the person has pressed nothing of ours just before.
+pub fn front(hwnd: isize) -> bool {
+    crate::windows::to_front(HWND(hwnd as _))
+}
+/// The window that has the keyboard now.
+pub fn in_front() -> isize {
+    // SAFETY: no pointers.
+    unsafe { GetForegroundWindow().0 as isize }
+}
+/// Hands the keyboard back to the window that had it. One of ours gives way to the app the person was in.
+pub fn back_to(before: isize) {
+    let mut pid = 0;
+    // SAFETY: only looks the window up.
+    unsafe { GetWindowThreadProcessId(HWND(before as _), Some(&mut pid)) };
+    if pid == 0 || pid == std::process::id() {
+        give_back();
+    } else {
+        front(before);
+    }
+}
 /// The window of another app that was in front before gets the keyboard again, if one of ours has it now.
 pub fn give_back() {
     crate::windows::give_back();
@@ -172,6 +206,17 @@ pub(crate) fn drain() {
 pub fn pressed() -> bool {
     // SAFETY: read only the current button state.
     unsafe { GetAsyncKeyState(VK_LBUTTON.0.into()) < 0 }
+}
+/// Whether a button of the mouse is down somewhere beside a window.
+pub fn pressed_outside(hwnd: isize) -> bool {
+    let (mut p, mut r) = (POINT::default(), RECT::default());
+    // SAFETY: live outputs, and reads of the state of the buttons.
+    unsafe {
+        let down = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].into_iter().any(|b| GetAsyncKeyState(b.0.into()) < 0);
+        down && GetCursorPos(&mut p).is_ok()
+            && GetWindowRect(HWND(hwnd as _), &mut r).is_ok()
+            && !PtInRect(&r, p).as_bool()
+    }
 }
 pub(crate) fn display() -> AppResult<Display> {
     // SAFETY: initialized point, no borrowed resources.

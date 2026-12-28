@@ -455,6 +455,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
     {
         crate::air::register(&mut r, handle);
         crate::rim::register(&mut r, handle);
+        crate::menu::register(&mut r);
         crate::edges::register(&mut r, app);
         crate::slide::register_surface(&mut r);
         crate::taskbar::register(&mut r, app);

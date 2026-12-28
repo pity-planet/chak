@@ -4,6 +4,7 @@
 
 use crate::app::App;
 use crate::commands::{read, write, NoArgs};
+use crate::menu::{line, rule, Line};
 use crate::window_commands::DOCK_KEY;
 use ol_core::window::{Rect, WindowInfo};
 use ol_core::{parse_args, AppError, AppResult, ModuleId, Router};
@@ -449,43 +450,38 @@ fn open(h: &AppHandle, app: &App, id: &str) -> AppResult<()> {
         }
     }
 }
-fn choose(bar: &Bar, names: &[&str]) -> Option<usize> {
+fn choose(h: &AppHandle, lines: &[Line]) -> Option<String> {
+    let bar = h.state::<Bar>();
     bar.menu.store(true, Ordering::SeqCst);
-    let chosen = dock::menu(names);
+    let chosen = crate::menu::ask(h, lines);
     bar.menu.store(false, Ordering::SeqCst);
     chosen
 }
+/// The menu of an app in the Dock, with the lines it has on the Mac.
 fn menu(h: &AppHandle, app: &App, id: &str) -> AppResult<()> {
-    let mut all = favourites(app);
-    let kept = all.iter().any(|f| f == id);
-    let windows = app.platform.windows_of(id)?;
-    // One that Start does not know cannot be opened again once it is closed.
-    let keep = if id.starts_with("exe-") { "Dock에 유지할 수 없는 앱" } else { "Dock에 유지" };
-    let mut names = vec!["열기", "Slide Over로 열기", if kept { "Dock에서 제거" } else { keep }];
-    if !windows.is_empty() {
-        names.push(if windows.len() > 1 { "모든 창 닫기" } else { "창 닫기" });
+    let file = dock::file_of(id);
+    let mut lines = vec![
+        line("open", "열기"),
+        line("float", "Slide Over로 열기"),
+        // Apps of the Store lie in a folder that Windows shows to nobody.
+        line("reveal", "탐색기에서 보기").off(file.is_none()),
+    ];
+    if !app.platform.windows_of(id)?.is_empty() {
+        lines.extend([rule(), line("hide", "가리기"), line("quit", "종료")]);
     }
-    match choose(&h.state::<Bar>(), &names) {
-        Some(0) => open(h, app, id),
-        Some(1) => {
+    let Some(what) = choose(h, &lines) else { return Ok(()) };
+    // Some time has passed since.
+    let windows = || app.platform.windows_of(id);
+    match (what.as_str(), file) {
+        ("open", _) => open(h, app, id),
+        ("float", _) => {
             crate::commands::run_in_background(h, "over.open_app", json!({ "id": id }));
             Ok(())
         }
-        Some(2) => {
-            if kept {
-                all.retain(|f| f != id);
-            } else if id.starts_with("exe-") {
-                return Err(AppError::unsupported("시작 메뉴에 등록된 앱만 Dock에 유지할 수 있습니다."));
-            } else if all.len() < MOST {
-                all.push(id.to_owned());
-            }
-            app.store().set_setting(DOCK_KEY, &json!(all).to_string())?;
-            app.bus.publish("dock.changed", None, json!(all));
-            app.bus.publish("shelf.items", None, Value::Null);
-            Ok(())
-        }
-        // Each asks for itself whether something is to be saved.
-        Some(3) => windows.iter().try_for_each(|w| app.platform.close_window(&w.id)),
+        ("reveal", Some(file)) => app.platform.reveal(&file),
+        ("hide", _) => windows()?.iter().filter(|w| !w.minimized).try_for_each(|w| dock::minimize(&w.id)),
+        // Each window asks for itself whether something is to be saved.
+        ("quit", _) => windows()?.iter().try_for_each(|w| app.platform.close_window(&w.id)),
         _ => Ok(()),
     }
 }
@@ -668,11 +664,11 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
     let h = handle.clone();
     r.register(on(read("shelf.menu")), move |_, args| {
         parse_args::<NoArgs>(args)?;
-        let picked = choose(&h.state::<Bar>(), &["제거", "Dock 설정"]);
-        if picked == Some(1) {
+        let picked = choose(&h, &[line("remove", "제거"), line("settings", "Dock 설정")]);
+        if picked.as_deref() == Some("settings") {
             crate::shell::show(&h, Some("dock"))?;
         }
-        Ok(json!({ "remove": picked == Some(0) }))
+        Ok(json!({ "remove": picked.as_deref() == Some("remove") }))
     });
     let h = handle.clone();
     r.register(on(write("tile.open")), move |_, args| {

@@ -120,6 +120,8 @@
       }
     };
     const menu = (e: MouseEvent) => {
+      // An app has a menu of its own, and is told of this press only after the list.
+      if ((e.target as Element).closest("[data-icon] button")) return;
       const seat = tiles[Number((e.target as Element).closest<HTMLElement>("[data-seat]")?.dataset["seat"])];
       if (e.defaultPrevented || !seat) return;
       e.preventDefault();

@@ -358,18 +358,27 @@ pub fn front_app() -> Option<String> {
     }
 }
 
+/// Gives a window the keyboard.
+pub fn to_front(h: HWND) -> bool {
+    use ::windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE};
+    // SAFETY: the system checks the window. An input without any content.
+    unsafe {
+        // Only who had the last input may do so. An empty one of ours, which nobody receives, counts as that.
+        let done = SetForegroundWindow(h).as_bool();
+        if done && GetForegroundWindow() == h {
+            return true;
+        }
+        SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32);
+        SetForegroundWindow(h).as_bool()
+    }
+}
+
 pub fn activate(id: &str) -> AppResult<()> {
     let h = lookup(id)?.0;
     show(h, id, false, false)?;
     // SAFETY: validated foreign window; OS controls focus policy.
     unsafe {
-        // Only who had the last input may do so. An empty one of ours, which nobody receives, counts as that.
-        let mut done = SetForegroundWindow(h).as_bool();
-        if !done || GetForegroundWindow() != h {
-            use ::windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE};
-            SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32);
-            done = SetForegroundWindow(h).as_bool();
-        }
+        let done = to_front(h);
         if !done {
             return Err(AppError::new(ErrorCode::PermissionDenied, "창을 앞으로 가져오지 못했습니다."));
         }

@@ -107,6 +107,7 @@ pub fn screenshots() -> Option<PathBuf> {
         s.map(PathBuf::from)
     }
 }
+pub use crate::apps::file_of;
 pub fn minimize(id: &str) -> AppResult<()> {
     crate::windows::minimize(id, true)
 }

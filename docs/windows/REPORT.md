@@ -21,6 +21,8 @@
 | `apps/desktop-ui/src/settings/index.ts`, `App.svelte`, `Keys.svelte`, `Windows.svelte`, `lib/deeds.ts`, `look/hues.ts`, `commands.rs`, `app.rs`, `main.rs`, `windows.json` | Windows에만 있는 설정 화면 ‘작업 표시줄’이 생겼습니다. 화면 목록에 `windows: true`를 쓸 수 있고 Mac에서는 숨깁니다. ‘Finder’와 ‘macOS’라는 말은 Windows에서만 ‘탐색기’와 ‘Windows’로 바뀝니다. | 설정 목록과 설정 검색에 ‘작업 표시줄’이 없는지, Backspace 설정의 글에 ‘Finder’가 그대로 있는지 |
 | `apps/desktop-ui/src/Shelf.svelte`, `DockLook.svelte`, `shelf/tiles.ts`, `shelf/ListCard.svelte`, `look/drop.ts`, `look/liquid.ts`, `settings/Home.svelte`, `slide.rs`, `file_commands.rs` | Dock 화면을 Windows에서도 씁니다. 움직임, ‘투명’ 모양, 발열 위젯 숨기기는 Mac이 아닐 때만 동작합니다. 패널의 물방울 코드는 명령 이름을 받아서 쓰게 바뀌었습니다(Mac은 쓰지 않음). `crates/platform-macos/src/tint.rs`는 고치지 않고 Windows가 같은 파일을 함께 씁니다. | Dock의 두 모양, 위젯 구성 화면, 타일 카드, 파일과 스크린샷 끌기, 기능 화면의 Dock 스위치 |
 | `slide.rs`, `Edges.svelte`, `Hotkeys.svelte`, `app.css`, `main.ts`, `App.svelte` | 가장자리 설정(여는 방법, 위쪽 모서리의 다이얼, 위쪽 가운데, 다른 곳을 누르면 넣기, 전체 화면, 모든 화면)이 Windows에서도 보입니다. 코파일럿 키 스위치는 Windows에만 있습니다. 새 화면 `rim`과 `nub`은 Mac이 쓰지 않습니다. | 가장자리와 단축키 설정 화면이 전과 같은지 |
+| `Shelf.svelte`(메뉴) | **맥에도 있던 문제:** Dock의 앱을 오른쪽 클릭하면 앱 메뉴와 "제거 / Dock 설정" 메뉴가 둘 다 요청됐습니다. 앱 위에서는 앱 메뉴만 요청합니다. | 앱을 오른쪽 클릭했을 때 메뉴가 하나만 나오는지, 빈 곳과 위젯의 메뉴는 전과 같은지 |
+| `shell.rs` | 메뉴 막대의 메뉴는 그대로이고, Windows의 알림 영역 메뉴만 따로 만듭니다. | 메뉴 막대 메뉴와 일시 정지 표시 |
 
 ## 1. 빌드와 자동 시험 (2026-12-28)
 
@@ -304,3 +306,20 @@ Mac의 Dock 화면과 위젯, 카드를 그대로 쓰고, 창과 움직임만 Wi
 
 ### 확인 못 한 것
 - 손으로 누른 실제 Caps Lock 키, 설정 화면의 스위치 모양, 관리자 권한으로 실행한 앱(Windows가 다른 앱이 키를 바꾸지 못하게 합니다).
+
+## 메뉴를 Mac과 같게 (2026-12-28)
+
+### 만든 것
+- Dock과 알림 영역의 메뉴를 Windows 기본 메뉴 대신 Mac 모양으로 직접 그립니다(`menu_win.rs`, `Popup.svelte`). 둥근 모서리, 파란 선택 표시, 고른 줄이 한 번 깜빡이는 것, 옆으로 펼쳐지는 메뉴, 시스템의 밝은·어두운 색을 따릅니다. 항목과 순서도 Mac과 같습니다.
+- Dock의 앱 메뉴: 열기, Slide Over로 열기, 탐색기에서 보기(Mac은 Finder에서 보기), 가리기, 종료. Mac에 없는 "Dock에 유지"는 뺐습니다. 고정할 앱은 옆 패널의 앱 화면에서 고릅니다.
+- "가리기"는 그 앱의 창을 모두 최소화하고, "종료"는 창을 모두 닫습니다. Windows에는 앱 전체를 가리거나 끝내라고 부탁하는 기능이 없습니다. 저장할 것이 있으면 앱이 묻습니다.
+- "탐색기에서 보기"는 Microsoft Store 앱에서 흐리게 나옵니다. Windows가 그 폴더를 열지 못하게 합니다.
+- 화면이 준비되지 않으면 Windows 기본 메뉴가 대신 나옵니다. 그래서 종료는 언제나 할 수 있습니다.
+
+### 직접 본 것
+- Dock의 앱과 위젯, 알림 영역에서 메뉴가 열리고, 화면 아래에서는 위로 열립니다. 처음에는 약 0.3초, 그다음부터는 0.1초 안에 열립니다.
+- 화살표와 Enter로 고르기, Esc와 바깥 누르기로 닫기, 닫은 뒤 키보드가 쓰던 창으로 돌아가기.
+- 만들면서 찾아 고친 것: 메뉴가 키보드를 받을 때 옛 Windows 창틀이 뒤에 그려지던 것.
+
+### 확인 못 한 것
+- 밝은 색 모드의 모습, 모니터가 두 대일 때, "가리기"와 "종료"를 실제 앱에 누르기(쓰고 있는 앱이라 누르지 않았습니다).

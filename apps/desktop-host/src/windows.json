@@ -467,6 +467,12 @@
     "rim.open",
     "settings.get"
   ],
+  "menu": [
+    "menu.flow",
+    "menu.pick",
+    "menu.size",
+    "settings.get"
+  ],
   "nub": [
     "edge.nub",
     "settings.get"

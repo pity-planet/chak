@@ -34,6 +34,9 @@ mod gestures;
 mod hotkeys;
 #[cfg(target_os = "macos")]
 mod media_keys;
+#[cfg(windows)]
+#[path = "menu_win.rs"]
+mod menu;
 #[cfg(target_os = "macos")]
 mod menubar;
 mod operator;
