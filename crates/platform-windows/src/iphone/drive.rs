@@ -1,0 +1,322 @@
+//! The mouse and the keyboard of this computer go to the phone until Control and Alt are pressed together. While they do,
+//! nothing of them reaches Windows. What is typed is handed on and forgotten.
+
+use super::hid::Hid;
+use super::keys::{self, Held, Key, Say};
+use ol_core::{AppError, AppResult, ErrorCode};
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// So long the phone may take until it has the mouse.
+const PATIENCE: Duration = Duration::from_secs(12);
+/// Nobody has touched anything for so long.
+const IDLE: Duration = Duration::from_secs(600);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Told {
+    /// From now on the phone has them.
+    Began,
+    /// They are back, as it was wanted.
+    Ended,
+    /// The phone went away.
+    Lost,
+    /// It did not take them.
+    Refused,
+}
+enum Out {
+    Mouse { buttons: u8, dx: i32, dy: i32, wheel: i32 },
+    Say(Say),
+    End,
+}
+struct Hands {
+    to: Sender<Out>,
+    held: Held,
+    buttons: u8,
+    /// Keys that went down here. The end of any other belongs to Windows, or it would hold it for ever.
+    down: HashSet<(u32, bool)>,
+    /// Control and Alt were pressed: it is over as soon as they are let go.
+    leaving: bool,
+    /// Parts of a point that were too small to be told, and parts of a notch.
+    rest: (f64, f64),
+    turn: i32,
+    by: f64,
+    caps: bool,
+}
+thread_local! { static HANDS: RefCell<Option<Hands>> = const { RefCell::new(None) }; }
+static ON: AtomicBool = AtomicBool::new(false);
+static TO: Mutex<Option<Sender<Out>>> = Mutex::new(None);
+
+pub fn is_on() -> bool {
+    ON.load(SeqCst)
+}
+pub fn stop() {
+    if let Some(to) = TO.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+        let _ = to.send(Out::End);
+    }
+}
+
+impl Hands {
+    fn key(&mut self, e: &KBDLLHOOKSTRUCT) -> bool {
+        let (up, extended) = (e.flags.0 & LLKHF_UP.0 != 0, e.flags.0 & LLKHF_EXTENDED.0 != 0);
+        let place = (e.scanCode, extended);
+        if up && !self.down.remove(&place) {
+            return false;
+        }
+        if !up {
+            self.down.insert(place);
+        }
+        let Some(key) = keys::at(e.scanCode, extended, e.vkCode as u16, self.caps) else { return true };
+        if !self.leaving {
+            for s in self.held.next(key, up) {
+                let _ = self.to.send(Out::Say(s));
+            }
+        }
+        let held = |all: &[(u32, bool)]| all.iter().any(|k| self.down.contains(k));
+        if held(&[(0x1D, false), (0x1D, true)]) && held(&[(0x38, false), (0x38, true)]) && !matches!(key, Key::Language)
+        {
+            self.leaving = true;
+        }
+        if self.leaving && self.down.is_empty() {
+            let _ = self.to.send(Out::End);
+        }
+        true
+    }
+    fn mouse(&mut self, what: u32, e: &MSLLHOOKSTRUCT) -> bool {
+        let button = match what {
+            WM_LBUTTONDOWN | WM_LBUTTONUP => 1,
+            WM_RBUTTONDOWN | WM_RBUTTONUP => 2,
+            WM_MBUTTONDOWN | WM_MBUTTONUP => 4,
+            _ => 0,
+        };
+        let (mut dx, mut dy, mut wheel) = (0, 0, 0);
+        match what {
+            WM_MOUSEMOVE => {
+                let mut at = POINT::default();
+                // SAFETY: a live output.
+                let _ = unsafe { GetCursorPos(&mut at) };
+                let x = f64::from(e.pt.x - at.x) * self.by + self.rest.0;
+                let y = f64::from(e.pt.y - at.y) * self.by + self.rest.1;
+                (dx, dy) = (x.trunc() as i32, y.trunc() as i32);
+                self.rest = (x.fract(), y.fract());
+                if (dx, dy) == (0, 0) {
+                    return true;
+                }
+            }
+            WM_MOUSEWHEEL => {
+                self.turn += i32::from((e.mouseData >> 16) as i16);
+                // The phone goes further for one than Windows does for a whole notch.
+                wheel = self.turn / 60;
+                self.turn %= 60;
+                if wheel == 0 {
+                    return true;
+                }
+            }
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => self.buttons |= button,
+            WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP if self.buttons & button == 0 => return false,
+            WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => self.buttons &= !button,
+            _ => return true,
+        }
+        let _ = self.to.send(Out::Mouse { buttons: self.buttons, dx, dy, wheel });
+        true
+    }
+}
+fn with(f: impl FnOnce(&mut Hands) -> bool) -> bool {
+    HANDS.with_borrow_mut(|h| h.as_mut().is_some_and(f))
+}
+unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: valid for the length of the call, as the system promises for this hook.
+    if code == HC_ACTION as i32 && with(|h| h.key(unsafe { &*(l.0 as *const KBDLLHOOKSTRUCT) })) {
+        return LRESULT(1);
+    }
+    // SAFETY: handed on as it came.
+    unsafe { CallNextHookEx(None, code, w, l) }
+}
+unsafe extern "system" fn on_mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: as above.
+    if code == HC_ACTION as i32 && with(|h| h.mouse(w.0 as u32, unsafe { &*(l.0 as *const MSLLHOOKSTRUCT) })) {
+        return LRESULT(1);
+    }
+    // SAFETY: as above.
+    unsafe { CallNextHookEx(None, code, w, l) }
+}
+
+/// Both hooks on a thread of their own, until the guard goes.
+struct Hooks(u32, Option<std::thread::JoinHandle<()>>);
+impl Hooks {
+    fn new(to: Sender<Out>, by: f64, caps: bool) -> Option<Self> {
+        let (ready, started) = channel();
+        let thread = std::thread::spawn(move || {
+            let hands = Hands {
+                to,
+                held: Held::default(),
+                buttons: 0,
+                down: HashSet::new(),
+                leaving: false,
+                rest: (0.0, 0.0),
+                turn: 0,
+                by,
+                caps,
+            };
+            HANDS.set(Some(hands));
+            // SAFETY: static functions; the hooks live as long as the loop of this thread and are taken away after it.
+            unsafe {
+                let module = GetModuleHandleW(None).unwrap_or_default();
+                let keys = SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), Some(module.into()), 0);
+                let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), Some(module.into()), 0);
+                let fine = keys.is_ok() && mouse.is_ok();
+                let _ = ready.send(fine.then(|| GetCurrentThreadId()));
+                let mut m = MSG::default();
+                while fine && GetMessageW(&mut m, None, 0, 0).0 > 0 {
+                    DispatchMessageW(&m);
+                }
+                for h in [keys, mouse].into_iter().flatten() {
+                    let _ = UnhookWindowsHookEx(h);
+                }
+            }
+        });
+        let id = started.recv_timeout(Duration::from_secs(3)).ok().flatten()?;
+        Some(Self(id, Some(thread)))
+    }
+}
+impl Drop for Hooks {
+    fn drop(&mut self) {
+        // SAFETY: only asks that thread to leave its loop.
+        let _ = unsafe { PostThreadMessageW(self.0, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        if let Some(t) = self.1.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// Where the reports go: to the phone, or for a test onto paper.
+enum Ear {
+    Phone(Hid),
+    Paper,
+}
+impl Ear {
+    fn there(&self) -> bool {
+        match self {
+            Self::Phone(h) => h.heard_by().0 > 0,
+            Self::Paper => true,
+        }
+    }
+    fn tell(&self, o: &Out) -> bool {
+        match (self, o) {
+            (_, Out::End) => true,
+            (Self::Phone(h), Out::Mouse { buttons, dx, dy, wheel }) => h.mouse(*buttons, *dx, *dy, *wheel),
+            (Self::Phone(h), Out::Say(Say::Keys(k))) => h.keys(k),
+            (Self::Phone(h), Out::Say(Say::Media(m))) => h.media(*m),
+            (Self::Paper, Out::Mouse { buttons, dx, dy, wheel }) => {
+                eprintln!("phone mouse {buttons} {dx} {dy} {wheel}");
+                true
+            }
+            (Self::Paper, Out::Say(s)) => {
+                eprintln!("phone {s:?}");
+                true
+            }
+        }
+    }
+}
+
+/// `by` is how many points of the phone one pixel here is worth. `paper` keeps it from any phone, for a test.
+pub fn start(by: f64, caps: bool, paper: bool, told: Arc<dyn Fn(Told) + Send + Sync>) -> AppResult<()> {
+    if ON.swap(true, SeqCst) {
+        return Err(AppError::new(ErrorCode::Conflict, "이미 아이폰을 조작하고 있습니다."));
+    }
+    let (to, from) = channel();
+    *TO.lock().unwrap_or_else(PoisonError::into_inner) = Some(to.clone());
+    std::thread::spawn(move || {
+        // SAFETY: this thread is ours and ends with its work.
+        let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+        let end = run(to, &from, by, caps, paper, &told);
+        TO.lock().unwrap_or_else(PoisonError::into_inner).take();
+        ON.store(false, SeqCst);
+        told(end);
+    });
+    Ok(())
+}
+fn run(
+    to: Sender<Out>,
+    from: &Receiver<Out>,
+    by: f64,
+    caps: bool,
+    paper: bool,
+    told: &Arc<dyn Fn(Told) + Send + Sync>,
+) -> Told {
+    let ear = if paper {
+        Ear::Paper
+    } else {
+        // Holding the phone keeps the line to it open.
+        match Hid::new(true) {
+            Ok(h) => Ear::Phone(h),
+            Err(_) => return Told::Refused,
+        }
+    };
+    let _phone = if paper { None } else { super::find().ok().flatten() };
+    let began = Instant::now();
+    while !ear.there() {
+        if began.elapsed() > PATIENCE {
+            return Told::Refused;
+        }
+        if let Ok(Out::End) = from.recv_timeout(Duration::from_millis(100)) {
+            return Told::Ended;
+        }
+    }
+    let Some(hooks) = Hooks::new(to, by, caps) else { return Told::Refused };
+    told(Told::Began);
+    let mut last = Instant::now();
+    let end = 'on: loop {
+        let mut next = match from.recv_timeout(Duration::from_secs(1)) {
+            Ok(o) => Some(o),
+            Err(RecvTimeoutError::Disconnected) => break Told::Ended,
+            Err(RecvTimeoutError::Timeout) => {
+                if !ear.there() {
+                    break Told::Lost;
+                }
+                // Behind the lock nobody could take them back.
+                if last.elapsed() > IDLE || crate::adapter::locked() {
+                    break Told::Ended;
+                }
+                continue;
+            }
+        };
+        last = Instant::now();
+        while let Some(mut now) = next.take() {
+            // What has moved while the last one was on its way goes as one.
+            if let Out::Mouse { buttons, dx, dy, wheel } = &mut now {
+                for o in from.try_iter() {
+                    match o {
+                        Out::Mouse { buttons: b, dx: x, dy: y, wheel: w } if b == *buttons => {
+                            (*dx, *dy, *wheel) = (*dx + x, *dy + y, *wheel + w);
+                        }
+                        other => {
+                            next = Some(other);
+                            break;
+                        }
+                    }
+                }
+            }
+            if matches!(now, Out::End) {
+                break 'on Told::Ended;
+            }
+            if !ear.tell(&now) && !ear.there() {
+                break 'on Told::Lost;
+            }
+        }
+    };
+    drop(hooks);
+    // Nothing stays pressed over there.
+    for o in [Out::Say(Say::Keys([0; 8])), Out::Say(Say::Media(0)), Out::Mouse { buttons: 0, dx: 0, dy: 0, wheel: 0 }] {
+        ear.tell(&o);
+    }
+    end
+}

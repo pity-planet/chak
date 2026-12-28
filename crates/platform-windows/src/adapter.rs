@@ -195,18 +195,7 @@ impl PlatformAdapter for WinAdapter {
             .map_err(|_| AppError::unsupported("이 앱은 창의 위치를 바꿀 수 없습니다."))
     }
     fn is_locked(&self) -> bool {
-        use windows::Win32::System::StationsAndDesktops::*;
-        // SAFETY: opens and closes a handle. While locked, or while Windows asks for an administrator, the desktop that
-        // takes input belongs to the system and cannot be opened from here.
-        unsafe {
-            match OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_SWITCHDESKTOP) {
-                Ok(d) => {
-                    let _ = CloseDesktop(d);
-                    false
-                }
-                Err(_) => true,
-            }
-        }
+        locked()
     }
     fn disk(&self, path: &std::path::Path) -> AppResult<(u64, u64)> {
         let (mut free, mut total) = (0, 0);
@@ -386,5 +375,20 @@ impl PlatformAdapter for WinAdapter {
     }
     fn backspace_on(&self) -> bool {
         self.backspace.on()
+    }
+}
+
+pub(crate) fn locked() -> bool {
+    use windows::Win32::System::StationsAndDesktops::*;
+    // SAFETY: opens and closes a handle. While locked, or while Windows asks for an administrator, the desktop that
+    // takes input belongs to the system and cannot be opened from here.
+    unsafe {
+        match OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_SWITCHDESKTOP) {
+            Ok(d) => {
+                let _ = CloseDesktop(d);
+                false
+            }
+            Err(_) => true,
+        }
     }
 }

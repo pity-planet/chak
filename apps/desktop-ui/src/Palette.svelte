@@ -180,6 +180,7 @@
         { id: `share-clip-${p.id}`, group: "시스템", label: `${p.name}에 복사한 내용 보내기`, pic: "copy", run: async () => { await call("share.send", { id: p.id, what: "clipboard" }); } },
       ]),
       { id: "storage", group: "시스템", label: "저장 공간 보기", run: async () => { await call("surface.show", { page: "storage" }); } },
+      ...(navigator.userAgent.includes("Windows") ? [{ id: "iphone", group: "시스템", label: "아이폰 조작 시작", run: async () => { await call("iphone.drive", { on: true }); return ""; } }] : []),
       { id: "pause", group: "시스템", label: "모든 기능 일시 정지", run: async () => { await call("app.pause", { paused: true }); return ""; } },
     );
     out.push(...links.map((l): Item => ({ id: l.id, group: "바로가기", label: l.label, detail: l.path ? "파일" : new URL(l.url).host, run: async () => { await call("links.open", { id: l.id }); } })));

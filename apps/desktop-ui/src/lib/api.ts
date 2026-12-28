@@ -811,6 +811,7 @@ interface Commands {
   "iphone.get": [Record<string, never>, Iphone];
   "iphone.set": [{ on?: boolean; words?: boolean }, Iphone];
   "iphone.hush": [{ app: string; name: string; quiet: boolean }, Iphone];
+  "iphone.drive": [{ on: boolean }, null];
   "iphone.act": [{ uid: number; yes: boolean }, null];
   "taskbar.get": [Record<string, never>, Taskbar];
   "taskbar.set": [{ edge?: Taskbar["edge"]; hides?: boolean; thin?: boolean }, Taskbar];

@@ -32,6 +32,11 @@
       <Switch checked={s.on} label="아이폰 알림 받기" describedby="why-iphone" onchange={(on) => set({ on })} /></div>
     {#if s.on}<div class="row"><span class="grow">화면에 내용 표시<span class="why" id="why-words">끄면 앱 이름만 나옵니다</span></span><Switch checked={s.words} label="화면에 내용 표시" describedby="why-words" onchange={(words) => set({ words })} /></div>{/if}
   </div>
+  <h2>조작</h2>
+  <div class="group">
+    <div class="row"><span class="grow">아이폰 조작<span class="note">이 PC의 마우스와 키보드로 아이폰을 씁니다. Ctrl과 Alt를 함께 누르면 PC로 돌아옵니다</span></span><button class="btn strong" type="button" onclick={() => act(async () => { await call("iphone.drive", { on: true }); })}>시작</button></div>
+    <div class="row"><span class="grow">아이폰에서 할 일<span class="note">마우스 포인터를 보려면 설정 › 손쉬운 사용 › 터치 › AssistiveTouch를 켜세요. 키보드는 바로 됩니다</span></span></div>
+  </div>
   {#if s.on && s.status === "on"}
     <h2>알림</h2>
     <div class="group">

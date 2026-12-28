@@ -2,6 +2,9 @@
 //! cars. No app on the phone is needed. What comes from there is only handed on, never written down or logged.
 
 pub mod ancs;
+pub mod drive;
+pub mod hid;
+pub mod keys;
 
 use ancs::{Event, Line};
 use ol_core::{AppError, AppResult, ErrorCode};
