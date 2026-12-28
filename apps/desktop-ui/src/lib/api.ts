@@ -122,7 +122,7 @@ export interface RecallState {
   listening: boolean;
 }
 export interface SharePeer { id: string; name: string; system: "macOS" | "Windows"; clipboard: boolean; ask: boolean; linked: boolean }
-export interface Transfer { id: number; way: "in" | "out"; peer: string; peerName: string; name: string; count: number; bytes: number; done: number; state: "waiting" | "moving" | "done" | "failed" | "stopped"; message: string | null }
+export interface Transfer { id: number; way: "in" | "out"; peer: string; peerName: string; name: string; count: number; bytes: number; done: number; state: "waiting" | "moving" | "done" | "failed" | "stopped"; message: string | null; clip: boolean }
 export interface ShareState {
   running: boolean; name: string; peers: SharePeer[]; inbox: string;
   now: { visible: number; found: { place: string; name: string }[]; pairing: { name: string; system: string; code: string; answered: boolean } | null; trouble: string | null; linked: string[]; transfers: Transfer[]; blocked: boolean } | null;

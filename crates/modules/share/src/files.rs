@@ -38,6 +38,8 @@ pub struct Transfer {
     /// waiting, moving, done, failed, stopped
     pub state: &'static str,
     pub message: Option<String>,
+    /// They were copied, not sent.
+    pub clip: bool,
     #[serde(skip)]
     pub made: Vec<PathBuf>,
 }
@@ -52,6 +54,9 @@ pub struct Offer {
     pub things: usize,
     pub files: usize,
     pub bytes: u64,
+    /// For the clipboard over there instead of its folder. Left out when it is not so: versions from before do not know it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clip: bool,
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -105,6 +110,11 @@ fn io(e: &std::io::Error) -> AppError {
 
 /// Everything that belongs to the chosen things. Links are left out: they lead somewhere else over there.
 pub fn collect(paths: &[PathBuf]) -> AppResult<(Offer, Vec<Item>)> {
+    collect_within(paths, MOST, u64::MAX)
+}
+/// Stops as soon as it is more than that.
+pub fn collect_within(paths: &[PathBuf], most: usize, largest: u64) -> AppResult<(Offer, Vec<Item>)> {
+    let mut bytes = 0_u64;
     let mut items: Vec<Item> = Vec::new();
     let mut todo: Vec<(PathBuf, Vec<String>)> = Vec::new();
     let named = |p: &Path| p.file_name().map(|n| n.to_string_lossy().nfc().collect::<String>());
@@ -124,9 +134,10 @@ pub fn collect(paths: &[PathBuf]) -> AppResult<(Offer, Vec<Item>)> {
             }
             items.push(Item { path, from, folder: true, size: 0, changed });
         } else if m.is_file() {
+            bytes = bytes.saturating_add(m.len());
             items.push(Item { path, from, folder: false, size: m.len(), changed });
         }
-        if items.len() > MOST {
+        if items.len() > most || bytes > largest {
             return Err(AppError::invalid("파일이 너무 많습니다. 압축해서 보내세요."));
         }
     }
@@ -135,7 +146,7 @@ pub fn collect(paths: &[PathBuf]) -> AppResult<(Offer, Vec<Item>)> {
         return Err(AppError::invalid("보낼 파일이 없습니다."));
     }
     let names = paths.iter().filter_map(|p| named(p)).take(5).collect();
-    let offer = Offer { names, things: paths.len(), files, bytes: items.iter().map(|i| i.size).sum() };
+    let offer = Offer { names, things: paths.len(), files, bytes, clip: false };
     Ok((offer, items))
 }
 

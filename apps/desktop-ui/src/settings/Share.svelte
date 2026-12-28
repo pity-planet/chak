@@ -59,7 +59,7 @@
     <div class={["card", { over: over === p.id }]} data-peer={p.id} {@attach light(() => ({ hue: "sky", x: p.linked ? 0.84 : 0.08, y: 0.4, rx: 0.7, ry: 1.3, rest: over === p.id ? 0.72 : p.linked ? 0.48 : 0.2 }))}>
       <div class="line"><Pix name={p.system === "Windows" ? "windows" : "home"} size={22} /><b class="grow">{p.name}</b><State tone={p.linked ? "good" : "off"} text={p.linked ? "연결됨" : "꺼져 있음"} /></div>
       {#if p.linked}<div class="line"><span class="grow dim">{over === p.id ? "놓으면 보냅니다" : "파일을 여기로 끌어 놓으세요"}</span><button class="btn" type="button" onclick={() => send(p.id, "pick")}>파일…</button><button class="btn" type="button" onclick={() => send(p.id, "pick_folder")}>폴더…</button></div>{/if}
-      <div class="line"><span class="grow">클립보드 함께 쓰기</span><Switch checked={p.clipboard} label={`${josa(p.name, "과")} 클립보드 함께 쓰기`} onchange={(clipboard) => act(async () => { s = await call("share.set", { id: p.id, clipboard }); })} /></div>
+      <div class="line"><span class="grow">클립보드 함께 쓰기<span class="note">글, 그림, 500MB까지의 파일을 복사하면 저쪽에서 바로 붙여 넣습니다</span></span><Switch checked={p.clipboard} label={`${josa(p.name, "과")} 클립보드 함께 쓰기`} onchange={(clipboard) => act(async () => { s = await call("share.set", { id: p.id, clipboard }); })} /></div>
       <button class="more" type="button" aria-expanded={open === p.id} onclick={() => (open = open === p.id ? null : p.id)}>{open === p.id ? "접기" : "더 보기"}</button>
       {#if open === p.id}
         <div class="line"><span class="grow">파일을 받기 전에 묻기</span><Switch checked={p.ask} label={`${p.name}의 파일을 받기 전에 묻기`} onchange={(ask) => act(async () => { s = await call("share.set", { id: p.id, ask }); })} /></div>

@@ -34,6 +34,7 @@
 | `gestures.rs`, `Gestures.svelte`, `index.ts` | 트랙패드 제스처를 두 시스템이 같은 파일로 씁니다. 손가락을 해석하는 `fingers.rs`는 고치지 않고 Windows도 그대로 읽습니다. | 트랙패드 제스처와 설정 화면이 전과 같은지 |
 | `feeds.rs`(새 파일), `focus.rs`, `remote.rs`, `data.rs`, `Calendars.svelte`(새 파일), `Today.svelte`, `Schedule.svelte`, `platform.rs` | 구글 캘린더 등의 iCal 주소를 연결합니다. 두 시스템이 같은 코드를 씁니다. Mac에서는 `fetch_long`이 아직 없어 1MB가 넘는 달력을 읽지 못합니다. | 설정 › 오늘 설정에서 연결과 해제, 키체인에 주소가 저장되는지. 큰 달력을 쓰려면 Mac의 `net.rs`에도 `fetch_long`을 넣어야 합니다 |
 | `alarm.rs`, `index.ts`, `commands.rs`(페이지 이름) | 아이폰 알림. Windows에만 있는 화면이라 Mac에서는 보이지 않아야 합니다. | 설정 목록과 검색에 "아이폰"이 나오지 않는지, 알람과 타이머 알림이 전과 같은지 |
+| `crates/modules/share`(`files.rs`, `link.rs`), `share.rs`, `Share.svelte`, `platform.rs` | 복사한 파일을 다른 컴퓨터의 클립보드로 넘깁니다. 옛 버전과의 연결은 끊기지 않습니다. 옛 버전은 그 전송만 거절합니다. | 글과 그림 클립보드, 파일 보내기가 전과 같은지. 아래 '할 일'도 보세요 |
 
 ### Mac에서 할 일 (사용자 요청, 2026-12-28)
 
@@ -46,6 +47,27 @@
   - 권리 표기는 `© 2026 yhk.`입니다. 점까지 씁니다.
   - 함께 쓰는 코드라 Mac에서도 바뀌는 곳: 설정의 일반 화면(로고, 이름, 저작권), 설정 창의 제목, 메뉴 막대 아이콘의 설명, Dock 설정의 이름, README 두 개.
   - 바꾸지 않은 곳: `productName`(Operating Layer), 앱 식별자, 키체인 이름. 사용자의 설정과 권한이 여기에 묶여 있습니다. 시스템 설정의 손쉬운 사용 목록과 앱 파일 이름에는 아직 Operating Layer로 나오니, 바꿀지는 사용자에게 물어보세요.
+- **복사한 파일을 Mac과 주고받게 할 것.** Windows에서 파일을 복사하면 Mac에서 바로 붙여 넣고, 반대로도 되어야 합니다. 주고받는 코드는 다 되어 있고, Mac 클립보드에 파일을 넣고 읽는 함수 셋만 없습니다. `crates/platform-macos`에 넣으면 됩니다.
+  - `clipboard.rs`에 추가합니다. `text()`와 같은 비밀 표시 검사를 `files()`에도 거치게 하세요.
+
+    ```rust
+    pub fn files() -> Vec<PathBuf> {
+        // 비밀로 표시된 것은 text()처럼 먼저 거릅니다.
+        let class = NSArray::from_slice(&[NSURL::class()]);
+        let only = NSDictionary::from_slices(&[unsafe { NSPasteboardURLReadingFileURLsOnlyKey }], &[&*NSNumber::new_bool(true) as &AnyObject]);
+        let all = unsafe { board().readObjectsForClasses_options(&class, Some(&only)) };
+        all.into_iter().flatten().filter_map(|u| u.downcast::<NSURL>().ok()?.path()).map(|p| PathBuf::from(p.to_string())).collect()
+    }
+    pub fn set_files(paths: &[PathBuf]) -> bool {
+        let urls: Vec<_> = paths.iter().map(|p| ProtocolObject::from_retained(NSURL::fileURLWithPath(&NSString::from_str(&p.to_string_lossy())))).collect();
+        let b = board();
+        b.clearContents();
+        b.writeObjects(&NSArray::from_retained_slice(&urls))
+    }
+    ```
+
+  - `lib.rs`의 `PlatformAdapter`에 `clipboard_files`(5,000개가 넘으면 빈 목록), `set_clipboard_files`, `copies_files`(`true`)를 잇습니다. 위 코드는 Windows PC에서 적은 것이라 컴파일해 보지 못했습니다.
+  - 복사한 파일의 임시 자리는 `~/Library/Caches/<앱>/copied`입니다. 받은 파일에는 격리 표시가 붙습니다.
 
 ## 1. 빌드와 자동 시험 (2026-12-28)
 
@@ -444,3 +466,12 @@ Mac의 Dock 화면과 위젯, 카드를 그대로 쓰고, 창과 움직임만 Wi
 - **직접 본 것**: 실제 아이폰이 1.5초 만에 마우스와 키보드를 받아들였고, 1픽셀 움직임이 1~5ms에 도착했습니다. 조작 중에는 마우스와 글이 PC에 닿지 않고, 끝내면 바로 돌아오는 것을 시험용 창으로 확인했습니다.
 - **확인 못 한 것**: 아이폰 화면에서 포인터가 움직이고 글이 적히는 모습. 포인터를 보려면 아이폰의 설정 › 손쉬운 사용 › 터치 › AssistiveTouch를 켜야 합니다.
 - **안 되는 것**: 아이폰 화면을 PC에 띄우기. 애플이 화면을 내보내는 방식(AirPlay)을 공개하지 않아 넣지 않았습니다. 아이폰을 옆에 두고 보면서 조작합니다. 관리자 권한으로 켠 프로그램이 맨 앞에 있을 때는 Windows가 키를 넘겨주지 않습니다.
+
+## 복사한 파일 붙여넣기 (2026-12-28, 사용자 요청)
+
+- **만든 것**: 연결한 컴퓨터끼리 한쪽에서 파일을 복사하면 다른 쪽에서 바로 붙여 넣습니다. 폴더와 여러 파일도 됩니다. 따로 켜는 것은 없고 "클립보드 함께 쓰기"에 들어 있습니다.
+- **한계**: 모두 합쳐 500MB, 5,000개까지입니다. 넘으면 저절로 넘기지 않고 한 번 알려 줍니다. 큰 파일은 전처럼 보내기를 씁니다.
+- **지키는 것**: 받은 파일은 임시 자리에만 두고 다음 복사 때 정리합니다. 그사이 저쪽에서 다른 것을 복사했으면 덮어쓰지 않습니다. 비밀로 표시된 것은 넘기지 않습니다.
+- **직접 본 것**: 시험용 앱 두 개를 이 PC에서 함께 켜서 짝을 짓고, 파일 세 개(30MB 파일, 한글 이름, 폴더)를 복사했습니다. 0.5초 뒤 저쪽이 클립보드에 넣었고 내용이 원본과 같았습니다.
+- **확인 못 한 것**: 실제 컴퓨터 두 대 사이, Mac과 주고받기(Mac 쪽 함수가 있어야 합니다).
+- 시험용 앱은 이제 이 PC 안에서만 통신합니다. 방화벽 허용 창이 뜨지 않습니다.

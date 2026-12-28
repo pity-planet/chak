@@ -29,6 +29,9 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(60);
 const DECIDES: Duration = Duration::from_secs(130);
 const CONNECTIONS: usize = 16;
 pub const LARGEST_CLIP: usize = 32 * 1024 * 1024;
+/// Copied files go by themselves only up to here; more is sent when somebody asks for it.
+pub const LARGEST_COPY: u64 = 500 * 1024 * 1024;
+const MOST_COPIED: usize = 5_000;
 const REMEMBERED: usize = 20;
 /// Seconds between calls for computers that are not there: soon at first, then hardly ever.
 const PATIENCE: [u64; 6] = [2, 5, 15, 60, 120, 300];
@@ -56,6 +59,11 @@ pub trait Home: Send + Sync {
     /// Asks the user, for peers whose files wait for a yes. Takes as long as they need.
     fn accept(&self, peer: &Peer, offer: &Offer) -> bool;
     fn clip(&self, peer: &Peer, clip: Clip);
+    /// An empty folder for files that were copied over there. `None` when they cannot be put on the clipboard here.
+    fn clip_room(&self) -> Option<PathBuf> {
+        None
+    }
+    fn clip_files(&self, _peer: &Peer, _paths: &[PathBuf]) {}
     fn ended(&self, t: &Transfer);
     /// Something in the status is different.
     fn changed(&self);
@@ -249,6 +257,24 @@ impl Share {
                 let _ = l.give(&clip);
             });
         }
+    }
+    /// The same for files. What was on its way from the copy before is no longer wanted.
+    pub fn copied_files(&self, paths: &[PathBuf]) -> AppResult<()> {
+        let old: Vec<u64> = {
+            let s = self.0.state();
+            let on = s.transfers.iter().filter(|x| x.t.clip && x.t.way == Way::Out);
+            on.filter(|x| matches!(x.t.state, "waiting" | "moving")).map(|x| x.t.id).collect()
+        };
+        old.into_iter().for_each(|n| self.cancel(n));
+        let linked: HashSet<Vec<u8>> = self.0.state().links.values().map(|l| l.peer.clone()).collect();
+        for peer in self.0.home.peers().into_iter().filter(|p| p.clipboard && linked.contains(&p.key)) {
+            let (offer, items) = files::collect_within(paths, MOST_COPIED, LARGEST_COPY)?;
+            let offer = Offer { clip: true, ..offer };
+            let n = self.0.begin(Way::Out, &peer, &offer);
+            let me = self.0.clone();
+            std::thread::spawn(move || me.carry(n, &peer, offer, items));
+        }
+        Ok(())
     }
     pub fn give(&self, id: &str, clip: &Clip) -> AppResult<()> {
         let l = self.0.state().links.get(id).cloned();
@@ -861,6 +887,7 @@ impl Inner {
             done: 0,
             state: "waiting",
             message: None,
+            clip: offer.clip,
             made: Vec::new(),
         };
         let mut s = self.state();
@@ -907,6 +934,10 @@ impl Inner {
         }
         x.t.done = x.m.done.load(Ordering::Relaxed);
         let t = x.t.clone();
+        // Copying is no event: only what went wrong stays on the list.
+        if t.clip && t.state != "failed" {
+            s.transfers.retain(|x| x.t.id != id);
+        }
         drop(s);
         self.home.ended(&t);
         self.home.changed();
@@ -964,17 +995,30 @@ impl Inner {
         if self.home.free().is_some_and(|f| f < offer.bytes.saturating_add(200_000_000)) {
             return no("상대 기기의 저장 공간이 부족합니다.");
         }
+        let room = if offer.clip {
+            // As it is allowed now, not as it was when they connected.
+            let shares = self.home.peers().iter().any(|p| p.key == peer.key && p.clipboard);
+            match self.home.clip_room().filter(|_| shares && offer.bytes <= LARGEST_COPY) {
+                Some(r) => r,
+                None => return no("상대 기기에서 복사한 파일을 받지 않습니다."),
+            }
+        } else {
+            self.home.inbox()
+        };
         let id = self.begin(Way::In, peer, offer);
         self.on_way(id, "waiting", Some(s));
-        if peer.ask && !self.home.accept(peer, offer) {
+        if peer.ask && !offer.clip && !self.home.accept(peer, offer) {
             self.cancel_quietly(id);
             return no("상대 기기에서 받지 않았습니다.");
         }
         let r = tx.send(&Answer { ok: true, message: None }).and_then(|()| {
             s.set_read_timeout(Some(SILENCE)).map_err(wire::gone)?;
             let m = self.on_way(id, "moving", Some(s));
-            files::receive(rx, offer, &self.home.inbox(), &m)
+            files::receive(rx, offer, &room, &m)
         });
+        if let (true, Ok(made)) = (offer.clip, &r) {
+            self.home.clip_files(peer, made);
+        }
         let _ = tx.send(&Answer { ok: r.is_ok(), message: r.as_ref().err().map(|e| e.message.clone()) });
         self.finish(id, r);
         Ok(())

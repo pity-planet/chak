@@ -8,6 +8,7 @@ struct Room {
     peers: Mutex<Vec<Peer>>,
     clips: Mutex<Vec<Clip>>,
     says: Mutex<bool>,
+    copied: Mutex<Vec<PathBuf>>,
 }
 impl Room {
     fn new(name: &'static str) -> Arc<Self> {
@@ -17,6 +18,7 @@ impl Room {
             peers: Mutex::default(),
             clips: Mutex::default(),
             says: Mutex::new(true),
+            copied: Mutex::default(),
         })
     }
     fn set(&self, f: impl Fn(&mut Peer)) {
@@ -50,6 +52,12 @@ impl Home for Room {
     }
     fn clip(&self, _: &Peer, c: Clip) {
         self.clips.lock().unwrap().push(c);
+    }
+    fn clip_room(&self) -> Option<PathBuf> {
+        Some(self.dir.path().join("복사"))
+    }
+    fn clip_files(&self, _: &Peer, paths: &[PathBuf]) {
+        *self.copied.lock().unwrap() = paths.to_vec();
     }
     fn ended(&self, _: &Transfer) {}
     fn changed(&self) {}
@@ -227,4 +235,39 @@ fn everybody_is_the_last_address() {
             && everybody(&o("fe80::1", 64)).is_none()
             && everybody(&o("10.0.0.1", 0)).is_none()
     );
+}
+
+#[test]
+fn copied_files_come_to_the_clipboard_and_not_to_the_folder() {
+    let (ra, a, rb, b) = two();
+    let from = ra.dir.path().join("복사할 것");
+    fs::create_dir_all(from.join("폴더")).unwrap();
+    fs::write(from.join("폴더/글.txt"), "속").unwrap();
+    fs::write(from.join("표.csv"), "1,2").unwrap();
+    // Asking before files is about those that are sent.
+    rb.set(|p| p.ask = true);
+    *rb.says.lock().unwrap() = false;
+    a.copied_files(&[from.join("표.csv"), from.join("폴더")]).unwrap();
+    until("copied", || rb.copied.lock().unwrap().len() == 2);
+    let got = rb.copied.lock().unwrap().clone();
+    assert_eq!(fs::read_to_string(&got[0]).unwrap(), "1,2");
+    assert_eq!(fs::read_to_string(got[1].join("글.txt")).unwrap(), "속");
+    assert!(!rb.inbox().exists());
+    until("quiet", || a.status().transfers.is_empty() && b.status().transfers.is_empty());
+
+    rb.set(|p| p.clipboard = false);
+    rb.copied.lock().unwrap().clear();
+    a.copied_files(&[from.join("표.csv")]).unwrap();
+    until("refused", || a.status().transfers.iter().any(|t| t.clip && t.state == "failed"));
+    assert!(rb.copied.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_version_from_before_understands_an_offer_that_is_not_for_the_clipboard() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("a"), "abc").unwrap();
+    let (offer, _) = files::collect(&[d.path().join("a")]).unwrap();
+    assert!(!serde_json::to_string(&offer).unwrap().contains("clip"));
+    assert!(serde_json::to_string(&Offer { clip: true, ..offer }).unwrap().contains("\"clip\":true"));
+    assert!(files::collect_within(&[d.path().join("a")], 10, 2).is_err());
 }

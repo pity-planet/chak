@@ -74,6 +74,10 @@ pub fn text() -> Option<String> {
 
 /// Where the files on it lie, under the same conditions as text.
 pub fn files() -> Vec<std::path::PathBuf> {
+    files_up_to(200, true)
+}
+/// `cut` takes the first ones of more than that; otherwise it is all of them or none.
+pub fn files_up_to(most: u32, cut: bool) -> Vec<std::path::PathBuf> {
     use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
     // SAFETY: the clipboard stays open until `_open` goes; every name is asked for with the room it needs.
     unsafe {
@@ -86,7 +90,11 @@ pub fn files() -> Vec<std::path::PathBuf> {
         }
         let Ok(h) = GetClipboardData(CF_HDROP.0.into()) else { return Vec::new() };
         let drop = HDROP(h.0);
-        (0..DragQueryFileW(drop, u32::MAX, None).min(200))
+        let all = DragQueryFileW(drop, u32::MAX, None);
+        if all > most && !cut {
+            return Vec::new();
+        }
+        (0..all.min(most))
             .map(|i| {
                 let mut name = vec![0; DragQueryFileW(drop, i, None) as usize + 1];
                 let n = DragQueryFileW(drop, i, Some(&mut name)) as usize;

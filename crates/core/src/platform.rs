@@ -306,6 +306,18 @@ pub trait PlatformAdapter: Send + Sync {
     fn set_clipboard_picture(&self, _png: &[u8]) -> AppResult<()> {
         missing()
     }
+    /// All files on the clipboard, under the same conditions as the text. None of them when there are very many.
+    fn clipboard_files(&self) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+    /// Puts files on the clipboard, as the file manager does.
+    fn set_clipboard_files(&self, _paths: &[std::path::PathBuf]) -> AppResult<()> {
+        missing()
+    }
+    /// Whether `set_clipboard_files` works here.
+    fn copies_files(&self) -> bool {
+        false
+    }
     /// How large the disk is that holds this folder, and how much of it is free, in bytes.
     fn disk(&self, _path: &std::path::Path) -> AppResult<(u64, u64)> {
         missing()

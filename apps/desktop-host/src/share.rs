@@ -58,6 +58,9 @@ pub struct Shares {
     pub dropped: Mutex<Vec<PathBuf>>,
     /// Many things change at once while files move; the page hears of it at most so often.
     telling: AtomicBool,
+    told_large: AtomicBool,
+    /// The number of the clipboard when files for it began to come.
+    arriving: Mutex<Option<i64>>,
     me: std::sync::Weak<Shares>,
 }
 
@@ -72,6 +75,8 @@ impl Shares {
             own: Mutex::default(),
             dropped: Mutex::default(),
             telling: AtomicBool::new(false),
+            told_large: AtomicBool::new(false),
+            arriving: Mutex::default(),
             me: me.clone(),
         })
     }
@@ -129,6 +134,18 @@ impl Shares {
         *share = Some(s.clone());
         drop(share);
         self.watch(&Arc::downgrade(&s));
+        // The other one of two test runs on this computer.
+        #[cfg(feature = "selftest")]
+        if let Some(port) = std::env::var("OL_SHARE_HINT").ok().and_then(|p| p.parse::<u16>().ok()) {
+            let of = Arc::downgrade(&s);
+            std::thread::spawn(move || {
+                while let Some(s) = of.upgrade() {
+                    s.hint(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
+                    drop(s);
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            });
+        }
         self.offer();
         self.changed();
         Ok(())
@@ -165,6 +182,15 @@ impl Shares {
                 if ours || !company || me.app.platform.is_locked() {
                     continue;
                 }
+                let files = me.app.platform.clipboard_files();
+                if !files.is_empty() {
+                    // What came from there does not go back.
+                    let came = me.room().is_some_and(|r| files.iter().all(|f| f.starts_with(&r)));
+                    if let Some(s) = of.upgrade().filter(|_| !came) {
+                        me.copied_files(&s, files);
+                    }
+                    continue;
+                }
                 let clip = me.copied();
                 // Something else may have been copied while this was read; that is found next time.
                 if let (Some(c), true, Some(s)) = (clip, count() == now, of.upgrade()) {
@@ -172,6 +198,23 @@ impl Shares {
                 }
             }
         });
+    }
+    /// Files can be many; looking through them does not hold up what is copied next.
+    fn copied_files(self: &Arc<Self>, s: &Arc<Share>, files: Vec<PathBuf>) {
+        let (me, s) = (self.clone(), s.clone());
+        std::thread::spawn(move || {
+            if s.copied_files(&files).is_err_and(|e| e.code == ErrorCode::InvalidInput)
+                && !me.told_large.swap(true, Ordering::SeqCst)
+            {
+                // Said once: who copies large files here all day does not want to hear it every time.
+                let why = "500MB가 넘는 파일은 저절로 넘기지 않습니다. 설정의 ‘기기 함께 쓰기’에서 보내세요";
+                crate::alarm::trouble(&me.handle, "복사한 파일이 너무 큽니다", why);
+            }
+        });
+    }
+    fn room(&self) -> Option<PathBuf> {
+        let base = self.handle.path().app_cache_dir().ok()?;
+        Some(base.join(if self.app.demo { "copied-demo" } else { "copied" }))
     }
     fn copied(&self) -> Option<Clip> {
         let os = &self.app.platform;
@@ -312,12 +355,41 @@ impl Home for Shares {
             eprintln!("shared clipboard: {}", e.code.as_str());
         }
     }
+    /// The last ones stay: they may be on the clipboard still, or on their way out of it.
+    fn clip_room(&self) -> Option<PathBuf> {
+        if !self.app.platform.copies_files() {
+            return None;
+        }
+        let base = self.room()?;
+        let mut all: Vec<_> = base.read_dir().into_iter().flatten().flatten().map(|e| e.path()).collect();
+        // Named by the time they came.
+        all.sort();
+        let old = all.len().saturating_sub(1);
+        for p in all.into_iter().take(old) {
+            let _ = std::fs::remove_dir_all(p);
+        }
+        *lock(&self.arriving) = self.app.platform.clipboard_count();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+        Some(base.join(format!("{now:016}")))
+    }
+    fn clip_files(&self, _: &Peer, paths: &[PathBuf]) {
+        let mut own = lock(&self.own);
+        let count = || self.app.platform.clipboard_count();
+        // Something was copied here in the meantime: that is newer.
+        if *lock(&self.arriving) != count() {
+            return;
+        }
+        if let Err(e) = self.app.platform.set_clipboard_files(paths) {
+            eprintln!("shared files: {}", e.code.as_str());
+        }
+        *own = count();
+    }
     fn ended(&self, t: &Transfer) {
         let payload = json!({ "way": t.way, "state": t.state, "peer": t.peer_name, "count": t.count, "name": t.name, "message": t.message });
         self.app.bus.publish("share.ended", None, payload);
         if t.state == "done" && t.way == Way::In {
             self.sign("drop", u32::try_from(t.count).ok());
-        } else if t.state == "failed" {
+        } else if t.state == "failed" && !t.clip {
             self.sign("close", None);
         }
     }
