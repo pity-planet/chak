@@ -64,6 +64,44 @@ fn a_window_that_fills_the_screen_is_not_full_screen() {
     assert!(!without_frame(true, true, true));
 }
 
+/// Files that run instead of being shown.
+pub fn runs(path: &std::path::Path) -> bool {
+    const RUN: [&str; 24] = [
+        "exe",
+        "com",
+        "bat",
+        "cmd",
+        "ps1",
+        "psm1",
+        "vbs",
+        "vbe",
+        "js",
+        "jse",
+        "wsf",
+        "wsh",
+        "msi",
+        "msp",
+        "scr",
+        "hta",
+        "reg",
+        "cpl",
+        "pif",
+        "jar",
+        "msc",
+        "gadget",
+        "appref-ms",
+        "lnk",
+    ];
+    path.extension().is_some_and(|e| RUN.iter().any(|r| e.eq_ignore_ascii_case(r)))
+}
+#[test]
+fn programs_are_not_opened_like_papers() {
+    for (name, run) in [("a.EXE", true), ("설치.msi", true), ("b.pdf", false), ("폴더", false), ("c.exe.txt", false)]
+    {
+        assert_eq!(runs(std::path::Path::new(name)), run, "{name}");
+    }
+}
+
 #[derive(Default)]
 pub struct Filter {
     pub own: bool,

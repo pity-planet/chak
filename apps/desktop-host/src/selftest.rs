@@ -4718,7 +4718,6 @@ fn snap_test(_: &tauri::AppHandle) -> bool {
 }
 
 /// `--convert-test <result.json> <folder>`: every conversion macOS can do, with files made for the purpose.
-#[cfg(target_os = "macos")]
 fn convert_test(app: &tauri::AppHandle) -> bool {
     use tauri::Manager;
     let args: Vec<String> = std::env::args().skip_while(|a| a != "--convert-test").skip(1).take(2).collect();
@@ -4735,6 +4734,10 @@ fn convert_test(app: &tauri::AppHandle) -> bool {
         };
         run("modules.set", json!({ "id": "file", "enabled": true }));
         let files = app.state::<Arc<crate::file_commands::Files>>().inner().clone();
+        #[cfg(windows)]
+        if let Err(e) = ol_platform_windows::film(&dir.join("영상.mp4")) {
+            eprintln!("film: {}", e.message);
+        }
         let picture = |f: &str| json!({ "action": "convert_image", "format": f, "quality": 80, "keepMetadata": false });
         let mut log = Vec::new();
         for (name, action) in [
@@ -4772,8 +4775,88 @@ fn convert_test(app: &tauri::AppHandle) -> bool {
     });
     true
 }
-#[cfg(not(target_os = "macos"))]
-fn convert_test(_: &tauri::AppHandle) -> bool {
+
+/// `--system-test <result.json> <folder>`: what Windows itself does for the app, one after the other. The sound and the
+/// light are put back where they were.
+#[cfg(windows)]
+fn system_test(app: &tauri::AppHandle, os: &Arc<dyn PlatformAdapter>) -> bool {
+    let args: Vec<String> = std::env::args().skip_while(|a| a != "--system-test").skip(1).take(2).collect();
+    let [out, dir] = args.as_slice() else { return false };
+    let (app, os, out, dir) = (app.clone(), os.clone(), out.clone(), std::path::PathBuf::from(dir));
+    std::thread::spawn(move || {
+        pause(600);
+        let mut rows = Vec::new();
+        let mut row = |what: &str, ok: bool, detail: Value| {
+            rows.push(json!({ "part": "시스템", "what": what, "ok": ok, "detail": detail }))
+        };
+        let native = crate::file_commands::native();
+        if let Ok(before) = os.audio() {
+            let level = before.level.unwrap_or(0.5);
+            let none = os.set_volume(0.0);
+            row("음량 0은 음소거", none.as_ref().is_ok_and(|a| a.muted == Some(true)), json!(none.ok()));
+            let some = os.set_volume(0.2);
+            let near =
+                some.as_ref().is_ok_and(|a| a.muted == Some(false) && a.level.is_some_and(|l| (l - 0.2).abs() < 0.02));
+            row("다시 올리면 소리가 나옴", near, json!(some.ok()));
+            let _ = os.set_volume(level);
+            let _ = os.set_muted(before.muted == Some(true));
+            let after = os.audio().ok();
+            row("음량을 되돌림", after.as_ref().is_some_and(|a| a.muted == before.muted), json!(after));
+        } else {
+            row("음량 읽기", false, Value::Null);
+        }
+        let lights = os.brightness().unwrap_or_default();
+        for b in &lights {
+            let Some(level) = b.level else {
+                row("밝기를 조절할 수 없는 화면은 이유를 말함", b.reason.is_some(), json!(b.reason));
+                continue;
+            };
+            let want = if level > 0.5 { level - 0.2 } else { level + 0.2 };
+            let got = os.set_brightness(&b.display_id, want);
+            row("밝기 조절", got.as_ref().is_ok_and(|g| (g - want).abs() < 0.06), json!([level, want, got.ok()]));
+            let _ = os.set_brightness(&b.display_id, level);
+        }
+        let _ = os.load();
+        pause(1100);
+        let load = os.load();
+        let fine = load
+            .as_ref()
+            .is_some_and(|l| (0.0..=1.0).contains(&l.cpu) && l.memory_total > l.memory_used && l.memory_used > 0);
+        row(
+            "사용량",
+            fine,
+            json!(load.map(|l| json!([l.cpu, l.memory_used, l.memory_total, l.down, l.up, l.apps.len()]))),
+        );
+        let picture = native.decode_image(&dir.join("글자.png"));
+        let read = picture.and_then(|p| native.letters(&p)).map_err(|e| e.message);
+        let seen = read.as_deref().is_ok_and(|t| t.replace([' ', '\n'], "").contains("한글") && t.contains("2026"));
+        row("글자 인식", seen, json!(read));
+        let made = ol_platform_windows::film(&dir.join("영상.mp4")).map_err(|e| e.message);
+        row("시험용 영상 만들기", made.is_ok(), json!(made));
+        let frame = native.video_frame(&dir.join("영상.mp4"), 320).map(|b| (b.width, b.height)).map_err(|e| e.message);
+        row("영상의 한 장면", frame.as_ref().is_ok_and(|f| f.0 == 320 || f.1 == 320), json!(frame));
+        let t = Instant::now();
+        let web =
+            os.fetch("https://api.open-meteo.com/v1/forecast?latitude=37.57&longitude=126.98&current=temperature_2m");
+        row(
+            "인터넷 요청",
+            web.as_ref().is_ok_and(|b| b.starts_with(b"{")),
+            json!([web.map(|b| b.len()).map_err(|e| e.message), t.elapsed().as_millis()]),
+        );
+        let wrong = os.fetch("https://expired.badssl.com/").is_err();
+        row("인증서가 잘못된 곳은 거절", wrong, Value::Null);
+        row("실행 파일은 바로 열지 않음", os.open_path(std::path::Path::new("C:/시험/설치.exe")).is_err(), Value::Null);
+        row("앞에 있는 앱을 앎", os.front_app().is_some(), Value::Null);
+        row("HEIC와 FLAC", native.flac_supported(), json!({ "heic": native.heic_supported() }));
+        let failed = rows.iter().filter(|r| r["ok"] != true).count();
+        let text = json!({ "passed": rows.len() - failed, "failed": failed, "results": rows });
+        let _ = std::fs::write(&out, format!("{text:#}\n"));
+        app.exit(0);
+    });
+    true
+}
+#[cfg(not(windows))]
+fn system_test(_: &tauri::AppHandle, _: &Arc<dyn PlatformAdapter>) -> bool {
     false
 }
 
@@ -5543,7 +5626,6 @@ fn gallery(_: &tauri::AppHandle) -> bool {
 
 /// What the page is operated with: it finds a control by the name a screen reader says, makes sure that it can be seen,
 /// reached and is switched on, and presses it inside our own page. Nobody's pointer or keyboard is touched.
-#[cfg(target_os = "macos")]
 const HANDS: &str = r"(() => {
   if (window.T) return;
   const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
@@ -5598,13 +5680,14 @@ const HANDS: &str = r"(() => {
 /// `--today-test <result.json> <folder> <first|again>`: every function of 오늘 from the press of a button to what is
 /// stored and back to what is shown, on the real page of this running copy. The panel is made invisible, no sound is
 /// made, and calendar and reminders are made up. "again" looks after a restart whether everything is still there.
-#[cfg(target_os = "macos")]
 fn today_test(app: &tauri::AppHandle) -> bool {
+    #[cfg(target_os = "macos")]
     use tauri::Manager;
     let args: Vec<String> = std::env::args().skip_while(|a| a != "--today-test").skip(1).take(3).collect();
     let [out, dir, part] = args.as_slice() else { return false };
     let (app, out, dir, again) = (app.clone(), out.clone(), dir.clone(), part == "again");
     crate::slide::LOOK_ONLY.store(true, std::sync::atomic::Ordering::SeqCst);
+    #[cfg(target_os = "macos")]
     {
         // Out of the person's sight and out of the way of their pointer.
         let app = app.clone();
@@ -5644,14 +5727,9 @@ fn today_test(app: &tauri::AppHandle) -> bool {
     });
     true
 }
-#[cfg(not(target_os = "macos"))]
-fn today_test(_: &tauri::AppHandle) -> bool {
-    false
-}
 
 /// `--find-test <result.json> <folder>`: searches for files and looks at the disk on the real pages, with a home made up
 /// for it in OL_FIND_HOME. What is moved to the trash goes to OL_TEST_TRASH instead.
-#[cfg(target_os = "macos")]
 fn find_test(app: &tauri::AppHandle) -> bool {
     let args: Vec<String> = std::env::args().skip_while(|a| a != "--find-test").skip(1).take(2).collect();
     let [out, dir] = args.as_slice() else { return false };
@@ -5662,6 +5740,9 @@ fn find_test(app: &tauri::AppHandle) -> bool {
         use tauri::Manager;
         pause(900);
         let mut t = Today { app: app.clone(), n: 0, rows: Vec::new(), page: "slide", part: "파일 찾기" };
+        #[cfg(not(target_os = "macos"))]
+        let picture = |name: &str| pause(if dir.is_empty() || name.is_empty() { 0 } else { 100 });
+        #[cfg(target_os = "macos")]
         let picture = |name: &str| {
             pause(500);
             if let Some(id) = ol_platform_macos::probe::window_of(std::process::id().cast_signed()) {
@@ -5800,10 +5881,6 @@ fn find_test(app: &tauri::AppHandle) -> bool {
         app.exit(0);
     });
     true
-}
-#[cfg(not(target_os = "macos"))]
-fn find_test(_: &tauri::AppHandle) -> bool {
-    false
 }
 
 /// `--share-test <result.json> <folder> <a|b> <other port>`: one of two copies that act as two computers. They meet on the
@@ -6010,7 +6087,6 @@ fn share_test(_: &tauri::AppHandle) -> bool {
     false
 }
 
-#[cfg(target_os = "macos")]
 struct Today {
     app: tauri::AppHandle,
     n: u32,
@@ -6019,7 +6095,6 @@ struct Today {
     page: &'static str,
     part: &'static str,
 }
-#[cfg(target_os = "macos")]
 impl Today {
     fn run(&mut self, name: &str, args: Value) -> Value {
         self.n += 1;
@@ -7095,7 +7170,8 @@ pub fn start(app: &tauri::AppHandle, os: Arc<dyn PlatformAdapter>) -> bool {
         });
         return true;
     }
-    if desktop_test(app, &os)
+    if system_test(app, &os)
+        || desktop_test(app, &os)
         || put_back(app, &os)
         || over_test(app, &os)
         || over_input_test(app, &os)

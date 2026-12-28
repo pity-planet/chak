@@ -113,9 +113,13 @@ impl Recall {
         // `None` also when the copying app has marked the content as secret or passing.
         let count = os.clipboard_count();
         let Some(text) = os.clipboard_text() else {
-            #[cfg(target_os = "macos")]
             if self.prefs().file_refs && !self.app.demo && std::env::var_os("OL_TEST_CLIPBOARD").is_none() {
-                for path in pasteboard::files() {
+                #[cfg(target_os = "macos")]
+                let copied = pasteboard::files();
+                #[cfg(windows)]
+                let copied =
+                    ol_platform_windows::clipboard::files().into_iter().map(|p| p.to_string_lossy().into_owned());
+                for path in copied {
                     if !self.listening()
                         || !self.prefs().file_refs
                         || os.clipboard_count() != count
@@ -468,9 +472,6 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
     let h = handle.clone();
     r.register(on(write("recall.set")), move |_, args| {
         let p: Prefs = parse_args(args)?;
-        if !cfg!(target_os = "macos") && p.file_refs && !me(&h).prefs().file_refs {
-            return Err(AppError::unsupported("복사한 파일의 위치 저장은 macOS에서만 사용할 수 있습니다."));
-        }
         if !(1..=365).contains(&p.days) || !(1..=1000).contains(&p.megabytes) || p.excluded.len() > 100 {
             return Err(AppError::invalid("보관 기간은 1~365일, 최대 크기는 1~1000MB로 정하세요."));
         }

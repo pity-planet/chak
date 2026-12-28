@@ -72,6 +72,30 @@ pub fn text() -> Option<String> {
     }
 }
 
+/// Where the files on it lie, under the same conditions as text.
+pub fn files() -> Vec<std::path::PathBuf> {
+    use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+    // SAFETY: the clipboard stays open until `_open` goes; every name is asked for with the room it needs.
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return Vec::new();
+        }
+        let _open = Open;
+        if private() {
+            return Vec::new();
+        }
+        let Ok(h) = GetClipboardData(CF_HDROP.0.into()) else { return Vec::new() };
+        let drop = HDROP(h.0);
+        (0..DragQueryFileW(drop, u32::MAX, None).min(200))
+            .map(|i| {
+                let mut name = vec![0; DragQueryFileW(drop, i, None) as usize + 1];
+                let n = DragQueryFileW(drop, i, Some(&mut name)) as usize;
+                std::path::PathBuf::from(String::from_utf16_lossy(&name[..n]))
+            })
+            .collect()
+    }
+}
+
 /// # Safety
 /// The clipboard has to be open.
 unsafe fn bytes(format: u32) -> Option<Vec<u8>> {

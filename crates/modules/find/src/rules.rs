@@ -163,10 +163,35 @@ pub fn others(home: &Path) -> Vec<PathBuf> {
         "Caches/FamilyCircle",
         "Caches/com.apple.findmy.fmipcore",
     ];
+    /// The same on Windows, by the names the system and the apps give them.
+    const KEPT_THERE: &[&str] = &[
+        "Local/Packages",
+        "Local/Google/Chrome/User Data",
+        "Local/Microsoft/Edge/User Data",
+        "Local/BraveSoftware",
+        "Local/Naver/Naver Whale/User Data",
+        "Local/Microsoft/Outlook",
+        "Local/Microsoft/Credentials",
+        "Local/Microsoft/Vault",
+        "Local/Kakao",
+        "Roaming/Microsoft/Credentials",
+        "Roaming/Microsoft/Crypto",
+        "Roaming/Microsoft/Protect",
+        "Roaming/Microsoft/Vault",
+        "Roaming/Mozilla",
+        "Roaming/Thunderbird",
+        "Roaming/Telegram Desktop",
+        "Roaming/discord",
+        "Roaming/Slack",
+    ];
+    let data = home.join("AppData");
+    // Piece by piece, so that the names are joined the way the system writes them.
+    let there = KEPT_THERE.iter().map(|k| k.split('/').fold(data.clone(), |p, n| p.join(n)));
     let library = home.join("Library");
     KEPT.iter()
         .map(|k| library.join(k))
         .chain([home.join(".Trash"), home.join("Music/Music"), home.join("Pictures/Photos Library.photoslibrary")])
+        .chain(there)
         .collect()
 }
 
@@ -191,6 +216,12 @@ mod tests {
         let home = Path::new("/Users/someone");
         let r = Rules::new(Scope::All, home, &[home.join("Documents")]);
         assert_eq!(r.roots.len(), 1);
+        if cfg!(windows) {
+            let local = home.join("AppData").join("Local");
+            assert!(r.open(home, "AppData") && r.open(&local, "Temp") && !r.open(&local, "Packages"));
+            assert!(!r.open(&home.join("AppData").join("Roaming").join("Microsoft"), "Protect"));
+            return;
+        }
         let library = home.join("Library");
         assert!(r.listed(".zshrc") && r.open(home, "Library") && r.open(&library, "Fonts"));
         assert!(!r.open(&library, "Messages") && !r.open(&library, "Group Containers"));

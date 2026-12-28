@@ -6,11 +6,17 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# What only the tests of the app need.
+probe = []
+
 [dependencies]
 ol-core.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png", "bmp"] }
+# The same one `windows` is built on; its macro for our own COM objects asks for it by name.
+windows-core = "0.101.0"
 windows = { version = "0.101.0", features = [
   "Win32_Foundation", "Win32_System_Time", "Win32_System_Diagnostics_Debug",
   "Win32_System_WinRT", "Foundation", "UI", "Data_Pdf", "Graphics_Imaging", "Storage_Streams",
@@ -40,6 +46,9 @@ windows = { version = "0.101.0", features = [
   "Win32_UI_Shell_Common",
   "Win32_System_Registry",
 
+  "Win32_Networking_WinHttp", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis",
+  "Win32_System_RemoteDesktop", "Win32_System_ProcessStatus",
+  "Media_Ocr", "Media_Editing", "Globalization",
   "Win32_Security_Credentials",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",

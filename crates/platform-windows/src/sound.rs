@@ -23,7 +23,10 @@ fn endpoint(level: Option<f64>, mute: Option<bool>) -> windows::core::Result<Aud
             if !v.is_finite() {
                 return Err(windows::Win32::Foundation::E_INVALIDARG.into());
             }
-            volume.SetMasterVolumeLevelScalar(v.clamp(0., 1.) as _, std::ptr::null())?;
+            let v = v.clamp(0., 1.);
+            volume.SetMasterVolumeLevelScalar(v as _, std::ptr::null())?;
+            // At nothing some devices still whisper, and one that is turned up wants to be heard.
+            volume.SetMute(v == 0., std::ptr::null())?;
         }
         if let Some(m) = mute {
             volume.SetMute(m, std::ptr::null())?

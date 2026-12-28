@@ -15,16 +15,10 @@ pub fn show(hwnd: isize, area: Rect) -> AppResult<()> {
             return Err(failed());
         }
         SetLayeredWindowAttributes(window, Default::default(), 255, LWA_ALPHA).map_err(|_| failed())?;
-        SetWindowPos(
-            window,
-            Some(HWND_BOTTOM),
-            area.x as i32,
-            area.y as i32,
-            area.w as i32,
-            area.h as i32,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
-        )
-        .map_err(|_| failed())
+        let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED;
+        SetWindowPos(window, Some(HWND_BOTTOM), 0, 0, 0, 0, how).map_err(|_| failed())?;
+        // An unseen frame around it would leave a rim of the wallpaper.
+        crate::overlay::put(hwnd, area).map_err(|_| failed())
     }
 }
 

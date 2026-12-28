@@ -80,38 +80,61 @@ impl PlatformAdapter for WinAdapter {
         }
     }
 
-    fn hide_app(&self, _id: &str, _hidden: bool) -> AppResult<()> {
-        Err(AppError::unsupported(crate::BACKGROUND))
+    /// A window that is hidden would be lost if this app ended before showing it again. In the taskbar it is as well out of
+    /// the way, and the person can always reach it.
+    fn hide_app(&self, id: &str, hidden: bool) -> AppResult<()> {
+        let app = win::lookup(id)?.1.app_id;
+        for w in win::list()?.into_iter().filter(|w| w.app_id == app && w.minimized != hidden) {
+            if hidden {
+                win::minimize(&w.id, true)?;
+            } else {
+                win::unfold(&w.id)?;
+            }
+        }
+        Ok(())
     }
-    fn open_behind(&self, _id: &str) -> AppResult<()> {
-        Err(AppError::unsupported(crate::BACKGROUND))
+    fn is_away(&self, id: &str) -> bool {
+        win::lookup(id).is_ok_and(|(_, w)| w.minimized)
+    }
+    fn open_behind(&self, id: &str) -> AppResult<()> {
+        apps::launch(id, true)
+    }
+    fn front_app(&self) -> Option<String> {
+        win::front_app()
+    }
+    fn load(&self) -> Option<Load> {
+        crate::load::load()
     }
     fn press_at(&self, _id: &str, _x: f64, _y: f64) -> AppResult<()> {
         Err(AppError::unsupported(crate::BACKGROUND))
     }
-    fn watch_presence(&self, _listener: std::sync::Arc<dyn Fn(Presence) + Send + Sync>) -> AppResult<()> {
-        Err(AppError::unsupported(crate::EVENTS))
+    fn watch_presence(&self, listener: std::sync::Arc<dyn Fn(Presence) + Send + Sync>) -> AppResult<()> {
+        crate::events::presence(listener)
     }
-    fn watch_displays(&self, _listener: std::sync::Arc<dyn Fn() + Send + Sync>) -> AppResult<()> {
-        Err(AppError::unsupported(crate::EVENTS))
+    fn watch_displays(&self, listener: std::sync::Arc<dyn Fn() + Send + Sync>) -> AppResult<()> {
+        crate::events::displays(listener)
     }
-    fn watch_audio(&self, _listener: std::sync::Arc<dyn Fn() + Send + Sync>) -> AppResult<()> {
-        Err(AppError::unsupported(crate::EVENTS))
+    fn watch_audio(&self, listener: std::sync::Arc<dyn Fn() + Send + Sync>) -> AppResult<()> {
+        crate::events::audio(listener)
     }
-    fn fetch(&self, _url: &str) -> AppResult<Vec<u8>> {
-        Err(AppError::unsupported(crate::WEB))
+    fn fetch(&self, url: &str) -> AppResult<Vec<u8>> {
+        crate::net::fetch(url)
     }
     fn post(
         &self,
-        _url: &str,
-        _headers: &[(&str, &str)],
-        _body: &[u8],
-        _wait: std::time::Duration,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+        wait: std::time::Duration,
     ) -> AppResult<(u16, Vec<u8>)> {
-        Err(AppError::unsupported(crate::WEB))
+        crate::net::post(url, headers, body, wait)
     }
-    fn open_path(&self, _path: &std::path::Path) -> AppResult<()> {
-        Err(AppError::unsupported(crate::PATH))
+    fn open_path(&self, path: &std::path::Path) -> AppResult<()> {
+        // What would run instead of being shown is left to the Explorer, which asks first.
+        if crate::logic::runs(path) {
+            return Err(AppError::unsupported(crate::PATH));
+        }
+        self.open_url(&path.to_string_lossy())
     }
     fn host_name(&self) -> String {
         use windows::Win32::System::SystemInformation::{ComputerNameDnsHostname, GetComputerNameExW};
@@ -301,7 +324,7 @@ impl PlatformAdapter for WinAdapter {
         apps::list()
     }
     fn launch_app(&self, id: &str) -> AppResult<()> {
-        apps::launch(id)
+        apps::launch(id, false)
     }
     fn reveal(&self, path: &std::path::Path) -> AppResult<()> {
         apps::reveal(path)
@@ -313,7 +336,7 @@ impl PlatformAdapter for WinAdapter {
         if r.0 as isize > 32 {
             Ok(())
         } else {
-            Err(AppError::internal("브라우저를 열지 못했습니다."))
+            Err(AppError::internal("열지 못했습니다. 여는 앱이 정해져 있는지 확인하세요."))
         }
     }
     fn app_icon(&self, id: &str, size: u32) -> AppResult<Vec<u8>> {
@@ -324,6 +347,7 @@ impl PlatformAdapter for WinAdapter {
     }
     fn set_volume(&self, v: f64) -> AppResult<Audio> {
         let audio = crate::sound::access(Some(v), None)?;
+        // The panel shows it already.
         if let Some(level) = audio.level {
             if crate::overlay::meter(None, if audio.muted == Some(true) { 0. } else { level }).is_err() {
                 eprintln!("음량 막대 표시 실패");

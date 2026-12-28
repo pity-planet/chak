@@ -81,6 +81,11 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
     if demo || perf {
         dir.push(if perf { "perf" } else { "demo" });
     }
+    // Tests begin with nothing. The Mac gives them a home of their own; Windows knows the folder from no variable.
+    #[cfg(feature = "selftest")]
+    if let Some(own) = std::env::var_os("OL_TEST_DATA").filter(|_| demo) {
+        dir = own.into();
+    }
     let state = Arc::new(App::new(ol_storage::Store::open(&dir)?, platform(), demo, perf)?);
     let emitter = handle.clone();
     state.bus.subscribe(move |event| {
@@ -184,7 +189,6 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
                     let app = app.clone();
                     std::thread::spawn(move || {
                         let _ = slide::hide(&app);
-                        #[cfg(target_os = "macos")]
                         over::put_aside(&app);
                     });
                 }
@@ -222,7 +226,6 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
             // The system settles its own windows first.
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(400));
-                #[cfg(target_os = "macos")]
                 over::put_aside(&app);
                 slide::displays_changed(&app);
                 let _ = ambient_commands::start(&app);

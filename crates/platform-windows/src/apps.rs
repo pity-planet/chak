@@ -6,7 +6,10 @@ use ::windows::{
         Graphics::{Gdi::*, Imaging::*},
         Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_TargetParsingPath},
         System::Com::*,
-        UI::{Shell::*, WindowsAndMessaging::SW_SHOWNORMAL},
+        UI::{
+            Shell::*,
+            WindowsAndMessaging::{SW_SHOWNOACTIVATE, SW_SHOWNORMAL},
+        },
     },
 };
 use ol_core::{window::AppInfo, AppError, AppResult, ErrorCode};
@@ -169,8 +172,9 @@ fn with_item<T: Send + 'static>(id: &str, f: impl Fn(&IShellItem) -> AppResult<T
     })
 }
 
-pub fn launch(id: &str) -> AppResult<()> {
-    with_item(id, |item| {
+/// `behind` leaves the keyboard where it is, as far as the app itself agrees.
+pub fn launch(id: &str, behind: bool) -> AppResult<()> {
+    with_item(id, move |item| {
         // SAFETY: PIDL comes directly from AppsFolder and lives through execution.
         unsafe {
             let pidl = SHGetIDListFromObject(item).map_err(|_| failure())?;
@@ -178,7 +182,7 @@ pub fn launch(id: &str) -> AppResult<()> {
                 cbSize: size_of::<SHELLEXECUTEINFOW>() as _,
                 fMask: SEE_MASK_IDLIST | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
                 lpIDList: pidl.cast(),
-                nShow: SW_SHOWNORMAL.0,
+                nShow: if behind { SW_SHOWNOACTIVATE.0 } else { SW_SHOWNORMAL.0 },
                 ..Default::default()
             };
             let r = ShellExecuteExW(&mut exec);

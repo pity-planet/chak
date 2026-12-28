@@ -161,7 +161,9 @@ fn internal(
                 let mut out = None;
                 s.ExecMethod(&path, &"WmiSetBrightness".into(), Default::default(), None, &input, Some(&mut out), None)
                     .ok()?;
-                if u32::try_from(&property(&out?, w!("ReturnValue"))?).ok()? != 0 {
+                // Many drivers answer nothing at all when it went well; what counts is read back below.
+                let said = out.and_then(|o| property(&o, w!("ReturnValue"))).and_then(|v| u32::try_from(&v).ok());
+                if said.is_some_and(|v| v != 0) {
                     return None;
                 }
                 if step != target {

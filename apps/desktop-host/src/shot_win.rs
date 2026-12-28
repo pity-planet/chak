@@ -8,17 +8,17 @@ use std::{path::PathBuf, sync::Arc};
 use tauri::{AppHandle, Manager};
 
 pub(super) fn copy(png: &[u8]) -> AppResult<()> {
-    let bad = || AppError::invalid("스크린샷을 읽지 못했습니다.");
-    let (w, h) = size_of(png).ok_or_else(bad)?;
-    if u64::from(w) * u64::from(h) > 64_000_000 {
-        return Err(bad());
-    }
-    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|_| bad())?;
-    shot::copy(w, h, image.into_rgba8().into_raw())
+    ol_platform_windows::clipboard::set_picture(png)
+        .ok_or_else(|| AppError::internal("스크린샷을 클립보드에 복사하지 못했습니다."))
 }
 
-pub(super) fn text(_: &Shot) -> AppResult<String> {
-    Err(AppError::unsupported("글자 인식은 아직 Windows에서 사용할 수 없습니다."))
+pub(super) fn text(s: &Shot) -> AppResult<String> {
+    let os = crate::file_commands::native();
+    let text = os.letters(&os.decode_image(&s.file)?)?.trim().to_owned();
+    if !text.is_empty() {
+        crate::system_commands::copy(text.clone())?;
+    }
+    Ok(text)
 }
 
 pub(super) fn folder(h: &AppHandle) -> AppResult<PathBuf> {

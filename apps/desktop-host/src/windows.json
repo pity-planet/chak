@@ -345,6 +345,7 @@
     "shot.copy",
     "shot.image",
     "shot.save",
+    "shot.text",
     "slide.drag",
     "slide.flow",
     "slide.get",

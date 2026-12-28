@@ -163,6 +163,10 @@ mod fall {
         Some(Way { screen, side: Side::Bottom, at, window, radius: 8.0, glow })
     }
     pub fn come(app: &AppHandle, w: &WebviewWindow) -> AppResult<()> {
+        #[cfg(feature = "selftest")]
+        if crate::slide::looks_only() {
+            return overlay::show(w.hwnd().map_err(ui)?.0 as isize);
+        }
         let front = || w.show().and_then(|()| w.unminimize()).and_then(|()| w.set_focus()).map_err(ui);
         let there = w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false);
         let Some(way) = way(app, w).filter(|_| !there && !crate::slide::reduce_motion(app)) else { return front() };

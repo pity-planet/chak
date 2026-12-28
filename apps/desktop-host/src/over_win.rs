@@ -263,6 +263,26 @@ pub fn edge_touched(app: &AppHandle) -> AppResult<()> {
     call(app, false).map(drop)
 }
 
+/// The screen is locked, or there is another one: the card goes, and what waits unseen stays beyond all screens.
+pub fn put_aside(app: &AppHandle) {
+    let Some(o) = app.try_state::<Arc<Over>>().map(|o| o.inner().clone()) else { return };
+    log(push_out(app));
+    let _lock = o.moving.lock().unwrap_or_else(PoisonError::into_inner);
+    let (p, items) = (app.state::<Slide>().prefs(), o.state().items.clone());
+    let Ok(all) = o.app.platform.list_displays() else { return };
+    let left = all.iter().map(|d| d.frame.x).fold(f64::MAX, f64::min);
+    let right = all.iter().map(|d| d.frame.x + d.frame.w).fold(f64::MIN, f64::max);
+    for i in items {
+        let Ok(w) = o.app.platform.window(&i.window) else { continue };
+        let x = if p.edge == Edge::Left { left - w.bounds.w - 24. } else { right + 24. };
+        if !w.minimized && (w.bounds.x - x).abs() > 3. {
+            let to = ol_core::window::Rect { x, ..w.bounds };
+            log(app.state::<WindowService>().note_place(i.slot, to));
+            log(o.app.platform.shift_window(&i.window, x, w.bounds.y));
+        }
+    }
+}
+
 /// Another window came to the front.
 pub fn front_changed(app: &AppHandle, _pid: i32) {
     let Some(over) = app.try_state::<Arc<Over>>().map(|o| o.inner().clone()) else { return };

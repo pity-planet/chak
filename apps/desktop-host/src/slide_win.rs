@@ -217,6 +217,8 @@ pub fn show(
     reduce: bool,
     place: Place,
 ) -> AppResult<()> {
+    #[cfg(feature = "selftest")]
+    let keyboard = keyboard && !looks_only();
     let Some((w, h)) = window(app) else { return Ok(()) };
     let screen = match air::screen_of(app, &to) {
         Some(d) => d,

@@ -321,6 +321,33 @@ pub fn minimize(id: &str, m: bool) -> AppResult<()> {
     show(lookup(id)?.0, id, m, false)
 }
 
+/// Out of the taskbar again, without the keyboard.
+pub fn unfold(id: &str) -> AppResult<()> {
+    let h = lookup(id)?.0;
+    ready(h, id)?;
+    // SAFETY: validated window, an asynchronous request only.
+    if unsafe { ShowWindowAsync(h, SW_SHOWNOACTIVATE) }.as_bool() {
+        Ok(())
+    } else {
+        Err(failed())
+    }
+}
+/// The app in front, also when it has no window that could be moved.
+pub fn front_app() -> Option<String> {
+    // SAFETY: a handle that is only asked about, and a buffer of the size given.
+    unsafe {
+        let h = GetForegroundWindow();
+        if let Some(w) = inspect(h) {
+            return Some(w.app_id);
+        }
+        let (_, p) = identity(h)?;
+        let mut path = vec![0; 32768];
+        let mut n = path.len() as u32;
+        QueryFullProcessImageNameW(*p, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n).ok()?;
+        Some(package(*p).unwrap_or_else(|| apps::desktop_id(&wide(&path[..n as usize]))))
+    }
+}
+
 pub fn activate(id: &str) -> AppResult<()> {
     let h = lookup(id)?.0;
     show(h, id, false, false)?;

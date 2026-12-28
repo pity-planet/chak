@@ -234,6 +234,16 @@
     update(point(e));
   }
 
+  const mac = navigator.userAgent.includes("Mac");
+  /** Reads what is written in the picture, on this computer. */
+  async function letters() {
+    if (busy) return;
+    busy = true;
+    error = "";
+    try { said = (await call("shot.text", { id: mine })).text ? "글자를 복사했습니다" : "글자를 찾지 못했습니다"; }
+    catch (e) { error = e instanceof Error ? e.message : "글자를 읽지 못했습니다."; }
+    finally { busy = false; }
+  }
   async function run(action: "done" | "copy" | "save") {
     if (start) cancel();
     if (busy || (!ready && action !== "done")) return;
@@ -317,6 +327,8 @@
     <i></i>
     <button aria-label="실행 취소" title="실행 취소" disabled={!back} onclick={() => step(false)}><Pix name="undo" size={15}/></button>
     <button aria-label="다시 실행" title="다시 실행" disabled={!ahead} onclick={() => step(true)}><Pix name="redo" size={15}/></button>
+    <!-- On the Mac this is on the card that comes first. -->
+    {#if !mac}<button aria-label="글자 복사" title="그림에 있는 글자 복사" onclick={letters}><Pix name="copy" size={15}/></button>{/if}
     <button class="btn strong" onclick={() => run("done")}>완료</button>
   </div>
   <div class="stage" bind:clientWidth={width} bind:clientHeight={height}>

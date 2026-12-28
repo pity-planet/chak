@@ -880,6 +880,8 @@ mod layer {
                 .focused(false)
                 .focusable(false)
                 .always_on_bottom(true)
+                .shadow(false)
+                .resizable(false)
                 .visible(false)
                 .on_navigation(crate::shell::own_page)
                 .build()
