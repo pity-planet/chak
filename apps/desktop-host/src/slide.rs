@@ -175,7 +175,7 @@ impl Prefs {
             self.dial_holds = Self::default().dial_holds;
         }
         self.floating = self.floating.filter(Rect::is_valid);
-        self.possible(cfg!(target_os = "macos"))
+        self.possible(cfg!(any(windows, target_os = "macos")))
     }
     /// What only macOS can do counts as off elsewhere, also when it was stored before.
     fn possible(mut self, mac: bool) -> Self {
@@ -912,7 +912,7 @@ pub fn refresh_edges(app: &AppHandle) -> AppResult<()> {
     let dock = if crate::bar::replaces(app) { None } else { dock_side() };
     #[cfg(not(target_os = "macos"))]
     let dock = dock_side();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     let top = if on && app.state::<crate::bar::Bar>().prefs().top != crate::bar::Top::Off {
         displays.iter().filter(|d| d.primary || p.all_displays).map(|d| d.frame).collect()
     } else {
@@ -920,7 +920,7 @@ pub fn refresh_edges(app: &AppHandle) -> AppResult<()> {
     };
     surface::edge_strip(
         app,
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         top,
         if on { at(&listening(&p, has_apps(app), dock)) } else { Vec::new() },
         &p,
@@ -967,7 +967,7 @@ pub fn stop(app: &AppHandle) {
     let _ = hide(app);
     let _ = surface::edge_strip(
         app,
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         Vec::new(),
         Vec::new(),
         &Prefs::default(),

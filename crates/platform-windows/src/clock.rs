@@ -169,44 +169,75 @@ fn ink(back: [u32; 2]) -> u32 {
         0x001a_1a1a
     }
 }
-fn paint(window: HWND, text: &[String; 3], at: RECT, back: [u32; 2], alpha: u8, k: f64) -> bool {
-    let (w, h) = (at.right - at.left, at.bottom - at.top);
-    if w <= 0 || h <= 0 || w > 400 || h > 1000 {
-        return false;
-    }
-    let info = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: w,
-            biHeight: -h,
-            biPlanes: 1,
-            biBitCount: 32,
+/// So many times larger the text is drawn before it is made small again. At its own size the old way of drawing leaves
+/// steps at the rims of small Hangul.
+const FINE: i32 = 4;
+
+/// A picture to draw on, given back with everything that belongs to it.
+struct Sheet {
+    dc: HDC,
+    picture: HBITMAP,
+    before: HGDIOBJ,
+    points: *mut u32,
+    size: (i32, i32),
+}
+impl Sheet {
+    fn new(w: i32, h: i32) -> Option<Self> {
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
             ..Default::default()
-        },
-        ..Default::default()
-    };
-    // SAFETY: everything made here is selected out and given back here; the picture has w times h points of four bytes and
-    // is only touched after the drawing is done.
-    unsafe {
-        let dc = CreateCompatibleDC(None);
-        let mut bits: *mut c_void = std::ptr::null_mut();
-        let Ok(picture) = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0) else {
-            let _ = DeleteDC(dc);
-            return false;
         };
-        let before = SelectObject(dc, picture.into());
-        let points = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (w * h) as usize);
-        let [from, to] = back.map(parts);
-        for (y, row) in points.chunks_exact_mut(w as usize).enumerate() {
-            let t = y as f64 / f64::from(h);
-            let [r, g, b] = [0, 1, 2].map(|i| (from[i] + (to[i] - from[i]) * t).round() as u32);
-            row.fill(r << 16 | g << 8 | b);
+        // SAFETY: what is made here is given back when this goes.
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            let Ok(picture) = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0) else {
+                let _ = DeleteDC(dc);
+                return None;
+            };
+            let before = SelectObject(dc, picture.into());
+            Some(Self { dc, picture, before, points: bits.cast(), size: (w, h) })
         }
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, COLORREF(ink(back)));
-        let all: f64 = LINES.iter().map(|l| l.1).sum::<f64>() * k;
-        let mut y = (f64::from(h) - all) / 2.0;
-        for (line, (size, high)) in text.iter().zip(LINES) {
+    }
+    fn points(&mut self) -> &mut [u32] {
+        // SAFETY: the picture has w times h points of four bytes, and what was drawn before is finished.
+        unsafe {
+            let _ = GdiFlush();
+            std::slice::from_raw_parts_mut(self.points, (self.size.0 * self.size.1) as usize)
+        }
+    }
+}
+impl Drop for Sheet {
+    fn drop(&mut self) {
+        // SAFETY: made by `new`, and the picture is selected out first.
+        unsafe {
+            SelectObject(self.dc, self.before);
+            let _ = DeleteObject(self.picture.into());
+            let _ = DeleteDC(self.dc);
+        }
+    }
+}
+/// How much of every point the text covers, from 0 to 255.
+fn letters(text: &[String; 3], w: i32, h: i32, k: f64) -> Option<Vec<u8>> {
+    let mut big = Sheet::new(w * FINE, h * FINE)?;
+    big.points().fill(0);
+    let k = k * f64::from(FINE);
+    let all: f64 = LINES.iter().map(|l| l.1).sum::<f64>() * k;
+    let mut y = (f64::from(h * FINE) - all) / 2.0;
+    // In line with the icons, which stand a point to the right to make room for their marks.
+    let aside = k.round() as i32;
+    for (line, (size, high)) in text.iter().zip(LINES) {
+        // SAFETY: the font is selected out and given back here; the text has its own length.
+        unsafe {
+            SetBkMode(big.dc, TRANSPARENT);
+            SetTextColor(big.dc, COLORREF(0x00ff_ffff));
             let font = CreateFontW(
                 -(size * k).round() as i32,
                 0,
@@ -217,52 +248,71 @@ fn paint(window: HWND, text: &[String; 3], at: RECT, back: [u32; 2], alpha: u8, 
                 0,
                 0,
                 DEFAULT_CHARSET,
-                OUT_DEFAULT_PRECIS,
+                OUT_TT_ONLY_PRECIS,
                 CLIP_DEFAULT_PRECIS,
                 ANTIALIASED_QUALITY,
                 0,
                 w!("Segoe UI"),
             );
-            let old = SelectObject(dc, font.into());
-            // In line with the icons, which stand a point to the right to make room for their marks.
-            let mut r = RECT {
-                left: (2.0 * k).round() as i32 / 2,
-                right: w + (2.0 * k).round() as i32 / 2,
-                top: y.round() as i32,
-                bottom: (y + high * k).round() as i32,
-            };
+            let old = SelectObject(big.dc, font.into());
+            let (top, bottom) = (y.round() as i32, (y + high * k).round() as i32);
+            let mut r = RECT { left: aside, right: w * FINE + aside, top, bottom };
             let mut t: Vec<u16> = line.encode_utf16().collect();
-            DrawTextW(dc, &mut t, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP);
-            SelectObject(dc, old);
+            DrawTextW(big.dc, &mut t, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP);
+            SelectObject(big.dc, old);
             let _ = DeleteObject(font.into());
-            y += high * k;
         }
-        let _ = GdiFlush();
-        // Text of this kind leaves no trace of how solid a point is.
-        points.iter_mut().for_each(|p| *p |= 0xff00_0000);
-        let how = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as u8,
-            SourceConstantAlpha: alpha,
-            AlphaFormat: AC_SRC_ALPHA as u8,
-            ..Default::default()
-        };
-        let (place, size, zero) = (POINT { x: at.left, y: at.top }, SIZE { cx: w, cy: h }, POINT::default());
-        let ok = UpdateLayeredWindow(
+        y += high * k;
+    }
+    let (wide, fine) = ((w * FINE) as usize, FINE as usize);
+    let points = big.points();
+    let share = |x: usize, y: usize| {
+        let sum: u32 = (0..fine)
+            .flat_map(|j| (0..fine).map(move |i| (y * fine + j) * wide + x * fine + i))
+            .map(|n| points[n] & 255)
+            .sum();
+        (sum / (fine * fine) as u32) as u8
+    };
+    Some((0..h as usize).flat_map(|y| (0..w as usize).map(move |x| (x, y))).map(|(x, y)| share(x, y)).collect())
+}
+fn paint(window: HWND, text: &[String; 3], at: RECT, back: [u32; 2], alpha: u8, k: f64) -> bool {
+    let (w, h) = (at.right - at.left, at.bottom - at.top);
+    if w <= 0 || h <= 0 || w > 400 || h > 1000 {
+        return false;
+    }
+    let (Some(mut sheet), Some(cover)) = (Sheet::new(w, h), letters(text, w, h, k)) else { return false };
+    let ([from, to], ink) = (back.map(parts), parts(ink(back)));
+    for (n, (point, c)) in sheet.points().iter_mut().zip(cover).enumerate() {
+        let t = (n / w as usize) as f64 / f64::from(h);
+        let c = f64::from(c) / 255.0;
+        let [r, g, b] = [0, 1, 2].map(|i| {
+            let ground = from[i] + (to[i] - from[i]) * t;
+            (ground + (ink[i] - ground) * c).round() as u32
+        });
+        *point = 0xff00_0000 | r << 16 | g << 8 | b;
+    }
+    let how = BLENDFUNCTION {
+        BlendOp: AC_SRC_OVER as u8,
+        SourceConstantAlpha: alpha,
+        AlphaFormat: AC_SRC_ALPHA as u8,
+        ..Default::default()
+    };
+    let (place, size, zero) = (POINT { x: at.left, y: at.top }, SIZE { cx: w, cy: h }, POINT::default());
+    // SAFETY: our own window and a finished picture; all records live until the call is over.
+    unsafe {
+        UpdateLayeredWindow(
             window,
             None,
             Some(&place),
             Some(&size),
-            Some(dc),
+            Some(sheet.dc),
             Some(&zero),
             COLORREF(0),
             Some(&how),
             ULW_ALPHA,
-        );
-        SelectObject(dc, before);
-        let _ = DeleteObject(picture.into());
-        let _ = DeleteDC(dc);
-        ok.is_ok()
+        )
     }
+    .is_ok()
 }
 
 #[cfg(test)]
@@ -285,6 +335,13 @@ mod tests {
         // Between the battery above and the bell below.
         assert!(r.top >= 1624 && r.bottom <= 1720 && r.bottom - r.top >= 87);
         assert!(covered(RECT { left: 0, top: 0, right: 96, bottom: 300 }, seen, 2.0).is_none());
+    }
+    #[test]
+    fn small_letters_have_soft_rims() {
+        let cover = letters(&["8:42".into(), "12월".into(), "28일".into()], 72, 92, 2.0).unwrap();
+        let (full, soft) =
+            (cover.iter().filter(|c| **c > 250).count(), cover.iter().filter(|c| (1..=250).contains(*c)).count());
+        assert!(full > 50 && soft > 300, "{full} {soft}");
     }
     #[test]
     fn ink_can_be_read() {

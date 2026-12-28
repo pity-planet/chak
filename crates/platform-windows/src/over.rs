@@ -82,6 +82,63 @@ mod native {
         // SAFETY: validated window, only changes stacking order.
         unsafe { SetWindowPos(h, Some(HWND_BOTTOM), 0, 0, 0, 0, how) }.map_err(|_| denied())
     }
+    /// Whether a button is held down on something that is neither this window nor of its app, nor ours, nor the taskbar.
+    pub fn elsewhere(id: &str) -> bool {
+        use windows::Win32::Foundation::{HWND, POINT};
+        if !crate::overlay::pressed() {
+            return false;
+        }
+        let Some(card) = crate::logic::Key::parse(id).map(|k| HWND(k.0 as _)) else { return false };
+        let pid = |h: HWND| {
+            let mut pid = 0;
+            // SAFETY: a live output; a window that is gone answers with zero.
+            unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+            pid
+        };
+        let (mut p, mut class) = (POINT::default(), [0; 64]);
+        // SAFETY: live outputs of the sizes given; handles are only asked about.
+        let on = unsafe {
+            if GetCursorPos(&mut p).is_err() {
+                return false;
+            }
+            let on = GetAncestor(WindowFromPoint(p), GA_ROOT);
+            GetClassNameW(on, &mut class);
+            on
+        };
+        let class = crate::displays::wide(&class);
+        on != card
+            && pid(on) != pid(card)
+            && pid(on) != std::process::id()
+            && !matches!(
+                class.as_str(),
+                "Shell_TrayWnd"
+                    | "Shell_SecondaryTrayWnd"
+                    | "XamlExplorerHostIslandWindow"
+                    | "TopLevelWindowForOverflowXamlIsland"
+            )
+    }
+    /// Gives a window the size it has in Slide Over, beyond the screen. It may keep to a width of its own.
+    pub fn prepare(id: &str, wanted: Rect, beyond: f64) -> AppResult<Rect> {
+        let (_, w) = lookup(id)?;
+        let fits = (w.bounds.w - wanted.w).abs() < 1. && (w.bounds.h - wanted.h).abs() < 1.;
+        // One that waited has its size already.
+        if fits && !w.minimized && !w.fullscreen {
+            return Ok(w.bounds);
+        }
+        place(id, Rect { x: beyond, ..wanted })
+    }
+    /// Moves it there at once, on top of all others but below `rim`.
+    pub fn seat(id: &str, to: Rect, rim: Option<isize>) -> AppResult<Rect> {
+        let (h, _) = lookup(id)?;
+        set_topmost(id, true)?;
+        let (outer, visible) = frames(h).ok_or_else(denied)?;
+        let [x, y, _, _] = adjust(Rect { w: visible.w, h: visible.h, ..to }, outer, visible).ok_or_else(denied)?;
+        let after = rim.map_or(HWND_TOPMOST, |r| windows::Win32::Foundation::HWND(r as _));
+        // SAFETY: validated window, a handle of ours, and no size.
+        unsafe { SetWindowPos(h, Some(after), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER) }
+            .map_err(|_| denied())?;
+        Ok(lookup(id)?.1.bounds)
+    }
     pub fn slide(id: &str, area: Rect, edge: Edge, width: f64, show: bool, reduce: bool) -> AppResult<Rect> {
         let (h, w) = lookup(id)?;
         let left = edge == Edge::Left;

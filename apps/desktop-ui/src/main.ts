@@ -25,6 +25,8 @@ const PAGES = {
   shelf: () => import("./Shelf.svelte"),
   air: () => import("./Air.svelte"),
   note: () => import("./Note.svelte"),
+  rim: () => import("./Rim.svelte"),
+  nub: () => import("./Nub.svelte"),
   main: () => import("./App.svelte"),
 };
 const name = document.documentElement.dataset["page"] ?? "main";

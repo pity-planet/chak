@@ -22,6 +22,9 @@ mod corners;
 mod data;
 #[cfg(target_os = "macos")]
 mod drag_snap;
+#[cfg(windows)]
+#[path = "edges_win.rs"]
+mod edges;
 mod file_commands;
 mod find;
 mod flow;
@@ -46,6 +49,9 @@ mod pip;
 mod progress;
 mod recall;
 mod remote;
+#[cfg(windows)]
+#[path = "rim_win.rs"]
+mod rim;
 #[cfg(target_os = "macos")]
 mod ring;
 #[cfg(feature = "selftest")]
@@ -182,6 +188,7 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
     {
         taskbar::refresh(&state);
         let _ = bar::refresh(handle);
+        let _ = edges::refresh_keys(&state);
     }
     if state.is_enabled(ModuleId::Window) {
         // Windows an interrupted run left at the side go back to where the user had them.
@@ -384,7 +391,9 @@ fn main() {
                 std::process::exit(1);
             }
             // Started by hand there is something to see at once; at login it stays quietly in the menu bar.
-            if !demo && !perf && !has(AT_LOGIN) && !has(share::SEND) {
+            // A test that runs beside the copy the person works with has no keys to open anything with.
+            let test = cfg!(feature = "selftest") && std::env::var_os("OL_TEST_OPEN").is_some();
+            if test || !demo && !perf && !has(AT_LOGIN) && !has(share::SEND) {
                 commands::run_in_background(app.handle(), "surface.show", json!({}));
             }
             Ok(())

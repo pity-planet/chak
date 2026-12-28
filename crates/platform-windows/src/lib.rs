@@ -46,9 +46,13 @@ pub use media::WinMedia;
 #[cfg(windows)]
 pub use player::WinPlayers;
 #[cfg(windows)]
+pub mod actions;
+#[cfg(windows)]
 pub mod catch;
 #[cfg(windows)]
 mod clock;
+#[cfg(windows)]
+pub mod copilot;
 #[cfg(windows)]
 pub mod dock;
 #[cfg(windows)]
@@ -60,6 +64,8 @@ mod net;
 pub mod over;
 #[cfg(windows)]
 pub mod overlay;
+#[cfg(windows)]
+pub mod push;
 #[cfg(windows)]
 mod sendto;
 #[cfg(windows)]

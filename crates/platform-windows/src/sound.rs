@@ -38,3 +38,18 @@ fn endpoint(level: Option<f64>, mute: Option<bool>) -> windows::core::Result<Aud
         })
     }
 }
+/// The other way around. Answers whether the microphone is silent now.
+pub fn switch_mic() -> AppResult<bool> {
+    crate::apps::shell(|_| {
+        // SAFETY: all interfaces stay in the initialized apartment, with no event context.
+        let now = || unsafe {
+            let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let volume: IAudioEndpointVolume =
+                devices.GetDefaultAudioEndpoint(eCapture, eCommunications)?.Activate(CLSCTX_ALL, None)?;
+            let silent = !volume.GetMute()?.as_bool();
+            volume.SetMute(silent, std::ptr::null())?;
+            windows::core::Result::Ok(volume.GetMute()?.as_bool())
+        };
+        now().map_err(|_| AppError::unsupported("사용 중인 마이크를 찾을 수 없습니다."))
+    })
+}

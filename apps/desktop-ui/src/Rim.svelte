@@ -1,0 +1,110 @@
+<script lang="ts">
+  /**
+   * The form a Slide Over card hangs in on Windows. It comes out of the side of the screen as a drop, opens in the middle
+   * for the window of the app that lies behind it, and has a handle at its free side for whoever has only a mouse.
+   */
+  import { onMount } from "svelte";
+  import { call, subscribe, type RimFlow } from "./lib/api";
+  import { css, Form, hung, type Spring } from "./look/drop";
+  import { follow } from "./look/paint";
+  import Pix, { type Pic } from "./look/Pix.svelte";
+
+  const END = 31, RIM = 6, RADIUS = 8, ROW = 34, WIDE = 118;
+  const LIVELY: Spring = [300, 25], CALM: Spring = [210, 28];
+  let v = $state<RimFlow | null>(null);
+  let open = $state(false), lid = $state(true), settled = $state(false), over = $state(-1);
+  let form: HTMLElement, ring: HTMLElement, tab: HTMLElement;
+  let body = new Form([0, 0, 0, 1]), bulge = new Form([26, 0]);
+  let frame = 0, away = 0;
+  /** Only a form that is larger than the way through it can have one: while the drop grows there is none. */
+  let ringed = false;
+  const seconds = () => performance.now() / 1000;
+  const right = $derived(v?.edge !== "left");
+  /** Along the side and away from the screen's edge, as points of the page. */
+  const place = (along: number, far: number) => [right ? v!.w - far : far, along] as const;
+  const rows = $derived<[string, Pic, string][]>(!v ? [] : [
+    ["in", right ? "right" : "left", "넣기"], ...(v.many ? [["next", "stack", "다음 앱"] as [string, Pic, string]] : []),
+    ["width", v.wide ? "minus" : "plus", v.wide ? "좁게" : "넓게"], ["out", "out", "창으로 꺼내기"],
+  ]);
+  /** The way through to the window, a hair smaller than that, so that nothing shines through between the two. */
+  function hole(): string {
+    const [x, y, w, h] = v!.card, a = x + 0.5, b = y + 0.5, c = x + w - 0.5, d = y + h - 0.5, r = RADIUS;
+    return `M${a + r} ${b}H${c - r}Q${c} ${b} ${c} ${b + r}V${d - r}Q${c} ${d} ${c - r} ${d}H${a + r}Q${a} ${d} ${a} ${d - r}V${b + r}Q${a} ${b} ${a + r} ${b}Z`;
+  }
+  function draw() {
+    if (!v) return;
+    const now = seconds(), [from, to, far, drop] = body.now(now)[0] as [number, number, number, number], [half, reach] = bulge.now(now)[0] as [number, number];
+    const outline = css([hung(from, to, far, drop, v.h, place)]);
+    form.style.clipPath = outline;
+    ring.style.clipPath = !ringed ? "inset(50%)" : outline.replace('path("', 'path(evenodd,"').replace(/"\)$/, `${hole()}")`);
+    const m = v.h / 2, foot = v.card[2] + RIM - 0.5;
+    tab.style.clipPath = reach > 0.3 ? css([hung(m - half, m + half, reach, 0, v.h, (along, far) => place(along, foot + far))]) : "inset(50%)";
+    frame = body.moving(now) || bulge.moving(now) ? requestAnimationFrame(draw) : 0;
+  }
+  function go() { cancelAnimationFrame(frame); draw(); }
+  const bend = (half: number, reach: number, s: Spring) => { bulge.go([half, reach], v?.reduce ? null : [s, s], seconds()); go(); };
+  function play(next: RimFlow | null) {
+    if (!next || next.turn <= (v?.turn ?? -1)) return;
+    const whole = [END, next.h - END, next.card[2] + RIM, 0];
+    v = next;
+    if (next.way === "none") { form.style.clipPath = ring.style.clipPath = tab.style.clipPath = "inset(50%)"; lid = true; settled = open = ringed = false; cancelAnimationFrame(frame); return; }
+    if (next.way === "come" || next.way === "stay") {
+      const m = next.h / 2, still = next.reduce || next.way === "stay";
+      if (!still) body = new Form([m - 34, m + 34, 0, 1]);
+      body.go(whole, still ? null : [[170, 25.5], [170, 25.5], [250, 29], [112, 20.4]], seconds());
+      clearTimeout(away);
+      const clear = () => { lid = false; settled = ringed = true; bend(26, 16, LIVELY); };
+      if (still) clear(); else { lid = true; settled = ringed = false; bulge = new Form([26, 0]); away = window.setTimeout(clear, 260); }
+      go();
+    } else if (next.way === "shut") { clearTimeout(away); open = false; lid = true; settled = false; bend(26, 0, CALM); }
+    else if (next.way === "go") { ringed = false; const m = next.h / 2; body.go([m - 34, m + 34, 0, 1], [[520, 45], [520, 45], [520, 45], [520, 45]], seconds()); go(); }
+  }
+  let leaving = 0;
+  function unfold() {
+    clearTimeout(leaving);
+    if (open || !settled) return;
+    open = true;
+    void call("rim.open", { on: true });
+    bend((rows.length * ROW) / 2 + 6, WIDE, LIVELY);
+  }
+  function fold() {
+    clearTimeout(leaving);
+    leaving = window.setTimeout(() => { if (!open) return; open = false; over = -1; void call("rim.open", { on: false }); if (settled) bend(26, 16, CALM); }, 280);
+  }
+  function pick(what: string) { open = false; over = -1; void call("rim.open", { on: false }); if (settled) bend(26, 16, CALM); void call("over.tool", { what }).catch(() => {}); }
+  onMount(() => {
+    const paint = follow(["motion", "contrast"]);
+    const ask = () => void call("rim.flow", {}).then(play, () => {});
+    const end = subscribe(({ type, payload }) => { if (type === "rim.flow") play(payload as RimFlow); }, ask);
+    void end.then(ask);
+    return () => { paint(); cancelAnimationFrame(frame); void end.then((f) => f()); };
+  });
+</script>
+
+<div class={["form", { lid }]} bind:this={form}></div>
+<div class="ring" bind:this={ring}></div>
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="tab" bind:this={tab} onpointerenter={unfold} onpointerleave={fold} style:--at={over}>
+  {#if v}
+    <div class={["stage", { right }]} style:left={`${right ? v.card[0] - RIM - WIDE : v.card[0] + v.card[2] + RIM}px`} style:width={`${WIDE}px`}>
+      <span class={["sign", { gone: open }]}><Pix name={right ? "right" : "left"} size={11} /></span>
+      <div class={["rows", { open }]} style:height={`${rows.length * ROW}px`}>
+        {#if over >= 0}<i class="glow" style:top={`${(over + 0.5) * ROW}px`}></i>{/if}
+        {#each rows as [id, pic, name], i (id)}
+          <button type="button" tabindex={open ? 0 : -1} onpointerenter={() => (over = i)} onclick={() => (open ? pick(id) : unfold())}><Pix name={pic} size={11} /><span>{name}</span></button>
+        {/each}
+      </div>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .form, .ring { position: fixed; inset: 0; background: #000; clip-path: inset(50%); pointer-events: none; }
+  .form { opacity: 0; transition: opacity 130ms; } .form.lid { opacity: 1; transition: opacity 70ms; }
+  .tab { position: fixed; inset: 0; background: #000; clip-path: inset(50%); color: #fff; }
+  .stage { position: absolute; top: 0; bottom: 0; }
+  .sign { position: absolute; top: 50%; left: 8px; translate: -50% -50%; transition: opacity 100ms 60ms; } .right .sign { left: auto; right: 8px; translate: 50% -50%; } .gone { opacity: 0; transition-delay: 0ms; }
+  .rows { position: absolute; top: 50%; left: 8px; right: 8px; translate: 0 -50%; opacity: 0; pointer-events: none; transition: opacity 80ms; } .rows.open { opacity: 1; pointer-events: auto; transition: opacity 160ms 90ms; }
+  .glow { position: absolute; left: 50%; width: 192px; height: 120px; translate: -50% -50%; background: radial-gradient(closest-side, #2f7bff99, transparent); transition: top 160ms cubic-bezier(0.2, 0.78, 0.2, 1); pointer-events: none; }
+  button { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; margin: 2px 0; padding: 0 0 0 11px; border: 0; border-radius: 15px; background: none; color: #fff; font-size: 12px; font-weight: 500; text-align: left; white-space: nowrap; } button:hover { background: #ffffff33; }
+</style>

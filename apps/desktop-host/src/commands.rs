@@ -168,6 +168,8 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
             {
                 crate::taskbar::refresh(&a);
                 let _ = crate::bar::refresh(&h);
+                let _ = crate::edges::refresh_keys(&a);
+                let _ = crate::slide::refresh_edges(&h);
             }
             #[cfg(target_os = "macos")]
             {
@@ -452,6 +454,8 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
     #[cfg(windows)]
     {
         crate::air::register(&mut r, handle);
+        crate::rim::register(&mut r, handle);
+        crate::edges::register(&mut r, app);
         crate::slide::register_surface(&mut r);
         crate::taskbar::register(&mut r, app);
         crate::bar::register(&mut r, handle);

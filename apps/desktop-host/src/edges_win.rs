@@ -1,0 +1,122 @@
+//! The bulge at an edge of the screen on Windows, under the pointer that touches it. A small clear page draws it; it lets
+//! everything through and is only there while an edge is being touched. And the switch that makes the Copilot key an Alt.
+
+use crate::app::App;
+use crate::commands::{read, write, NoArgs};
+use ol_core::window::{Edge, Rect};
+use ol_core::{parse_args, AppResult, Router};
+use ol_platform_windows::push::{Place, Said, Zone};
+use ol_platform_windows::{copilot, overlay};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+
+const LABEL: &str = "nub";
+/// Along the edge and away from it, in points.
+const LONG: f64 = 180.0;
+const DEEP: f64 = 44.0;
+const COPILOT: &str = "copilot_alt";
+
+static TURN: AtomicU64 = AtomicU64::new(0);
+static NOW: Mutex<Value> = Mutex::new(Value::Null);
+
+fn side(p: Place) -> &'static str {
+    match p {
+        Place::Side(Edge::Left) | Place::Corner(Edge::Left) => "left",
+        Place::Side(Edge::Right) | Place::Corner(Edge::Right) => "right",
+        Place::Top => "top",
+    }
+}
+/// The page is made ahead of time, or the first touch would show nothing.
+pub fn prepare(app: &AppHandle) {
+    if app.get_webview_window(LABEL).is_some() {
+        return;
+    }
+    let made = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html#nub".into()))
+        .title("Edge")
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .focused(false)
+        .focusable(false)
+        .visible(false)
+        .on_navigation(crate::shell::own_page)
+        .build();
+    if let Ok(w) = made {
+        let _ = w.set_ignore_cursor_events(true);
+        if let Ok(h) = w.hwnd().map(|h| h.0 as isize) {
+            let _ = app.run_on_main_thread(move || overlay::bare(h));
+        }
+    }
+}
+pub fn show(app: &AppHandle, z: &Zone, said: Said) {
+    let Some(h) = app.get_webview_window(LABEL).and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize) else { return };
+    let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
+    let share = match said {
+        Said::Near { along, share } => {
+            let (long, deep) = (LONG * z.scale, DEEP * z.scale);
+            let s = &z.screen;
+            let at = match side(z.place) {
+                "left" => Rect::new(s.x, along - long / 2.0, deep, long),
+                "right" => Rect::new(s.x + s.w - deep, along - long / 2.0, deep, long),
+                _ => Rect::new(along - long / 2.0, s.y, long, deep),
+            };
+            // It stays where it came out; the pointer may tremble along the edge meanwhile.
+            if !app.get_webview_window(LABEL).is_some_and(|w| w.is_visible().unwrap_or(false)) {
+                let _ = overlay::put(h, at);
+                let _ = overlay::show(h);
+            }
+            Some(share)
+        }
+        Said::Open | Said::Gone => {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(600));
+                if TURN.load(Ordering::SeqCst) == turn && app.get_webview_window(LABEL).is_some() {
+                    overlay::hide(h);
+                }
+            });
+            None
+        }
+    };
+    let v = json!({ "turn": turn, "side": side(z.place), "share": share, "reduce": crate::slide::reduce_motion(app) });
+    *NOW.lock().unwrap_or_else(PoisonError::into_inner) = v.clone();
+    app.state::<Arc<App>>().bus.publish("edge.nub", None, v);
+}
+
+/// The Copilot key is an Alt while the switch is on and the app is not paused.
+pub fn refresh_keys(app: &App) -> AppResult<()> {
+    copilot::set(wants(app) && !app.is_paused())
+}
+fn wants(app: &App) -> bool {
+    app.store().setting(COPILOT).ok().flatten().as_deref() == Some("1")
+}
+pub fn register(r: &mut Router, app: &Arc<App>) {
+    r.register(read("edge.nub"), |_, args| {
+        parse_args::<NoArgs>(args)?;
+        Ok(NOW.lock().unwrap_or_else(PoisonError::into_inner).clone())
+    });
+    let a = app.clone();
+    r.register(read("keys.copilot"), move |_, args| {
+        parse_args::<NoArgs>(args)?;
+        Ok(json!({ "alt": wants(&a) }))
+    });
+    let a = app.clone();
+    r.register(write("keys.set_copilot"), move |_, args| {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            alt: bool,
+        }
+        let alt = parse_args::<Args>(args)?.alt;
+        a.store().set_setting(COPILOT, if alt { "1" } else { "0" })?;
+        refresh_keys(&a)?;
+        Ok(json!({ "alt": alt }))
+    });
+}

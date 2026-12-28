@@ -103,8 +103,10 @@
     "items.order",
     "items.put",
     "items.restore",
+    "keys.copilot",
     "keys.sample",
     "keys.sample_state",
+    "keys.set_copilot",
     "keys.status",
     "links.add",
     "links.add_file",
@@ -457,6 +459,16 @@
   "note": [
     "note.ask",
     "note.tell",
+    "settings.get"
+  ],
+  "rim": [
+    "over.tool",
+    "rim.flow",
+    "rim.open",
+    "settings.get"
+  ],
+  "nub": [
+    "edge.nub",
     "settings.get"
   ]
 }

@@ -5,6 +5,7 @@
 use super::*;
 use crate::air;
 use ol_platform_windows::overlay::{self, Spot};
+use ol_platform_windows::push::{self, Owner, Place as Place_, Said, Zone};
 use std::sync::atomic::AtomicU64;
 use std::sync::Condvar;
 use std::thread::sleep;
@@ -358,54 +359,84 @@ pub fn vanish(app: &AppHandle) -> AppResult<()> {
     }
     Ok(())
 }
-pub fn corner(_: &AppHandle, areas: Vec<(Rect, Rect, Edge)>, _: &Prefs) -> AppResult<()> {
-    let area = areas.into_iter().next();
-    if area.is_some() {
-        return Err(AppError::unsupported("화면 모서리에서 열기는 아직 Windows에서 사용할 수 없습니다."));
-    }
-    Ok(())
-}
 pub fn drag(app: &AppHandle) -> AppResult<()> {
     window(app).map_or(Ok(()), |(w, _)| w.start_dragging().map_err(ui))
 }
-pub fn edge_strip(app: &AppHandle, areas: Vec<(Rect, Rect, Edge)>, p: &Prefs) -> AppResult<()> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    let click = p.edge_calls == Calls::Click;
-    static GENERATION: AtomicU64 = AtomicU64::new(0);
-    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-    if areas.is_empty() {
-        return Ok(());
-    }
-    let app = app.clone();
-    std::thread::spawn(move || {
-        let mut inside = None;
-        let mut down = false;
-        loop {
-            std::thread::sleep(std::time::Duration::from_millis(if click { 24 } else { 70 }));
-            if GENERATION.load(Ordering::SeqCst) != generation {
-                break;
-            }
-            let Ok(p) = app.cursor_position() else { continue };
-            let near = areas.iter().find(|(_, r, edge)| {
-                let x = if *edge == Edge::Left { r.x } else { r.x + r.w - 1. };
-                (p.x - x).abs() < 2. && p.y >= r.y && p.y < r.y + r.h
-            });
-            let near = near.map(|(.., edge)| *edge);
-            if ol_platform_windows::shot::busy() {
-                inside = near;
-                down = true;
-                continue;
-            }
-            let pressed = click && ol_platform_windows::overlay::pressed();
-            let trigger = if click { pressed && !down } else { near != inside };
-            down = pressed;
-            if let Some(edge) = near.filter(|_| trigger) {
-                if let Err(e) = touched(&app, edge) {
-                    crate::alarm::trouble(&app, "Slide Over", &e.message);
+/// Stretches of the edges as `push` watches them, out of a screen, the place and the room at it.
+fn zones(app: &AppHandle, p: &Prefs, all: Vec<(Rect, Place_, Rect)>) -> Vec<Zone> {
+    let displays = app.state::<Arc<App>>().platform.list_displays().unwrap_or_default();
+    let scale = |f: &Rect| displays.iter().find(|d| d.frame == *f).map_or(1.0, |d| d.scale);
+    all.into_iter()
+        .map(|(screen, place, area)| {
+            let k = scale(&screen);
+            let area = match place {
+                Place_::Side(e) => {
+                    let x = if e == Edge::Left { screen.x } else { screen.x + screen.w - 2.0 };
+                    Rect::new(x, area.y + 60.0 * k, 2.0, (area.h - 120.0 * k).max(1.0))
                 }
-            }
-            inside = near;
+                // The middle of it, where no window has its buttons.
+                Place_::Top => Rect::new(screen.x + screen.w / 3.0, screen.y, screen.w / 3.0, 2.0),
+                Place_::Corner(e) => {
+                    let x = if e == Edge::Left { screen.x } else { screen.x + screen.w - 4.0 * k };
+                    Rect::new(x, screen.y, 4.0 * k, 4.0 * k)
+                }
+            };
+            let (second, click) = (p.edge_calls == Calls::Push, p.edge_calls == Calls::Click);
+            Zone { screen, area, place, scale: k, second, click, in_full: p.over_fullscreen }
+        })
+        .collect()
+}
+/// Shows the bulge, and does what waits behind the edge once it was pushed.
+fn listener(app: &AppHandle, open: fn(&AppHandle, Place_)) -> push::Listener {
+    let app = app.clone();
+    Arc::new(move |z, said| {
+        crate::edges::show(&app, &z, said);
+        if said == Said::Open {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let state = app.state::<Arc<App>>();
+                if !state.is_paused() && !state.platform.is_locked() {
+                    open(&app, z.place);
+                }
+            });
         }
-    });
+    })
+}
+pub fn corner(app: &AppHandle, areas: Vec<(Rect, Rect, Edge)>, p: &Prefs) -> AppResult<()> {
+    let all = zones(app, p, areas.into_iter().map(|(s, r, e)| (s, Place_::Corner(e), r)).collect());
+    let open = |app: &AppHandle, _| {
+        if !is_visible(app) {
+            let _ = super::show(app, Some("dial"), false);
+        }
+    };
+    push::set(Owner::Corner, all, listener(app, open));
+    Ok(())
+}
+pub fn edge_strip(app: &AppHandle, top: Vec<Rect>, areas: Vec<(Rect, Rect, Edge)>, p: &Prefs) -> AppResult<()> {
+    if !top.is_empty() || !areas.is_empty() {
+        crate::edges::prepare(app);
+    }
+    let sides = zones(app, p, areas.into_iter().map(|(s, r, e)| (s, Place_::Side(e), r)).collect());
+    let open = |app: &AppHandle, place| {
+        let Place_::Side(edge) = place else { return };
+        if let Err(e) = touched(app, edge) {
+            crate::alarm::trouble(app, "Slide Over", &e.message);
+        }
+    };
+    push::set(Owner::Sides, sides, listener(app, open));
+    let above = zones(app, p, top.into_iter().map(|s| (s, Place_::Top, s)).collect());
+    let open = |app: &AppHandle, _| {
+        use crate::bar::{Bar, Top};
+        if is_visible(app) {
+            return;
+        }
+        let _ = match app.state::<Bar>().prefs().top {
+            Top::Now => super::show(app, Some("now"), false),
+            Top::Search => super::show(app, Some("palette"), true),
+            Top::Notices => ol_platform_windows::actions::notices(),
+            Top::Off => Ok(()),
+        };
+    };
+    push::set(Owner::Top, above, listener(app, open));
     Ok(())
 }

@@ -4,7 +4,7 @@
 use crate::app::App;
 use crate::commands::{read, write, NoArgs, UI_AND_HOTKEY};
 use crate::slide::{self, Slide};
-use ol_core::window::{Edge, WindowInfo};
+use ol_core::window::{Display, Edge, Rect, WindowInfo};
 use ol_core::{parse_args, AppError, AppResult, CommandSpec, ErrorCode, ModuleId, Router};
 use ol_platform_windows::over as native;
 use ol_window::{FoldMode, WindowService};
@@ -71,6 +71,29 @@ impl Over {
     }
 }
 
+/// Free above and below a card, in points. At the side it hangs on the edge of the screen without a gap.
+const GAP: f64 = 28.0;
+/// Where the card hangs. The wide one takes a little less than half of the screen.
+fn seat(p: &slide::Prefs, d: &Display) -> Rect {
+    let (area, k) = (&d.work_area, d.scale);
+    let wide = if p.over_wide { (area.w * 0.46).max((p.width + 80.0) * k) } else { p.width * k };
+    let width = wide.min(area.w - 2.0 * GAP * k).round();
+    let x = if p.edge == Edge::Left { d.frame.x } else { d.frame.x + d.frame.w - width };
+    Rect::new(x, area.y + GAP * k, width, area.h - 2.0 * GAP * k)
+}
+/// As wide as the window really is, still at its edge.
+fn hung(at: Rect, real: &Rect, edge: Edge) -> Rect {
+    Rect { x: if edge == Edge::Left { at.x } else { at.x + at.w - real.w }, w: real.w, h: real.h, ..at }
+}
+/// Beyond all screens at that side.
+fn beyond(o: &Over, edge: Edge, w: f64) -> AppResult<f64> {
+    let all = o.app.platform.list_displays()?;
+    Ok(match edge {
+        Edge::Left => all.iter().map(|d| d.frame.x).fold(f64::MAX, f64::min) - w - 24.0,
+        Edge::Right => all.iter().map(|d| d.frame.x + d.frame.w).fold(f64::MIN, f64::max) + 24.0,
+    })
+}
+
 fn of(app: &AppHandle) -> Arc<Over> {
     app.state::<Arc<Over>>().inner().clone()
 }
@@ -114,15 +137,9 @@ fn park(app: &AppHandle, o: &Over) -> AppResult<()> {
     let Some(slot) = slot else { return Ok(()) };
     let i = o.item(slot)?;
     let p = app.state::<Slide>().prefs();
-    let mut area = slide::display_in_use(app)?.work_area;
-    for d in o.app.platform.list_displays()? {
-        let right = (area.x + area.w).max(d.frame.x + d.frame.w);
-        area.x = area.x.min(d.frame.x);
-        area.w = right - area.x;
-    }
     let service = app.state::<WindowService>();
     let mut dest = o.app.platform.window(&i.window)?.bounds;
-    dest.x = if p.edge == Edge::Left { area.x - dest.w - 24. } else { area.x + area.w + 24. };
+    dest.x = beyond(o, p.edge, dest.w)?;
     service.note_place(slot, dest)?;
     {
         let mut s = o.state();
@@ -133,11 +150,12 @@ fn park(app: &AppHandle, o: &Over) -> AppResult<()> {
     if in_front(o, &i.window) {
         give_back(o);
     }
-    let gone = native::slide(&i.window, area, p.edge, p.width, false, reduce(app));
-    let rest = native::rest(&i.window);
+    let mut gone = Ok(());
+    crate::rim::go(app, reduce(app), || {
+        gone = o.app.platform.shift_window(&i.window, dest.x, dest.y).and_then(|()| native::rest(&i.window));
+    });
     o.announce();
-    gone?;
-    rest
+    gone
 }
 
 fn push_out(app: &AppHandle) -> AppResult<()> {
@@ -173,11 +191,23 @@ fn bring_in(app: &AppHandle, slot: u32, keyboard: bool) -> AppResult<()> {
     }
     let p = app.state::<Slide>().prefs();
     let d = slide::display_in_use(app)?;
-    let width = p.width * d.scale;
     let service = app.state::<WindowService>();
-    service.note_place(slot, native::target(d.work_area, p.edge, width))?;
-    let actual = native::slide(&i.window, d.work_area, p.edge, width, true, same || reduce(app))
-        .inspect_err(|_| o.state().wanted = false)?;
+    let wanted = seat(&p, &d);
+    let many = o.state().items.len() > 1;
+    service.note_place(slot, wanted)?;
+    let put = || -> AppResult<Rect> {
+        let real = native::prepare(&i.window, wanted, beyond(&o, p.edge, wanted.w)?)?;
+        let home = hung(wanted, &real, p.edge);
+        let mut at = Ok(home);
+        crate::rim::come(app, home, p.edge, d.scale, (many, p.over_wide), reduce(app), |rim| {
+            at = native::seat(&i.window, home, rim);
+        });
+        at
+    };
+    let actual = put().inspect_err(|_| {
+        o.state().wanted = false;
+        crate::rim::drop_it(app);
+    })?;
     {
         let mut s = o.state();
         s.current = Some(slot);
@@ -185,11 +215,79 @@ fn bring_in(app: &AppHandle, slot: u32, keyboard: bool) -> AppResult<()> {
     }
     o.announce();
     service.note_place(slot, actual)?;
+    mind(app, slot, actual);
     if keyboard && !in_front(&o, &i.window) {
         // The card is there all the same when Windows keeps the keyboard where it is.
         let _ = o.app.platform.activate_window(&i.window);
     }
     Ok(())
+}
+/// The other width, for the card that is out and for all that follow.
+fn widen(app: &AppHandle) -> AppResult<()> {
+    let p = app.state::<Slide>().change(app, |p| p.over_wide = !p.over_wide)?;
+    let o = of(app);
+    let _lock = o.moving.lock().unwrap_or_else(PoisonError::into_inner);
+    let slot = {
+        let s = o.state();
+        s.current.filter(|_| s.shown)
+    };
+    let Some(slot) = slot else { return Ok(()) };
+    let i = o.item(slot)?;
+    let d = slide::display_in_use(app)?;
+    let mut wanted = seat(&p, &d);
+    let now = o.app.platform.window(&i.window)?.bounds.w;
+    if p.over_wide && wanted.w < now + 80.0 * d.scale {
+        // An app that is wide by itself has to get wider all the same.
+        let more = (now + 200.0 * d.scale).min(d.work_area.w - 2.0 * GAP * d.scale) - wanted.w;
+        wanted.w += more;
+        wanted.x -= if p.edge == Edge::Right { more } else { 0.0 };
+    }
+    let real = o.app.platform.place_window(&i.window, wanted)?;
+    let home = hung(wanted, &real, p.edge);
+    let many = o.state().items.len() > 1;
+    let mut at = Ok(home);
+    crate::rim::come(app, home, p.edge, d.scale, (many, p.over_wide), true, |rim| {
+        at = native::seat(&i.window, home, rim);
+    });
+    let at = at?;
+    app.state::<WindowService>().note_place(slot, at)?;
+    mind(app, slot, at);
+    Ok(())
+}
+/// A window can be moved, resized or closed by hand while it is a card. The form around it does not stay behind then.
+fn mind(app: &AppHandle, slot: u32, home: Rect) {
+    static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let turn = TURN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let o = of(&app);
+        loop {
+            std::thread::sleep(Duration::from_millis(40));
+            let there = {
+                let s = o.state();
+                s.shown && s.wanted && s.current == Some(slot)
+            };
+            if !there || !crate::rim::is_up() || TURN.load(std::sync::atomic::Ordering::SeqCst) != turn {
+                return;
+            }
+            let Ok(i) = o.item(slot) else { return };
+            // Another window or the desktop was pressed, also when that was in front all the time.
+            if native::elsewhere(&i.window) && app.state::<Slide>().prefs().over_leaves {
+                // What was pressed comes to the front first, or the window used before would take its place.
+                std::thread::sleep(Duration::from_millis(70));
+                return log(push_out(&app));
+            }
+            let near =
+                |r: &Rect| [r.x - home.x, r.y - home.y, r.w - home.w, r.h - home.h].iter().all(|v| v.abs() < 6.0);
+            if !o.app.platform.window(&i.window).is_ok_and(|w| !w.minimized && near(&w.bounds)) {
+                let _lock = o.moving.lock().unwrap_or_else(PoisonError::into_inner);
+                if TURN.load(std::sync::atomic::Ordering::SeqCst) == turn {
+                    crate::rim::drop_it(&app);
+                }
+                return;
+            }
+        }
+    });
 }
 fn attach(app: &AppHandle, w: &WindowInfo) -> AppResult<()> {
     let o = of(app);
@@ -230,7 +328,14 @@ fn release(app: &AppHandle, slot: u32) -> AppResult<()> {
     let i = o.item(slot)?;
     // Back at its place it would be below everything if it had waited there.
     let waited = !(o.state().shown && o.state().current == Some(slot));
-    app.state::<WindowService>().release_slot(slot)?;
+    let mut freed = Ok(());
+    let mut free = || freed = app.state::<WindowService>().release_slot(slot);
+    if waited {
+        free();
+    } else {
+        crate::rim::go(app, reduce(app), free);
+    }
+    freed?;
     {
         let mut s = o.state();
         s.items.retain(|i| i.slot != slot);
@@ -276,7 +381,7 @@ pub fn put_aside(app: &AppHandle) {
         let Ok(w) = o.app.platform.window(&i.window) else { continue };
         let x = if p.edge == Edge::Left { left - w.bounds.w - 24. } else { right + 24. };
         if !w.minimized && (w.bounds.x - x).abs() > 3. {
-            let to = ol_core::window::Rect { x, ..w.bounds };
+            let to = Rect { x, ..w.bounds };
             log(app.state::<WindowService>().note_place(i.slot, to));
             log(o.app.platform.shift_window(&i.window, x, w.bounds.y));
         }
@@ -456,6 +561,28 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             slide::hide(&h)?;
         }
         bring_in(&h, slot, true)?;
+        Ok(of(&h).view())
+    });
+    let h = handle.clone();
+    r.register(on(write("over.tool")), move |_, args| {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            what: String,
+        }
+        let what = parse_args::<Args>(args)?.what;
+        let out = {
+            let o = of(&h);
+            let s = o.state();
+            s.current.filter(|_| s.shown)
+        };
+        match (what.as_str(), out) {
+            ("in", _) => push_out(&h)?,
+            ("next", _) => next(&h)?,
+            ("width", _) => widen(&h)?,
+            ("out", Some(slot)) => remove(&h, slot)?,
+            _ => return Err(AppError::invalid("없는 단추입니다.")),
+        }
         Ok(of(&h).view())
     });
     let h = handle.clone();

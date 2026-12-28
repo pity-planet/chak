@@ -9,6 +9,10 @@ export interface Capability {
   reason: string | null;
   canOpenSettings: boolean;
 }
+/** Windows only. The bulge at an edge; `share` is how much of the push is done, null when it goes. */
+export interface NubState { turn: number; side: "left" | "right" | "top"; share: number | null; reduce: boolean }
+/** Windows only. The form a Slide Over card hangs in; `card` is where the window lies in it, all in points. */
+export interface RimFlow { turn: number; way: "come" | "stay" | "shut" | "go" | "none"; edge: "left" | "right"; w: number; h: number; card: [number, number, number, number]; many: boolean; wide: boolean; reduce: boolean }
 /** Windows only. `moves`: whether this version lets it go to another side. */
 export interface Taskbar { edge: "left" | "top" | "right" | "bottom"; hides: boolean; moves: boolean; thin: boolean }
 /** Windows only. How the panel comes or goes: look/liquid.ts. */
@@ -783,6 +787,12 @@ interface Commands {
   "taskbar.get": [Record<string, never>, Taskbar];
   "taskbar.set": [{ edge?: Taskbar["edge"]; hides?: boolean; thin?: boolean }, Taskbar];
   "shelf.flow": [Record<string, never>, Flow | null];
+  "edge.nub": [Record<string, never>, NubState | null];
+  "keys.copilot": [Record<string, never>, { alt: boolean }];
+  "keys.set_copilot": [{ alt: boolean }, { alt: boolean }];
+  "rim.flow": [Record<string, never>, RimFlow | null];
+  "rim.open": [{ on: boolean }, null];
+  "over.tool": [{ what: string }, OverState];
   "slide.flow": [Record<string, never>, Flow | null];
   "air.ask": [Record<string, never>, AirDrop | null];
   "air.tell": [{ turn: number; what: string }, null];

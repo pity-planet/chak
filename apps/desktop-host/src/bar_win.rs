@@ -61,9 +61,21 @@ enum Kind {
     Widgets,
 }
 
+/// What waits behind the middle of the upper edge.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Top {
+    #[default]
+    Now,
+    Search,
+    Notices,
+    Off,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Prefs {
+    pub top: Top,
     on: bool,
     kind: Kind,
     look: LookName,
@@ -80,6 +92,7 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
+            top: Top::Now,
             on: false,
             kind: Kind::Widgets,
             look: LookName::Marks,
@@ -98,7 +111,6 @@ impl Prefs {
         let mut v = json!(self);
         v["keep"] = json!(true);
         v["conflict"] = json!(taskbar::get().edge == 3);
-        v["top"] = json!("off");
         v
     }
 }
@@ -182,7 +194,7 @@ impl Bar {
             heard: Condvar::new(),
         })
     }
-    fn prefs(&self) -> Prefs {
+    pub fn prefs(&self) -> Prefs {
         held(&self.prefs).clone()
     }
 }
@@ -494,6 +506,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields, rename_all = "camelCase")]
         struct Args {
+            top: Option<Top>,
             on: Option<bool>,
             kind: Option<Kind>,
             look: Option<LookName>,
@@ -525,6 +538,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         let (bar, state) = (h.state::<Bar>(), h.state::<Arc<App>>());
         let before = bar.prefs();
         let next = Prefs {
+            top: a.top.unwrap_or(before.top),
             on: a.on.unwrap_or(before.on),
             kind: a.kind.unwrap_or(before.kind),
             look: a.look.unwrap_or(before.look),
@@ -542,6 +556,9 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         // What is in it changes on the page alone.
         if turns {
             refresh(&h)?;
+        }
+        if next.top != before.top {
+            let _ = crate::slide::refresh_edges(&h);
         }
         let value = next.value();
         state.bus.publish("bar.changed", Some(ctx.request_id), value.clone());

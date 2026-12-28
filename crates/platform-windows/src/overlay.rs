@@ -156,6 +156,11 @@ pub fn give_back() {
     crate::windows::give_back();
 }
 pub(crate) fn pump() {
+    drain();
+    std::thread::sleep(Duration::from_millis(12));
+}
+/// Takes what waits for this thread, and does not wait itself.
+pub(crate) fn drain() {
     // SAFETY: dedicated popup thread, dispatch only queued messages.
     unsafe {
         let mut msg = MSG::default();
@@ -163,7 +168,6 @@ pub(crate) fn pump() {
             DispatchMessageW(&msg);
         }
     }
-    std::thread::sleep(Duration::from_millis(12));
 }
 pub fn pressed() -> bool {
     // SAFETY: read only the current button state.
