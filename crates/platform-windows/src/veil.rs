@@ -1,10 +1,11 @@
-//! Hides a taskbar that stands at the left, above or at the right, where Windows itself cannot hide it.
+//! Hides a taskbar that stands at the left, above or at the right, where Windows itself cannot hide it, and makes one that
+//! stands upright thinner, which Windows cannot do either.
 //!
 //! Two things keep the windows of the person still. The taskbar is never closed, only made clear and let through by the
 //! pointer: closing it makes Windows give every window a new size. And the room it takes is given back without telling
 //! anyone, since Explorer answers that message by taking the room again. It comes back over the windows, not beside them.
 
-use crate::displays::wide;
+use crate::{clock::Clock, displays::wide};
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,7 +14,10 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use windows::core::{w, Owned, BOOL, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT, RECT};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::Graphics::Gdi::{
+    CreateRectRgn, GetMonitorInfoW, GetWindowRgnBox, MonitorFromWindow, SetWindowRgn, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, RGN_ERROR,
+};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -27,24 +31,36 @@ const AWAY: u32 = 6;
 /// Looks before the room is taken back. Explorer sets it several times in a row after a move; answering each one
 /// would make the windows tremble.
 const CALM: u32 = 20;
+/// Everything that can be seen in a taskbar is in this one window.
+const INSIDE: windows::core::PCWSTR = w!("Windows.UI.Composition.DesktopWindowContentBridge");
+/// Looks until the clock is looked for again: icons come and go beside it.
+const SEEK: u32 = 60;
 const CLEAR: isize = (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize;
 
+/// What is wanted of the taskbar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Want {
+    pub hides: bool,
+    pub thin: bool,
+    /// Without fading.
+    pub still: bool,
+}
 struct Running {
+    want: Want,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     guard: Option<Child>,
 }
 static NOW: Mutex<Option<Running>> = Mutex::new(None);
 
-pub fn on() -> bool {
-    NOW.lock().unwrap_or_else(PoisonError::into_inner).is_some()
-}
-/// `still`: without fading.
-pub fn start(still: bool) {
-    let mut now = NOW.lock().unwrap_or_else(PoisonError::into_inner);
-    if now.is_some() {
-        return;
+pub fn start(want: Want) {
+    let same = NOW.lock().unwrap_or_else(PoisonError::into_inner).as_ref().map(|r| r.want == want);
+    match same {
+        Some(true) => return,
+        Some(false) => stop(),
+        None => {}
     }
+    let mut now = NOW.lock().unwrap_or_else(PoisonError::into_inner);
     // Lives as long as this pipe, so it notices however this app ends.
     let guard = std::env::current_exe().and_then(|exe| {
         Command::new(exe).arg(GUARD).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
@@ -53,8 +69,8 @@ pub fn start(still: bool) {
     let Ok(guard) = guard else { return };
     let stop = Arc::new(AtomicBool::new(false));
     let end = stop.clone();
-    let thread = std::thread::Builder::new().name("veil".into()).spawn(move || run(&end, still)).ok();
-    *now = Some(Running { stop, thread, guard: Some(guard) });
+    let thread = std::thread::Builder::new().name("veil".into()).spawn(move || run(&end, want)).ok();
+    *now = Some(Running { want, stop, thread, guard: Some(guard) });
 }
 pub fn stop() {
     let Some(mut r) = NOW.lock().unwrap_or_else(PoisonError::into_inner).take() else { return };
@@ -81,18 +97,66 @@ pub fn guard() -> bool {
     true
 }
 
-/// Every taskbar as Windows has it. Does nothing to one that is not hidden by us.
+/// Every taskbar as Windows has it. Does nothing to one that is as it should be.
 pub fn give_back() {
-    let mut any = false;
     for h in bars() {
-        // SAFETY: a window of the system that is asked for its style; one that is gone answers with zero.
-        if unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } & CLEAR == CLEAR {
-            any = true;
+        // SAFETY: a window of the system that is asked for its style and form; one that is gone answers with zero.
+        let (clear, cut) = unsafe {
+            let form = GetWindowRgnBox(h, &mut RECT::default());
+            (GetWindowLongPtrW(h, GWL_EXSTYLE) & CLEAR == CLEAR, form != RGN_ERROR)
+        };
+        if clear {
             veil(h, 255);
         }
+        if cut {
+            shape(h, None);
+        }
+        if clear || cut {
+            reserve(h);
+        }
     }
-    if any {
-        bars().into_iter().for_each(reserve);
+}
+/// How wide an upright taskbar is when it is thin, and how far what is in it moves. The marks of the running apps stand at
+/// the left of it and come to lie right at the cut.
+fn thinned(width: i32, at: Side) -> (i32, i32) {
+    let (thin, marks) = (width * 3 / 4, width * 10 / 96);
+    (thin, if at == Side::Left { -marks } else { width - thin - marks })
+}
+/// What can be seen of a taskbar.
+fn part(bar: RECT, at: Side, thin: bool) -> RECT {
+    let (w, _) = thinned(bar.right - bar.left, at);
+    match at {
+        Side::Left if thin => RECT { right: bar.left + w, ..bar },
+        Side::Right if thin => RECT { left: bar.right - w, ..bar },
+        _ => bar,
+    }
+}
+/// Cuts the empty margins off and moves the inside to the edge, or undoes both. Explorer does not notice, and keeps the
+/// whole width to itself, so the room is set apart from this.
+fn shape(h: HWND, thin: Option<(RECT, Side)>) {
+    // SAFETY: windows of the system. The form belongs to it once it is set.
+    unsafe {
+        let Ok(inside) = FindWindowExW(Some(h), None, INSIDE, None) else { return };
+        let how = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+        let Some((bar, at)) = thin else {
+            let _ = SetWindowPos(inside, None, 0, 0, 0, 0, how);
+            SetWindowRgn(h, None, true);
+            return;
+        };
+        let (seen, (_, x)) = (part(bar, at, true), thinned(bar.right - bar.left, at));
+        let _ = SetWindowPos(inside, None, x, 0, 0, 0, how);
+        let form = CreateRectRgn(seen.left - bar.left, 0, seen.right - bar.left, bar.bottom - bar.top);
+        SetWindowRgn(h, Some(form), true);
+    }
+}
+/// Whether it is still cut: Explorer puts everything back when it lays the taskbar out anew.
+fn is_shaped(h: HWND, bar: RECT, at: Side) -> bool {
+    let mut r = RECT::default();
+    let x = thinned(bar.right - bar.left, at).1;
+    // SAFETY: live outputs.
+    unsafe {
+        let ok = FindWindowExW(Some(h), None, INSIDE, None).is_ok_and(|i| GetWindowRect(i, &mut r).is_ok());
+        ok && r.left - bar.left == x && GetWindowRgnBox(h, &mut RECT::default()) != RGN_ERROR
     }
 }
 /// Gives a taskbar that is seen all the time its room again, as Explorer does.
@@ -219,8 +283,11 @@ struct Seen {
     turn: Turn,
     /// Looks since Explorer took the room.
     taken: u32,
+    clock: Option<Clock>,
+    /// Looks since the clock was looked for.
+    sought: u32,
 }
-fn run(stop: &AtomicBool, still: bool) {
+fn run(stop: &AtomicBool, want: Want) {
     let mut seen: Vec<Seen> = Vec::new();
     let mut names = Names::default();
     let mut look = 0u32;
@@ -232,19 +299,64 @@ fn run(stop: &AtomicBool, still: bool) {
             seen.retain(|s| all.contains(&s.h));
             for h in all {
                 if !seen.iter().any(|s| s.h == h) {
-                    seen.push(Seen { h, turn: Turn::default(), taken: 0 });
+                    seen.push(Seen {
+                        h,
+                        turn: Turn { shown: !want.hides, count: 0 },
+                        taken: 0,
+                        clock: None,
+                        sought: 0,
+                    });
                 }
             }
         }
         look = look.wrapping_add(1);
         for s in &mut seen {
-            step(s, &mut names, still);
+            step(s, &mut names, want);
         }
-        std::thread::sleep(LOOK);
+        crate::overlay::pump();
+        // One that stays has nobody to wait for.
+        std::thread::sleep(if want.hides { LOOK } else { 3 * LOOK });
     }
 }
-fn step(s: &mut Seen, names: &mut Names, still: bool) {
-    let Some((bar, m)) = places(s.h) else { return };
+fn step(s: &mut Seen, names: &mut Names, want: Want) {
+    let Some((whole, m)) = places(s.h) else { return };
+    let at = side(whole, m.rcMonitor);
+    // At the bottom Windows hides it itself.
+    if at == Side::Bottom {
+        return;
+    }
+    let upright = matches!(at, Side::Left | Side::Right);
+    let thin = want.thin && upright;
+    let bar = part(whole, at, thin);
+    if thin && !is_shaped(s.h, whole, at) {
+        shape(s.h, Some((whole, at)));
+        s.sought = 0;
+    }
+    let free = freed(m.rcWork, if want.hides { m.rcMonitor } else { beside(m.rcMonitor, bar, at) }, at);
+    s.taken = if free == m.rcWork { 0 } else { s.taken + 1 };
+    // One that stays is looked at three times less often.
+    if s.taken >= if want.hides { CALM } else { CALM / 3 } {
+        s.taken = 0;
+        // No flag: nobody is told, see above.
+        set_room(m.rcWork, free, Default::default());
+    }
+    if want.hides {
+        hide(s, names, want.still, (bar, m.rcMonitor, at));
+    }
+    if thin {
+        clock(s, bar, f64::from(whole.right - whole.left) / 48.0);
+    }
+}
+/// The screen without what is seen of the taskbar.
+fn beside(screen: RECT, bar: RECT, at: Side) -> RECT {
+    match at {
+        Side::Left => RECT { left: bar.right, ..screen },
+        Side::Top => RECT { top: bar.bottom, ..screen },
+        Side::Right => RECT { right: bar.left, ..screen },
+        Side::Bottom => RECT { bottom: bar.top, ..screen },
+    }
+}
+fn hide(s: &mut Seen, names: &mut Names, still: bool, (bar, screen, at): (RECT, RECT, Side)) {
     let mut p = POINT::default();
     // SAFETY: a live output; the handles are only asked about.
     let (front, under) = unsafe {
@@ -253,38 +365,65 @@ fn step(s: &mut Seen, names: &mut Names, still: bool) {
         }
         (GetForegroundWindow(), GetAncestor(WindowFromPoint(p), GA_ROOT))
     };
-    let at = side(bar, m.rcMonitor);
-    // At the bottom Windows hides it itself.
-    if at == Side::Bottom {
-        return;
-    }
-    let free = freed(m.rcWork, m.rcMonitor, at);
-    s.taken = if free == m.rcWork { 0 } else { s.taken + 1 };
-    if s.taken >= CALM {
-        s.taken = 0;
-        // No flag: nobody is told, see above.
-        set_room(m.rcWork, free, Default::default());
-    }
     let held = front == s.h
         || names.opens(front)
-        || s.turn.shown && (inside(p, bar) || inside(p, m.rcMonitor) && names.is_part(under, s.h));
+        || s.turn.shown && (inside(p, bar) || inside(p, screen) && names.is_part(under, s.h));
     let was = s.turn;
-    s.turn = was.next(at_edge(p, m.rcMonitor, at), held);
+    s.turn = was.next(at_edge(p, screen, at), held);
     if s.turn.shown != was.shown {
-        fade(s.h, s.turn.shown, still);
+        fade(s, still);
     // SAFETY: only asks for the style.
     } else if !s.turn.shown && unsafe { GetWindowLongPtrW(s.h, GWL_EXSTYLE) } & CLEAR != CLEAR {
         veil(s.h, 0);
     }
 }
-fn fade(h: HWND, show: bool, still: bool) {
+fn fade(s: &mut Seen, still: bool) {
+    let show = s.turn.shown;
+    let k = places(s.h).map_or(1.0, |(b, _)| f64::from(b.right - b.left) / 48.0);
+    let mut to = |seen: u8| {
+        veil(s.h, seen);
+        if let Some(c) = s.clock.as_mut().filter(|c| c.ready()) {
+            if seen == 0 {
+                c.hide()
+            } else {
+                c.show(seen, k)
+            }
+        }
+    };
     if !still {
         for i in 1..8u8 {
-            veil(h, if show { i * 32 } else { 255 - i * 32 });
+            to(if show { i * 32 } else { 255 - i * 32 });
             std::thread::sleep(Duration::from_millis(14));
         }
     }
-    veil(h, if show { 255 } else { 0 });
+    to(if show { 255 } else { 0 });
+    s.sought = 0;
+}
+/// Keeps the clock over that of the taskbar while it can be seen.
+fn clock(s: &mut Seen, bar: RECT, k: f64) {
+    if !s.turn.shown {
+        return;
+    }
+    if s.clock.is_none() {
+        s.clock = Clock::new();
+    }
+    let Some(c) = s.clock.as_mut() else { return };
+    if s.sought.is_multiple_of(SEEK) {
+        c.locate(s.h, bar, k);
+    }
+    s.sought = s.sought.wrapping_add(1);
+    // Something that fills the screen is in front of the taskbar.
+    // SAFETY: only asks which window is there; ours lets everything through.
+    let there = c.middle().is_some_and(|p| unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) } == s.h);
+    if !there {
+        c.hide();
+        return;
+    }
+    // It is translucent, so its colour goes with the window behind it.
+    if s.sought % 6 == 1 {
+        c.match_colours();
+    }
+    c.show(255, k);
 }
 
 /// Sets the room, and lets the windows that fill it do so again.
@@ -385,6 +524,16 @@ mod tests {
         assert_eq!(freed(r(96, 0, 2880, 1800), SCREEN, Side::Left), SCREEN);
         // Somebody else's bar above keeps its place.
         assert_eq!(freed(r(96, 40, 2880, 1800), SCREEN, Side::Left), r(0, 40, 2880, 1800));
+    }
+    #[test]
+    fn a_thin_one() {
+        assert_eq!((thinned(96, Side::Left), thinned(96, Side::Right)), ((72, -10), (72, 14)));
+        assert_eq!(part(r(0, 0, 96, 1800), Side::Left, true), r(0, 0, 72, 1800));
+        assert_eq!(part(r(2784, 0, 2880, 1800), Side::Right, true), r(2808, 0, 2880, 1800));
+        assert_eq!(part(r(0, 0, 2880, 96), Side::Top, true), r(0, 0, 2880, 96), "only an upright one");
+        // Seen all the time, it takes only as much room as it is wide.
+        let bar = part(r(0, 0, 96, 1800), Side::Left, true);
+        assert_eq!(freed(r(96, 0, 2880, 1800), beside(SCREEN, bar, Side::Left), Side::Left), r(72, 0, 2880, 1800));
     }
     #[test]
     fn the_edge() {

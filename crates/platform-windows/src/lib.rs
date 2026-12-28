@@ -46,6 +46,8 @@ pub use media::WinMedia;
 #[cfg(windows)]
 pub use player::WinPlayers;
 #[cfg(windows)]
+mod clock;
+#[cfg(windows)]
 mod events;
 #[cfg(windows)]
 mod load;

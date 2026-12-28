@@ -10,7 +10,7 @@ export interface Capability {
   canOpenSettings: boolean;
 }
 /** Windows only. `moves`: whether this version lets it go to another side. */
-export interface Taskbar { edge: "left" | "top" | "right" | "bottom"; hides: boolean; moves: boolean }
+export interface Taskbar { edge: "left" | "top" | "right" | "bottom"; hides: boolean; moves: boolean; thin: boolean }
 /** Windows only. How the panel comes or goes: look/liquid.ts. */
 export interface Flow {
   /** Raised with every change of mind, so that an older one ends. */
@@ -779,7 +779,7 @@ interface Commands {
   "slide.pin": [Record<string, never>, SlidePrefs];
   "slide.hide": [Record<string, never>, null];
   "taskbar.get": [Record<string, never>, Taskbar];
-  "taskbar.set": [{ edge?: Taskbar["edge"]; hides?: boolean }, Taskbar];
+  "taskbar.set": [{ edge?: Taskbar["edge"]; hides?: boolean; thin?: boolean }, Taskbar];
   "slide.flow": [Record<string, never>, Flow | null];
   "air.ask": [Record<string, never>, AirDrop | null];
   "air.tell": [{ turn: number; what: string }, null];

@@ -93,7 +93,7 @@ export const TILES: readonly [module: string, name: string, page: PageId][] = [
 export const SETTINGS: readonly (readonly [page: PageId, name: string, words?: string])[] = [
   ["dock", "macOS Dock", "원래 독 숨기기"], ["dock", "모양", "투명 위젯"], ["dock", "전체 화면에서도 사용", "풀스크린"], ["dock", "Dock 구성", "순서 위젯 추가"], ["dock", "자동으로 숨기기", "독 숨김"],
   ["menubar", "투명도", "메뉴바 배경"], ["menubar", "아이콘과 글자를 한 색으로 표시"], ["menubar", "아이콘 폴더", "숨기기 정리"],
-  ["taskbar", "위치", "왼쪽 위 오른쪽 아래"], ["taskbar", "자동으로 숨기기", "작업 표시줄 숨김"],
+  ["taskbar", "위치", "왼쪽 위 오른쪽 아래"], ["taskbar", "얇게", "작업 표시줄 폭 줄이기 좁게 시계 날짜 세로"], ["taskbar", "자동으로 숨기기", "작업 표시줄 숨김"],
   ["panel", "패널 위치", "왼쪽 오른쪽"], ["panel", "패널 너비", "크기 폭"], ["panel", "패널을 열 화면", "모니터"], ["panel", "전체 화면 앱 위에도 표시", "풀스크린"], ["panel", "고정"], ["panel", "별도 창으로 분리"],
   ["windows", "창을 화면 끝으로 끌어 크기 맞추기", "스냅 드래그 절반"], ["windows", "데스크톱 전환", "스페이스 가상 데스크톱"], ["windows", "모두 원래 위치로", "slide over 정리 되돌리기"],
   ["music", "음악 배경화면", "월페이퍼"], ["music", "앨범 이미지 크기", "커버 표지"], ["music", "노래 이름", "제목 앨범 발매 연도 크게 가사 리모컨 버튼 숨기기"], ["music", "바탕", "흰색 검정 하얀 배경 밝게 색만"], ["music", "앨범 픽셀", "촘촘하게 굵게 해상도 칸"], ["music", "계절 효과", "눈 벚꽃"], ["music", "배경에 넣을 사진"], ["music", "재생 중에만 표시"], ["music", "음악 소리에 맞춰 움직이기", "비트 반응 이퀄라이저"], ["songs", "들은 음악 기록", "재생 내역 히스토리"],
