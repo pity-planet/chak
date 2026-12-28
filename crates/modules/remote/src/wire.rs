@@ -12,11 +12,16 @@ use std::time::{Duration, Instant};
 /// First meeting: both keys are new to each other, the secret from the QR code vouches for them.
 pub const PAIRING: &str = "Noise_XXpsk0_25519_ChaChaPoly_BLAKE2s";
 /// Every later one: the phone already knows the computer's key and shows its own, encrypted.
+/// Two computers in front of the same person, who compares a number on both. Nothing is known beforehand.
+pub const MEETING: &str = "Noise_XX_25519_ChaChaPoly_BLAKE2s";
 pub const SESSION: &str = "Noise_IK_25519_ChaChaPoly_BLAKE2s";
 const PROLOGUE: &[u8] = b"operating-layer/1";
 
 /// Plain bytes in one packet; the rest is the seal and a mark whether more follows.
 const CHUNK: usize = 16_000;
+/// Plain bytes in one packet of a file or a picture.
+pub const RAW: usize = 64_000;
+const BYTES: u8 = 2;
 const LARGEST: usize = 512 * 1024;
 const WHOLE_WITHIN: Duration = Duration::from_secs(30);
 
@@ -91,27 +96,50 @@ pub fn open<R: Read, W: Write>(h: HandshakeState, r: R, w: W) -> AppResult<(Send
 
 impl<W: Write> Sender<W> {
     pub fn send(&self, message: &impl Serialize) -> AppResult<()> {
+        self.send_with(message, &[])
+    }
+    /// A message and the bytes it is about. Held until all of it is out, so parts of two never mix.
+    pub fn send_with(&self, message: &impl Serialize, bytes: &[u8]) -> AppResult<()> {
         let data = serde_json::to_vec(message).map_err(|_| AppError::internal("내용을 보내지 못했습니다."))?;
         if data.len() > LARGEST {
             return Err(AppError::internal("보낼 내용이 너무 큽니다."));
         }
-        // Held for the whole message, so parts of two never mix.
         let mut out = self.out.lock().unwrap_or_else(PoisonError::into_inner);
         let mut parts = data.chunks(CHUNK).peekable();
         while let Some(p) = parts.next() {
-            let mut plain = Vec::with_capacity(p.len() + 1);
-            plain.push(u8::from(parts.peek().is_some()));
-            plain.extend_from_slice(p);
-            let mut sealed = vec![0; plain.len() + 16];
-            let n = self.count.fetch_add(1, Ordering::SeqCst);
-            let len = self.keys.write_message(n, &plain, &mut sealed).map_err(refused)?;
-            write_packet(&mut *out, &sealed[..len])?;
+            self.packet(&mut *out, u8::from(parts.peek().is_some()), p)?;
         }
-        Ok(())
+        bytes.chunks(RAW).try_for_each(|p| self.packet(&mut *out, BYTES, p))
+    }
+    /// Up to `RAW` bytes of a file. Only for connections that one thread writes to.
+    pub fn send_bytes(&self, bytes: &[u8]) -> AppResult<()> {
+        self.packet(&mut *self.out.lock().unwrap_or_else(PoisonError::into_inner), BYTES, bytes)
+    }
+    fn packet(&self, out: &mut W, mark: u8, part: &[u8]) -> AppResult<()> {
+        let mut plain = Vec::with_capacity(part.len() + 1);
+        plain.push(mark);
+        plain.extend_from_slice(part);
+        let mut sealed = vec![0; plain.len() + 16];
+        let n = self.count.fetch_add(1, Ordering::SeqCst);
+        let len = self.keys.write_message(n, &plain, &mut sealed).map_err(refused)?;
+        write_packet(out, &sealed[..len])
     }
 }
 
 impl<R: Read> Receiver<R> {
+    /// The next piece of a file, never empty.
+    pub fn read_bytes(&mut self) -> AppResult<Vec<u8>> {
+        let sealed = read_packet(&mut self.from)?;
+        let mut plain = vec![0; sealed.len()];
+        let len = self.keys.read_message(self.count, &sealed, &mut plain).map_err(refused)?;
+        self.count += 1;
+        plain.truncate(len);
+        if len < 2 || plain[0] != BYTES {
+            return Err(refused(()));
+        }
+        plain.remove(0);
+        Ok(plain)
+    }
     pub fn read<T: DeserializeOwned>(&mut self) -> AppResult<T> {
         let mut all = Vec::new();
         let mut began = None;
@@ -125,7 +153,7 @@ impl<R: Read> Receiver<R> {
             let len = self.keys.read_message(self.count, &sealed, &mut plain).map_err(refused)?;
             self.count += 1;
             let (more, part) = plain[..len].split_first().ok_or_else(|| refused(()))?;
-            if all.len() + part.len() > LARGEST || (*more != 0 && part.is_empty()) {
+            if all.len() + part.len() > LARGEST || *more > 1 || (*more != 0 && part.is_empty()) {
                 return Err(refused(()));
             }
             all.extend_from_slice(part);

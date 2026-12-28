@@ -56,15 +56,15 @@ pub fn finish(app: &AppHandle) {
 }
 
 #[cfg(target_os = "macos")]
-fn vault() -> impl SecretVault {
+pub fn vault() -> impl SecretVault {
     ol_platform_macos::KeychainVault::new("Operating Layer")
 }
 #[cfg(windows)]
-fn vault() -> impl SecretVault {
+pub fn vault() -> impl SecretVault {
     ol_platform_windows::CredentialVault::new("Operating Layer")
 }
 #[cfg(not(any(windows, target_os = "macos")))]
-fn vault() -> impl SecretVault {
+pub fn vault() -> impl SecretVault {
     ol_core::vault::MemoryVault::default()
 }
 
@@ -98,7 +98,7 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
             if auto.is_enabled().unwrap_or(false) {
                 auto.disable().map_err(|_| AppError::internal("로그인 시 자동으로 열기를 끄지 못했습니다."))?;
             }
-            for account in ["remote-host", "claude-api-key"] {
+            for account in ["remote-host", "claude-api-key", crate::share::ACCOUNT] {
                 vault().delete(account)?;
             }
         }

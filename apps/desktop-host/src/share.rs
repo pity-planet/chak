@@ -1,0 +1,487 @@
+//! One clipboard and a way for files between the computers of the user. Off until it is switched on; then only computers
+//! that have been connected by hand hear anything.
+
+use crate::app::App;
+use crate::commands::{read, write, NoArgs};
+use ol_core::{parse_args, vault::SecretVault, AppError, AppResult, CommandSpec, ErrorCode, ModuleId, Router};
+use ol_remote::Identity;
+use ol_share::files::Offer;
+use ol_share::{Clip, Home, Peer, Share, Transfer, Way, PORT};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+use tauri::{AppHandle, Manager};
+
+const PEERS: &str = "share_peers";
+const INBOX: &str = "share_inbox";
+pub const ACCOUNT: &str = "share-key";
+/// How often the clipboard's number is looked at while there is somebody to share it with, and while there is nobody.
+const LOOK: Duration = Duration::from_millis(600);
+const REST: Duration = Duration::from_secs(3);
+const LONGEST_TEXT: usize = 4_000_000;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub struct Shares {
+    handle: AppHandle,
+    app: Arc<App>,
+    share: Mutex<Option<Arc<Share>>>,
+    peers: Mutex<Option<Vec<Peer>>>,
+    key: Mutex<Option<Identity>>,
+    /// The number of the clipboard after something was put there from another computer. Held while that is done.
+    own: Mutex<Option<i64>>,
+    /// Files let go over the page of the devices.
+    pub dropped: Mutex<Vec<PathBuf>>,
+    /// Many things change at once while files move; the page hears of it at most so often.
+    telling: AtomicBool,
+    me: std::sync::Weak<Shares>,
+}
+
+impl Shares {
+    pub fn new(handle: &AppHandle, app: &Arc<App>) -> Arc<Self> {
+        Arc::new_cyclic(|me| Self {
+            handle: handle.clone(),
+            app: app.clone(),
+            share: Mutex::default(),
+            peers: Mutex::default(),
+            key: Mutex::default(),
+            own: Mutex::default(),
+            dropped: Mutex::default(),
+            telling: AtomicBool::new(false),
+            me: me.clone(),
+        })
+    }
+    fn identity(&self) -> AppResult<Identity> {
+        let mut known = lock(&self.key);
+        if let Some(id) = known.as_ref() {
+            return Ok(id.clone());
+        }
+        // A test run must neither use nor replace the real one, nor make the system ask about it.
+        let id = if self.app.demo {
+            Identity::new()?
+        } else {
+            let vault = crate::data::vault();
+            match vault.get(ACCOUNT)?.as_deref().and_then(Identity::from_bytes) {
+                Some(id) => id,
+                None => {
+                    let id = Identity::new()?;
+                    vault.set(ACCOUNT, &id.to_bytes())?;
+                    id
+                }
+            }
+        };
+        *known = Some(id.clone());
+        Ok(id)
+    }
+    fn running(&self) -> AppResult<Arc<Share>> {
+        lock(&self.share)
+            .clone()
+            .ok_or_else(|| AppError::new(ErrorCode::Conflict, "설정에서 ‘기기 함께 쓰기’를 먼저 켜세요."))
+    }
+    fn wanted(&self) -> bool {
+        self.app.is_enabled(ModuleId::Share) && !self.app.is_paused()
+    }
+
+    /// Brings it in line with the switches.
+    pub fn refresh(self: &Arc<Self>) -> AppResult<()> {
+        let mut share = lock(&self.share);
+        if !self.wanted() {
+            if let Some(s) = share.take() {
+                s.stop();
+            }
+            drop(share);
+            self.changed();
+            return Ok(());
+        }
+        if share.is_some() {
+            return Ok(());
+        }
+        let port = if self.app.demo { PORT + 2 } else { PORT };
+        // Two test runs beside each other.
+        #[cfg(feature = "selftest")]
+        let port = std::env::var("OL_SHARE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(port);
+        let s = Arc::new(Share::start(self.identity()?, self.clone(), port)?);
+        *share = Some(s.clone());
+        drop(share);
+        self.watch(&Arc::downgrade(&s));
+        self.changed();
+        Ok(())
+    }
+    /// Awake again: the connections from before are gone.
+    pub fn wake(&self) {
+        if let Some(s) = lock(&self.share).clone() {
+            std::thread::spawn(move || s.wake());
+        }
+    }
+
+    /// Follows the clipboard. Its content is only read when its number has changed and somebody shares it.
+    fn watch(self: &Arc<Self>, of: &std::sync::Weak<Share>) {
+        let (me, of) = (self.clone(), of.clone());
+        std::thread::spawn(move || {
+            let count = || me.app.platform.clipboard_count();
+            let mut last = count();
+            loop {
+                let Some(s) = of.upgrade() else { return };
+                if !lock(&me.share).as_ref().is_some_and(|now| Arc::ptr_eq(now, &s)) {
+                    return;
+                }
+                let company = s.has_company();
+                drop(s);
+                std::thread::sleep(if company { LOOK } else { REST });
+                let own = lock(&me.own);
+                let now = count();
+                if now == last {
+                    continue;
+                }
+                last = now;
+                let ours = own.is_some() && *own == now;
+                drop(own);
+                if ours || !company || me.app.platform.is_locked() {
+                    continue;
+                }
+                let clip = me.copied();
+                // Something else may have been copied while this was read; that is found next time.
+                if let (Some(c), true, Some(s)) = (clip, count() == now, of.upgrade()) {
+                    s.copied(&c);
+                }
+            }
+        });
+    }
+    fn copied(&self) -> Option<Clip> {
+        let os = &self.app.platform;
+        if let Some(t) = os.clipboard_text().filter(|t| !t.is_empty()) {
+            return (t.len() <= LONGEST_TEXT).then_some(Clip::Text(t));
+        }
+        os.clipboard_picture().filter(|p| p.len() <= ol_share::link::LARGEST_CLIP).map(Clip::Picture)
+    }
+
+    fn sign(&self, icon: &'static str, n: Option<u32>) {
+        #[cfg(target_os = "macos")]
+        crate::media_keys::sign(&self.handle, icon, n);
+        #[cfg(not(target_os = "macos"))]
+        let _ = (icon, n);
+    }
+    /// For the ring under the pointer, which is only on the Mac.
+    #[cfg(target_os = "macos")]
+    pub fn linked(&self) -> Vec<Value> {
+        let Some(s) = lock(&self.share).clone() else { return Vec::new() };
+        let linked = s.status().linked;
+        self.peers().iter().map(|p| json!({ "id": p.id, "name": p.name, "linked": linked.contains(&p.id) })).collect()
+    }
+    pub fn send(&self, id: &str, paths: &[PathBuf]) -> AppResult<()> {
+        self.running()?.send(id, paths)?;
+        self.sign("air", u32::try_from(paths.len()).ok());
+        Ok(())
+    }
+    fn view(&self) -> Value {
+        let share = lock(&self.share).clone();
+        let status = share.as_ref().map(|s| s.status());
+        let peers: Vec<_> = self
+            .peers()
+            .iter()
+            .map(|p| {
+                let linked = status.as_ref().is_some_and(|s| s.linked.contains(&p.id));
+                json!({ "id": p.id, "name": p.name, "system": p.system, "clipboard": p.clipboard, "ask": p.ask, "linked": linked })
+            })
+            .collect();
+        json!({ "running": share.is_some(), "name": self.name(), "peers": peers, "inbox": self.inbox(), "now": status })
+    }
+    fn store(&self, all: Vec<Peer>) -> AppResult<()> {
+        let text = serde_json::to_string(&all).map_err(|_| AppError::internal("기기 목록을 저장하지 못했습니다."))?;
+        self.app.store().set_setting(PEERS, &text)?;
+        *lock(&self.peers) = Some(all);
+        Ok(())
+    }
+    #[cfg(feature = "selftest")]
+    pub fn hint(&self, place: std::net::SocketAddr) {
+        if let Some(s) = lock(&self.share).clone() {
+            s.hint(place);
+        }
+    }
+}
+
+impl Home for Shares {
+    fn name(&self) -> String {
+        #[cfg(feature = "selftest")]
+        if let Ok(n) = std::env::var("OL_SHARE_NAME") {
+            return n;
+        }
+        let n = self.app.platform.host_name();
+        n.strip_suffix(".local").unwrap_or(&n).to_owned()
+    }
+    fn system(&self) -> &'static str {
+        if cfg!(windows) {
+            "Windows"
+        } else {
+            "macOS"
+        }
+    }
+    fn peers(&self) -> Vec<Peer> {
+        let mut known = lock(&self.peers);
+        known
+            .get_or_insert_with(|| {
+                let saved = self.app.store().setting(PEERS).ok().flatten();
+                saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+            })
+            .clone()
+    }
+    fn save(&self, p: Peer) -> AppResult<()> {
+        let mut all = self.peers();
+        match all.iter_mut().find(|x| x.key == p.key) {
+            Some(x) => *x = p,
+            None => all.push(p),
+        }
+        self.store(all)
+    }
+    fn inbox(&self) -> PathBuf {
+        let chosen = self.app.store().setting(INBOX).ok().flatten().map(PathBuf::from).filter(|p| p.is_dir());
+        let path = self.handle.path();
+        chosen.or_else(|| path.download_dir().ok()).or_else(|| path.home_dir().ok()).unwrap_or_else(std::env::temp_dir)
+    }
+    fn free(&self) -> Option<u64> {
+        let inbox = self.inbox();
+        self.app.platform.disk(&inbox).ok().map(|(_, free)| free)
+    }
+    fn accept(&self, peer: &Peer, offer: &Offer) -> bool {
+        let title = format!("“{}”에서 보낸 파일 {}개를 받을까요?", peer.name, offer.things);
+        let mut lines: Vec<String> = offer.names.iter().map(|n| ol_share::files::safe_name(n)).collect();
+        if offer.things > lines.len() {
+            lines.push(format!("외 {}개", offer.things - lines.len()));
+        }
+        crate::ask::confirm(&self.handle, &title, &lines, "받기", &|| !self.wanted()).is_ok()
+    }
+    fn clip(&self, _: &Peer, clip: Clip) {
+        // Held all the while, so that whoever follows the clipboard does not take this for something copied here.
+        let mut own = lock(&self.own);
+        let done = match clip {
+            Clip::Text(t) if t.len() <= LONGEST_TEXT => crate::system_commands::copy(t),
+            Clip::Text(_) => return,
+            Clip::Picture(p) => self.app.platform.set_clipboard_picture(&p),
+        };
+        *own = self.app.platform.clipboard_count();
+        if let Err(e) = done {
+            eprintln!("shared clipboard: {}", e.code.as_str());
+        }
+    }
+    fn ended(&self, t: &Transfer) {
+        let payload = json!({ "way": t.way, "state": t.state, "peer": t.peer_name, "count": t.count, "name": t.name, "message": t.message });
+        self.app.bus.publish("share.ended", None, payload);
+        if t.state == "done" && t.way == Way::In {
+            self.sign("drop", u32::try_from(t.count).ok());
+        } else if t.state == "failed" {
+            self.sign("close", None);
+        }
+    }
+    #[cfg(feature = "selftest")]
+    fn may_call(&self) -> bool {
+        std::env::var_os("OL_SHARE_PORT").is_none()
+    }
+    fn changed(&self) {
+        if self.telling.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let Some(me) = self.me.upgrade() else { return };
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            me.telling.store(false, Ordering::SeqCst);
+            me.app.bus.publish("share.changed", None, me.view());
+        });
+    }
+}
+
+pub fn register(r: &mut Router, handle: &AppHandle) {
+    let on = |spec: CommandSpec| CommandSpec { module: Some(ModuleId::Share), allowed_when_paused: false, ..spec };
+    let me = handle.state::<Arc<Shares>>().inner().clone();
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ById {
+        id: u64,
+    }
+    let x = me.clone();
+    r.register(on(read("share.status")), move |_, args| {
+        parse_args::<NoArgs>(args)?;
+        Ok(x.view())
+    });
+    let x = me.clone();
+    r.register(on(write("share.look")), move |_, args| {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            on: bool,
+        }
+        let on = parse_args::<Args>(args)?.on;
+        // It may not have started when the port was taken.
+        x.refresh()?;
+        x.running()?.look(on);
+        Ok(x.view())
+    });
+    let x = me.clone();
+    r.register(on(write("share.pair")), move |_, args| {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            place: std::net::SocketAddr,
+        }
+        x.running()?.pair(parse_args::<Args>(args)?.place)?;
+        Ok(Value::Null)
+    });
+    let x = me.clone();
+    r.register(on(write("share.answer")), move |_, args| {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            code: String,
+            yes: bool,
+        }
+        let a: Args = parse_args(args)?;
+        x.running()?.answer(&a.code, a.yes)?;
+        Ok(Value::Null)
+    });
+    let x = me.clone();
+    r.register(on(write("share.set")), move |_, args| {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            id: String,
+            clipboard: Option<bool>,
+            ask: Option<bool>,
+        }
+        let a: Args = parse_args(args)?;
+        let mut p = x.peers().into_iter().find(|p| p.id == a.id).ok_or_else(gone)?;
+        p.clipboard = a.clipboard.unwrap_or(p.clipboard);
+        p.ask = a.ask.unwrap_or(p.ask);
+        x.save(p)?;
+        Ok(x.view())
+    });
+    let x = me.clone();
+    r.register(on(write("share.forget")), move |_, args| {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            id: String,
+        }
+        let id = parse_args::<Args>(args)?.id;
+        let mut all = x.peers();
+        all.retain(|p| p.id != id);
+        x.store(all)?;
+        // Afterwards, so that it cannot come back in between.
+        if let Ok(s) = x.running() {
+            s.drop_peer(&id);
+        }
+        Ok(x.view())
+    });
+    let (x, h) = (me.clone(), handle.clone());
+    r.register(on(write("share.send")), move |_, args| {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum What {
+            /// Chosen in a dialog.
+            Pick,
+            PickFolder,
+            /// Let go over the page.
+            Dropped,
+            /// What the ring for files holds.
+            Held,
+            /// What was selected when the search opened.
+            Selected,
+            /// What is on the clipboard, also where it is not shared.
+            Clipboard,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            id: String,
+            what: What,
+        }
+        let a: Args = parse_args(args)?;
+        let paths = match a.what {
+            What::Pick => rfd::FileDialog::new().set_title("보낼 파일 선택").pick_files().unwrap_or_default(),
+            What::PickFolder => rfd::FileDialog::new().set_title("보낼 폴더 선택").pick_folders().unwrap_or_default(),
+            What::Dropped => std::mem::take(&mut *lock(&x.dropped)),
+            What::Held => h.state::<Arc<crate::file_commands::Files>>().dropped(),
+            What::Selected => match h.state::<crate::system_commands::Picked>().get() {
+                ol_core::platform::Selected::Files(f) => f,
+                _ => Vec::new(),
+            },
+            What::Clipboard => {
+                let clip = x
+                    .copied()
+                    .ok_or_else(|| AppError::new(ErrorCode::NotFound, "보낼 수 있는 복사 내용이 없습니다."))?;
+                x.running()?.give(&a.id, &clip)?;
+                x.sign("copy", None);
+                return Ok(json!({ "sent": 1 }));
+            }
+        };
+        if !paths.is_empty() {
+            x.send(&a.id, &paths)?;
+        }
+        Ok(json!({ "sent": paths.len() }))
+    });
+    let x = me.clone();
+    r.register(on(write("share.cancel")), move |_, args| {
+        x.running()?.cancel(parse_args::<ById>(args)?.id);
+        Ok(Value::Null)
+    });
+    let x = me.clone();
+    r.register(on(write("share.clear")), move |_, args| {
+        parse_args::<NoArgs>(args)?;
+        x.running()?.clear();
+        Ok(Value::Null)
+    });
+    let x = me.clone();
+    r.register(on(write("share.reveal")), move |_, args| {
+        let made = x.running()?.made(parse_args::<ById>(args)?.id);
+        let path = made.iter().find(|p| p.exists()).cloned();
+        x.app
+            .platform
+            .reveal(&path.ok_or_else(|| AppError::new(ErrorCode::NotFound, "파일이 옮겨졌거나 없어졌습니다."))?)?;
+        Ok(Value::Null)
+    });
+    let x = me;
+    r.register(on(write("share.inbox")), move |_, args| {
+        parse_args::<NoArgs>(args)?;
+        if let Some(d) =
+            rfd::FileDialog::new().set_title("받은 파일을 저장할 폴더 선택").set_directory(x.inbox()).pick_folder()
+        {
+            check(&d)?;
+            x.app.store().set_setting(INBOX, &d.to_string_lossy())?;
+        }
+        Ok(x.view())
+    });
+}
+/// Files over the settings window. The page knows which device lies under them; it gets to know where they are, not which.
+pub fn on_drag(app: &AppHandle, event: &tauri::DragDropEvent) {
+    use tauri::DragDropEvent::{Drop, Enter, Leave, Over};
+    let shares = app.state::<Arc<Shares>>();
+    if !shares.wanted() {
+        return;
+    }
+    let (state, at) = match event {
+        Enter { position, .. } | Over { position } => ("over", Some(position)),
+        Drop { paths, position } => {
+            *lock(&shares.dropped) = paths.clone();
+            ("drop", Some(position))
+        }
+        Leave => ("leave", None),
+        _ => return,
+    };
+    let scale = app.get_webview_window("main").and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
+    let at = at.map(|p| p.to_logical::<f64>(scale));
+    shares.app.bus.publish("share.drag", None, json!({ "state": state, "x": at.map(|p| p.x), "y": at.map(|p| p.y) }));
+}
+fn gone() -> AppError {
+    AppError::new(ErrorCode::NotFound, "연결된 기기가 아닙니다.")
+}
+/// Found out now rather than when the first file arrives.
+fn check(dir: &Path) -> AppResult<()> {
+    tempfile::Builder::new()
+        .prefix(".chak-")
+        .tempfile_in(dir)
+        .map(drop)
+        .map_err(|_| AppError::new(ErrorCode::PermissionDenied, "이 폴더에는 저장할 수 없습니다."))
+}

@@ -226,6 +226,12 @@ impl PlatformAdapter for WinAdapter {
     fn clipboard_count(&self) -> Option<i64> {
         crate::clipboard::count()
     }
+    fn clipboard_picture(&self) -> Option<Vec<u8>> {
+        crate::clipboard::picture()
+    }
+    fn set_clipboard_picture(&self, png: &[u8]) -> AppResult<()> {
+        crate::clipboard::set_picture(png).ok_or_else(|| AppError::internal("받은 그림을 클립보드에 넣지 못했습니다."))
+    }
     fn clipboard_text(&self) -> Option<String> {
         crate::clipboard::text()
     }

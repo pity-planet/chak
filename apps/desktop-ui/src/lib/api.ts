@@ -66,6 +66,12 @@ export interface RecallState {
   leftOut: number;
   listening: boolean;
 }
+export interface SharePeer { id: string; name: string; system: "macOS" | "Windows"; clipboard: boolean; ask: boolean; linked: boolean }
+export interface Transfer { id: number; way: "in" | "out"; peer: string; peerName: string; name: string; count: number; bytes: number; done: number; state: "waiting" | "moving" | "done" | "failed" | "stopped"; message: string | null }
+export interface ShareState {
+  running: boolean; name: string; peers: SharePeer[]; inbox: string;
+  now: { visible: number; found: { place: string; name: string }[]; pairing: { name: string; system: string; code: string; answered: boolean } | null; trouble: string | null; linked: string[]; transfers: Transfer[]; blocked: boolean } | null;
+}
 export interface FindStatus { on: boolean; scope: "mine" | "all"; more: string[]; reading: boolean; failed: string | null }
 export interface FoundFile { name: string; place: string; folder: boolean; size: number | null; changed: number | null }
 export interface Found { on: boolean; reading: boolean; failed?: string | null; turn?: number; total: number; hits: FoundFile[] }
@@ -569,6 +575,17 @@ interface Commands {
   "recall.preview_limit": [{ megabytes?:number; days: number }, { count: number }];
   "recall.add_files": [Record<string, never>, { count: number }];
   "recall.export": [Record<string, never>, { saved: boolean; count?: number }];
+  "share.status": [Record<string, never>, ShareState];
+  "share.look": [{ on: boolean }, ShareState];
+  "share.pair": [{ place: string }, null];
+  "share.answer": [{ code: string; yes: boolean }, null];
+  "share.set": [{ id: string; clipboard?: boolean; ask?: boolean }, ShareState];
+  "share.forget": [{ id: string }, ShareState];
+  "share.send": [{ id: string; what: "pick" | "pick_folder" | "dropped" | "held" | "selected" | "clipboard" }, { sent: number }];
+  "share.cancel": [{ id: number }, null];
+  "share.clear": [Record<string, never>, null];
+  "share.reveal": [{ id: number }, null];
+  "share.inbox": [Record<string, never>, ShareState];
   "find.status": [Record<string, never>, FindStatus];
   "find.set": [{ on?: boolean; scope?: FindStatus["scope"]; without?: string }, FindStatus];
   "find.folder": [Record<string, never>, FindStatus];
@@ -690,7 +707,7 @@ interface Commands {
   "touch.tick": [{ strong: boolean }, null];
   "ring.get": [Record<string, never>, RingView];
   "ring.set": [RingView["prefs"], RingView];
-  "ring.run": [{ slice: string | null; deed: string | null }, null];
+  "ring.run": [{ slice: string | null; deed: string | null; to?: string }, null];
   "gestures.get": [Record<string, never>, Gestures];
   "gestures.set": [Gestures, Gestures];
   "pip.get": [Record<string, never>, { card: string | null; size: number }];
@@ -802,6 +819,8 @@ export interface RingView {
   prefs: { on: boolean; items: string[] };
   about: { kind: "none" | "files" | "text"; count: number; name: string | null };
   off: Record<"file" | "atlas" | "focus", boolean>;
+  /** Other computers of the user that files could go to. */
+  peers: { id: string; name: string; linked: boolean }[];
 }
 export interface Gestures { outside: boolean; down: boolean; sides: boolean }
 

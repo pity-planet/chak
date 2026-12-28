@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 /// Whether this run only takes pictures. Then the shortcuts, the trackpad, the edges and the volume keys stay with the
 /// copy of the app the person uses.
 pub fn hands_off() -> bool {
-    const LOOK: [&str; 8] = [
+    const LOOK: [&str; 9] = [
         "--over-look",
         "--gallery",
         "--flow-test",
@@ -22,6 +22,7 @@ pub fn hands_off() -> bool {
         "--keys-test",
         "--today-test",
         "--find-test",
+        "--share-test",
     ];
     std::env::args().any(|a| LOOK.contains(&a.as_str()))
 }
@@ -5803,6 +5804,210 @@ fn find_test(_: &tauri::AppHandle) -> bool {
     false
 }
 
+/// `--share-test <result.json> <folder> <a|b> <other port>`: one of two copies that act as two computers. They meet on the
+/// real page, by its buttons, and wait for each other with files in the folder. Each has a clipboard of its own.
+#[cfg(target_os = "macos")]
+fn share_test(app: &tauri::AppHandle) -> bool {
+    use tauri::Manager;
+    let args: Vec<String> = std::env::args().skip_while(|a| a != "--share-test").skip(1).take(4).collect();
+    let [out, dir, role, port] = args.as_slice() else { return false };
+    let (app, out, dir, first) = (app.clone(), out.clone(), std::path::PathBuf::from(dir), role == "a");
+    let role = role.clone();
+    let Ok(port) = port.parse::<u16>() else { return false };
+    crate::slide::LOOK_ONLY.store(true, std::sync::atomic::Ordering::SeqCst);
+    std::thread::spawn(move || {
+        use ol_platform_macos::probe;
+        pause(900);
+        let mut t = Today { app: app.clone(), n: 0, rows: Vec::new(), page: "main", part: "함께 쓰기" };
+        let shares = app.state::<Arc<crate::share::Shares>>().inner().clone();
+        let os = app.state::<Arc<crate::app::App>>().platform.clone();
+        let picture = |name: &str| {
+            pause(400);
+            if let Some(id) = probe::window_of(std::process::id().cast_signed()) {
+                let to = format!("{}/{role}-{name}.png", dir.display());
+                let _ = std::process::Command::new("/usr/sbin/screencapture")
+                    .args(["-x", "-o", "-l", &id.to_string(), &to])
+                    .status();
+            }
+        };
+        let say = |what: &str, text: &str| std::fs::write(dir.join(format!("{role}.{what}")), text).is_ok();
+        let other = if first { "b" } else { "a" };
+        let hear = |what: &str| {
+            for _ in 0..400 {
+                if let Ok(s) = std::fs::read_to_string(dir.join(format!("{other}.{what}"))) {
+                    return Some(s);
+                }
+                pause(50);
+            }
+            None
+        };
+        t.run("surface.show", json!({ "page": "share" }));
+        t.at(".head [role=switch]");
+        let on = t.shows("새 기기 연결");
+        t.check("켜기", on, Value::Null);
+        t.click("찾기");
+        t.shows("그만 찾기");
+        say("visible", "");
+        hear("visible");
+        let place = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        shares.hint(place);
+        let name = if first { "서재 PC" } else { "거실 맥" };
+        let found = t.shows(name);
+        t.check("이름으로 보이기", found, Value::Null);
+        picture("찾음");
+        if first {
+            t.act(&format!("[...document.querySelectorAll('.row')].filter((r) => r.innerText.includes('{name}')).map((r) => {{ r.querySelector('button').click(); return 'ok'; }})[0] ?? 'missing'"), "연결");
+        }
+        let asked = t.shows("같은 숫자가 보이나요?");
+        let code = t.js("T.text('.ask strong')").as_str().unwrap_or_default().to_owned();
+        picture("숫자");
+        say("code", &code);
+        let theirs = hear("code");
+        t.check(
+            "두 화면에 같은 숫자",
+            asked && code.len() == 7 && theirs.as_deref() == Some(&code),
+            json!([code, theirs]),
+        );
+        t.click("같습니다");
+        let linked = t.shows("연결됨");
+        t.check("연결", linked, t.js("T.text('.content')"));
+        picture("연결");
+        say("linked", "");
+        hear("linked");
+
+        t.part = "클립보드";
+        let text_here = |want: &str| {
+            for _ in 0..80 {
+                if os.clipboard_text().as_deref() == Some(want) {
+                    return true;
+                }
+                pause(100);
+            }
+            false
+        };
+        // One pixel wide stripes, so that a wrong picture is seen.
+        let stripes = || {
+            let mut b = std::io::Cursor::new(Vec::new());
+            let i =
+                image::RgbaImage::from_fn(640, 400, |x, y| image::Rgba([(x % 256) as u8, (y % 256) as u8, 90, 255]));
+            let _ = image::DynamicImage::from(i).write_to(&mut b, image::ImageFormat::Png);
+            b.into_inner()
+        };
+        pause(3200);
+        if first {
+            let start = std::time::Instant::now();
+            probe::copy("거실에서 복사한 글 🎈", false);
+            hear("text");
+            t.check(
+                "글이 넘어가는 데 걸린 시간",
+                start.elapsed() < Duration::from_secs(4),
+                json!(format!("{:?}", start.elapsed())),
+            );
+            probe::copy("암호 1234", true);
+            pause(1500);
+            say("secret", "");
+            let mut got = None;
+            for _ in 0..100 {
+                got = os.clipboard_picture();
+                if got.is_some() {
+                    break;
+                }
+                pause(100);
+            }
+            let same = got.and_then(|g| image::load_from_memory(&g).ok()).map(|i| i.to_rgba8())
+                == image::load_from_memory(&stripes()).ok().map(|i| i.to_rgba8());
+            t.check("그림이 그대로 넘어오기", same, Value::Null);
+            say("picture", "");
+        } else {
+            let there = text_here("거실에서 복사한 글 🎈");
+            say("text", "");
+            t.check("글이 넘어오기", there, json!(os.clipboard_text()));
+            hear("secret");
+            t.check(
+                "비밀로 표시된 것은 넘어오지 않기",
+                os.clipboard_text().as_deref() == Some("거실에서 복사한 글 🎈"),
+                Value::Null,
+            );
+            let _ = os.set_clipboard_picture(&stripes());
+            hear("picture");
+        }
+
+        t.part = "파일";
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let inbox = home.join("Downloads");
+        if first {
+            let from = dir.join("보낼 것");
+            *shares.dropped.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                vec![from.join("사진 모음"), from.join("큰 영상.mov")];
+            let at = t.js("(() => { const r = document.querySelector('[data-peer]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + 20]; })()");
+            let bus = &app.state::<Arc<crate::app::App>>().bus;
+            bus.publish("share.drag", None, json!({ "state": "over", "x": at[0], "y": at[1] }));
+            let shown = t.shows("놓으면 보냅니다");
+            t.check("끌고 오면 카드가 받을 준비", shown, at.clone());
+            picture("끌기");
+            let start = std::time::Instant::now();
+            bus.publish("share.drag", None, json!({ "state": "drop", "x": at[0], "y": at[1] }));
+            t.shows("보내는 중");
+            picture("보내기");
+            let done = (0..500).any(|_| {
+                pause(50);
+                t.shows_now("보냄")
+            });
+            t.check("폴더와 큰 파일 보내기", done, json!(format!("{:?}", start.elapsed())));
+            say("sent", "");
+        } else {
+            hear("sent");
+            let same = |a: &str| {
+                std::fs::read(dir.join("보낼 것").join(a)).ok() == std::fs::read(inbox.join(a)).ok()
+                    && inbox.join(a).is_file()
+            };
+            t.check(
+                "받은 파일이 원본과 같기",
+                same("사진 모음/안쪽/하나.jpg") && same("사진 모음/둘.txt") && same("큰 영상.mov"),
+                Value::Null,
+            );
+            let shown = t.shows("위치 보기");
+            t.check("받은 목록 보기", shown, Value::Null);
+            let pages = t.value("pager.list", json!({}));
+            t.check("알림 남기기", pages.to_string().contains("파일 2개를 받았습니다"), pages);
+            picture("받음");
+        }
+        say("done", "");
+        hear("done");
+
+        t.part = "가벼움";
+        t.run("surface.hide", json!({}));
+        pause(1500);
+        let used = || {
+            // SAFETY: filled by the call.
+            let mut u: libc::rusage = unsafe { std::mem::zeroed() };
+            unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) };
+            (u.ru_utime.tv_sec + u.ru_stime.tv_sec) as f64 + f64::from(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6
+        };
+        let rest = || {
+            let before = used();
+            pause(10_000);
+            (used() - before) * 10.0
+        };
+        let on = rest();
+        say("rested", "");
+        hear("rested");
+        t.run("modules.set", json!({ "id": "share", "enabled": false }));
+        pause(1000);
+        let off = rest();
+        t.check("쉬는 동안 더 쓰는 CPU", on - off < 0.3, json!(format!("켬 {on:.2}%, 끔 {off:.2}%")));
+        let failed = t.rows.iter().filter(|r| r["ok"] != true).count();
+        let text = json!({ "passed": t.rows.len() - failed, "failed": failed, "smallTargets": t.js("T.small()"), "results": t.rows });
+        let _ = std::fs::write(&out, format!("{text:#}\n"));
+        app.exit(0);
+    });
+    true
+}
+#[cfg(not(target_os = "macos"))]
+fn share_test(_: &tauri::AppHandle) -> bool {
+    false
+}
+
 #[cfg(target_os = "macos")]
 struct Today {
     app: tauri::AppHandle,
@@ -6789,6 +6994,7 @@ pub fn start(app: &tauri::AppHandle, os: Arc<dyn PlatformAdapter>) -> bool {
         || gallery(app)
         || today_test(app)
         || find_test(app)
+        || share_test(app)
         || dial_test(app)
         || snap_test(app)
         || convert_test(app)

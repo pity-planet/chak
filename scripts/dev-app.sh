@@ -31,6 +31,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>NSAppleEventsUsageDescription</key><string>연결한 음악 앱의 곡 정보를 보여 주고 재생을 조절할 때만 씁니다.</string>
 <key>NSCalendarsFullAccessUsageDescription</key><string>‘오늘’에서 일정을 보여 주고 새 일정을 추가합니다. 일정을 밖으로 보내지 않습니다.</string>
 <key>NSCalendarsUsageDescription</key><string>‘오늘’에서 일정을 보여 주고 새 일정을 추가합니다. 일정을 밖으로 보내지 않습니다.</string>
+<key>NSLocalNetworkUsageDescription</key><string>같은 네트워크에 있는 내 기기를 찾아 클립보드와 파일을 주고받을 때만 사용합니다.</string>
 <key>NSRemindersFullAccessUsageDescription</key><string>‘오늘’에서 할 일을 보여 주고 완료하거나 추가합니다. 할 일을 밖으로 보내지 않습니다.</string>
 <key>NSRemindersUsageDescription</key><string>‘오늘’에서 할 일을 보여 주고 완료하거나 추가합니다. 할 일을 밖으로 보내지 않습니다.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>고른 소리나 영상의 말을 이 Mac 안에서 글로 받아쓸 때만 씁니다. 소리를 밖으로 보내지 않습니다.</string>

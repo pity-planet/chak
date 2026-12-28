@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/core", "crates/platform-*", "crates/storage", "crates/jobs", "crates/modules/*", "apps/desktop-host", "apps/remote-mobile"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.92"
 publish = false
@@ -22,6 +22,7 @@ ol-bureau = { path = "crates/modules/bureau" }
 ol-context = { path = "crates/modules/context" }
 ol-flow = { path = "crates/modules/flow" }
 ol-focus = { path = "crates/modules/focus" }
+ol-share = { path = "crates/modules/share" }
 ol-spend = { path = "crates/modules/spend" }
 ol-timer = { path = "crates/modules/timer" }
 ol-file = { path = "crates/modules/file" }

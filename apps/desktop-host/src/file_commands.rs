@@ -26,6 +26,8 @@ struct Held {
     inputs: Vec<Input>,
     problems: Vec<String>,
     folder: Option<u64>,
+    /// As they were dropped, folders included.
+    dropped: Vec<PathBuf>,
 }
 
 pub struct Files {
@@ -80,8 +82,12 @@ impl Files {
             .iter()
             .any(|p| p.is_dir() && !p.is_symlink())
             .then(|| NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-        *self.held() = Held { inputs, problems, folder };
+        *self.held() = Held { inputs, problems, folder, dropped: paths.to_vec() };
         self.app.bus.publish("files.changed", None, self.state());
+    }
+    /// Everything that is held, as it was dropped, if nothing was taken out since.
+    pub fn dropped(&self) -> Vec<PathBuf> {
+        self.held().dropped.clone()
     }
     fn inputs(&self) -> AppResult<Vec<Input>> {
         let held = self.held();
@@ -301,6 +307,10 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
                         crate::bar::drop_files(h, paths);
                     }
                     return;
+                }
+                // The settings window has no ring for files; its page about the devices takes them.
+                if label == "main" {
+                    return crate::share::on_drag(h, d);
                 }
                 on_drag(h, d)
             }

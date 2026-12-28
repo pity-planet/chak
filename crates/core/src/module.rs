@@ -24,6 +24,7 @@ modules! {
     Shot, "shot", "스크린샷", 5;
     Media, "media", "음악 배경화면", 6;
     Remote, "remote", "휴대폰 리모컨", 7;
+    Share, "share", "기기 함께 쓰기", 7;
     Agent, "agent", "AI 작업 알림", 7;
     Focus, "focus", "오늘", 8;
     Games, "games", "게임", 9;

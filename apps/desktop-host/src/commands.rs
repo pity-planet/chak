@@ -44,6 +44,7 @@ pub const PAGES: &[&str] = &[
     "flow",
     "operator",
     "games",
+    "share",
     "usage",
     "ai",
     "remote",
@@ -178,6 +179,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
             crate::flow::refresh(&h);
             crate::operator::refresh(&h);
             let _ = h.state::<Arc<crate::remote::Remote>>().refresh();
+            let _ = h.state::<Arc<crate::share::Shares>>().refresh();
             a.bus.publish("hotkeys.changed", Some(ctx.request_id), Value::Null);
         }
         // The OS flips the tray check mark by itself, so always write the real state back.
@@ -319,6 +321,9 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
         if id == ModuleId::Remote {
             h.state::<Arc<crate::remote::Remote>>().refresh()?;
         }
+        if id == ModuleId::Share {
+            h.state::<Arc<crate::share::Shares>>().refresh()?;
+        }
         if id == ModuleId::Operator {
             crate::operator::refresh(&h);
         }
@@ -416,6 +421,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
     crate::data::register(&mut r, handle, app);
     crate::context::register(&mut r, handle, app);
     crate::remote::register(&mut r, &handle.state::<Arc<crate::remote::Remote>>());
+    crate::share::register(&mut r, handle);
     #[cfg(any(windows, target_os = "macos"))]
     crate::over::register(&mut r, handle);
     #[cfg(target_os = "macos")]

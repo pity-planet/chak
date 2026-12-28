@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { call, CommandError, subscribe, type AppInfo, type Found, type Link, type Preset, type SelectionContext, type WindowInfo } from "./lib/api";
+  import { call, CommandError, subscribe, type AppInfo, type Found, type Link, type Preset, type SelectionContext, type SharePeer, type WindowInfo } from "./lib/api";
   import AppIcon from "./lib/AppIcon.svelte";
   import { picOf, way, when } from "./lib/places";
   import { score } from "./lib/search";
@@ -48,6 +48,7 @@
   const saved = (): Look => LOOKS.find(([l]) => l === localStorage.getItem("palette.look"))?.[0] ?? "list";
   let look = $state<Look>(saved());
   let favourites = $state<string[]>([]);
+  let peers = $state<SharePeer[]>([]);
   let input = $state<HTMLInputElement>();
   let list = $state<HTMLElement>();
 
@@ -68,6 +69,7 @@
       quiet(call("apps.recent", {}), []),
       quiet(call("links.list", {}), []),
     ]);
+    peers = modules.some((m) => m.id === "share" && m.enabled) ? (await call("share.status", {}).then((s) => s.peers.filter((p) => p.linked), () => [])) : [];
     canFloat = windowModule && (await call("over.list", {}).then(() => true, () => false));
     if (windowModule) {
       [windows, apps, favourites] = await Promise.all([quiet(call("window.list", {}), []), quiet(call("apps.list", {}), []), quiet(call("dock.get", {}), [])]);
@@ -131,6 +133,7 @@
     if (selection.kind === "files") {
       const kinds = selection.kinds.map((k) => kindText[k] ?? k).join(", ");
       if (fileModule) out.push({ id: "sel-drop", group: "선택한 항목", label: "파일 변환", detail: `${kinds} ${selection.count}개`, run: async () => { await call("files.from_selection", {}); return ""; } });
+      for (const p of peers) out.push({ id: `send-${p.id}`, group: "선택한 항목", label: `${p.name}에 보내기`, detail: `${kinds} ${selection.count}개`, pic: "out", run: async () => { await call("share.send", { id: p.id, what: "selected" }); } });
       out.push({ ...pick("total_size", "전체 크기 보기"), detail: `${kinds} ${selection.count}개` }, pick("copy_names", "이름 복사"), pick("copy_paths", "경로 복사"));
     } else if (selection.kind === "text") {
       out.push({ ...pick("count_text", "글자 수 세기"), detail: `${selection.characters}자 선택됨` }, pick("copy_plain_text", "줄바꿈 없이 복사"));
@@ -174,6 +177,10 @@
         if (audio?.muted == null) return "이 출력 장치는 음소거를 지원하지 않습니다.";
         return (await call("control.set", { target: "mute", muted: !audio.muted })).audio?.muted ? "음소거했습니다." : "음소거를 해제했습니다.";
       } },
+      ...peers.flatMap((p): Item[] => [
+        { id: `share-pick-${p.id}`, group: "시스템", label: `${p.name}에 파일 보내기`, pic: "out", run: async () => { await call("share.send", { id: p.id, what: "pick" }); } },
+        { id: `share-clip-${p.id}`, group: "시스템", label: `${p.name}에 복사한 내용 보내기`, pic: "copy", run: async () => { await call("share.send", { id: p.id, what: "clipboard" }); } },
+      ]),
       { id: "storage", group: "시스템", label: "저장 공간 보기", run: async () => { await call("surface.show", { page: "storage" }); } },
       { id: "pause", group: "시스템", label: "모든 기능 일시 정지", run: async () => { await call("app.pause", { paused: true }); return ""; } },
     );

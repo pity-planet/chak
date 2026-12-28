@@ -8,7 +8,7 @@
 - 이름은 Chak으로 정했지만 앱 안의 이름과 식별자는 아직 `Operating Layer`, `local.operatinglayer.desktop`입니다. 여기서 바꾸지 마세요. Mac 권한이 풀리므로 한 번에 바꿉니다.
 - Windows에 아직 없는 기능과 이유는 `crates/platform-windows/src/lib.rs`의 `UNAVAILABLE`에 있습니다. 트랙패드 제스처, 위젯 Dock, 인터넷 요청(날씨), 글자 인식이 큰 것입니다. 오른쪽 버튼 링은 이 목록에 없지만 마우스를 듣는 코드가 Mac에만 있으니 직접 확인하세요.
 
-## 최근에 바뀐 것 (0.4.3~0.5.0)
+## 최근에 바뀐 것 (0.4.3~0.6.0)
 - 공통 코드: 음악 배경화면의 장면(글래스, 색, 카드, 픽셀), 바탕(검정, 흰색), 노래 이름(크게, 카드, 없음)을 고를 수 있습니다. 화면 쪽 코드는 `apps/desktop-ui/src/look`에 있습니다.
 - `PlatformAdapter`에 `make_way`가 생겼습니다. 기본은 아무 일도 하지 않습니다. `Track.year`는 Windows에서 비어 있습니다.
 - Mac의 Slide Over에서 고친 문제들입니다. `over_win.rs`에도 같은 것이 있는지 5번에서 확인하세요.
@@ -19,6 +19,7 @@
 - 앱이 대신 누른 단축키는 보조 키를 꼭 놓아야 합니다. Mac에서 Control이 눌린 채로 남은 적이 있습니다. `SendInput`으로 Win, Ctrl을 누르는 곳을 확인하세요.
 - 음량을 0으로 내리면 음소거도 켜지게 했습니다. Windows는 직접 확인해야 합니다.
 - 0.5.0에 파일 찾기와 저장 공간이 생겼습니다. 공통 코드는 `crates/modules/find`(화면: `Palette.svelte`, `settings/Storage.svelte`)입니다. `PlatformAdapter`에 `disk`, `open_trash`, `sees_whole_disk`가 생겼고 Windows 쪽은 타입 검사만 했습니다. 확인할 것: 폴더 수정 시각으로 바뀐 것을 찾는지(NTFS), `disk`와 휴지통 열기, 크기가 실제 할당 크기가 아니라 파일 길이인 점, `Rules`와 `others`의 Windows 제외 폴더. 파일 열기는 지원하지 않아 탐색기에서 위치만 보여 줍니다.
+- 0.6.0에 기기 함께 쓰기가 생겼습니다. 공통 코드는 `crates/modules/share`와 `apps/desktop-host/src/share.rs`(화면: `settings/Share.svelte`)입니다. Windows에서 확인할 것: 처음 켤 때 방화벽 허용 창(TCP와 UDP 47627), `clipboard.rs`의 그림 읽기와 쓰기(`PNG`, `CF_DIB`), 잠자기에서 깬 뒤 다시 연결, 다운로드 폴더에 저장. 시험은 `tests/platform/macos/share.sh`처럼 앱 두 개를 `OL_SHARE_PORT`, `OL_SHARE_NAME`으로 나눠 켜서 먼저 하고, 맥과의 실제 연결은 PC 주인과 함께 합니다.
 
 ## 규칙
 - `CLAUDE.md`가 최상위 규칙입니다. 특히 실제로 확인하지 않은 것을 됐다고 하지 않습니다.

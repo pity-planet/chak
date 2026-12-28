@@ -27,17 +27,21 @@
   const NEEDS: Record<string, "file" | "atlas" | "focus"> = { convert: "file", zip: "file", store: "atlas", note: "focus" };
 
   let v = $state<RingView | null>(null);
+  /** Choosing which computer the files go to. */
+  let which = $state(false);
   let own = $state<Own>({ apps: [], workflows: [], projects: [] });
   let aim = $state(-1);
   let notice = $state("");
   const kind = $derived(v?.about.kind ?? "none");
   const slices = $derived.by((): Slice[] => {
     if (!v) return [];
-    if (kind !== "none") return (kind === "files" ? FILES : TEXT).map((s) => { const n = NEEDS[s.id]; return n && v?.off[n] ? { ...s, off: "설정에서 꺼져 있습니다" } : s; });
+    const peers = v.peers.filter((p) => p.linked);
+    if (which) return [...peers.map((p): Slice => ({ id: p.id, label: p.name, pic: "home" })), { id: "back", label: "뒤로", pic: "left" }];
+    if (kind !== "none") return (kind === "files" ? (v.peers.length ? [{ id: "send", label: peers.length === 1 ? (peers[0]?.name ?? "") : "내 기기", pic: "out", off: peers.length ? undefined : "켜져 있는 기기가 없습니다" } satisfies Slice, ...FILES] : FILES) : TEXT).map((s) => { const n = NEEDS[s.id]; return n && v?.off[n] ? { ...s, off: "설정에서 꺼져 있습니다" } : s; });
     return v.prefs.items.map((id, i): Slice => { const d = deedOf(id, own); return { id: `${i}`, label: d.name, pic: d.pic, app: d.app, off: id === "none" ? "비어 있음" : undefined }; });
   });
   function take(next: RingView) {
-    v = next; aim = -1; notice = "";
+    v = next; aim = -1; notice = ""; which = false;
     flow(0, 1);
     // Names of what the person made themselves; a part that is switched off has none.
     if (next.prefs.items.some((i) => i.startsWith("app:"))) void call("apps.list", {}).then((a) => (own.apps = a), () => {});
@@ -48,7 +52,10 @@
   async function pick(i: number) {
     const s = slices[i];
     if (!s || s.off) return;
-    try { await call("ring.run", kind === "none" ? { slice: v?.prefs.items[i] ?? "none", deed: null } : { slice: null, deed: s.id }); } catch (e) { notice = e instanceof Error ? e.message : "실행하지 못했습니다."; }
+    if (which && s.id === "back") { which = false; aim = -1; return; }
+    const peers = v?.peers.filter((p) => p.linked) ?? [];
+    if (!which && s.id === "send" && peers.length > 1) { which = true; aim = -1; return; }
+    try { await call("ring.run", kind === "none" ? { slice: v?.prefs.items[i] ?? "none", deed: null } : { slice: null, deed: which ? "send" : s.id, ...(which ? { to: s.id } : s.id === "send" && peers[0] ? { to: peers[0].id } : {}) }); } catch (e) { notice = e instanceof Error ? e.message : "실행하지 못했습니다."; }
   }
   onMount(() => {
     void call("ring.get", {}).then(take, () => {});

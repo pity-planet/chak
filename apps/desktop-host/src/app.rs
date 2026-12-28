@@ -177,6 +177,7 @@ const READ_ONLY_NOISE: &[&str] = &[
     "focus.today",
     "calc.run",
     "remote.status",
+    "share.status",
     "timer.view",
     "agent.status",
     "ai.shown",

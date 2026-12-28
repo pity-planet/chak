@@ -82,6 +82,18 @@ pub fn listen(handle: &AppHandle, app: &Arc<App>) {
                 ),
                 "layouts",
             )),
+            "share.ended" => {
+                let peer = p["peer"].as_str().unwrap_or_default();
+                let text = match (p["way"].as_str(), p["state"].as_str()) {
+                    (Some("in"), Some("done")) => Some(format!("“{peer}”에서 파일 {}개를 받았습니다.", p["count"])),
+                    (Some("in"), Some("failed")) => Some(format!("“{peer}”에서 파일을 받지 못했습니다.")),
+                    (_, Some("failed")) => {
+                        Some(format!("“{peer}”에 보내지 못했습니다. {}", p["message"].as_str().unwrap_or_default()))
+                    }
+                    _ => None,
+                };
+                text.map(|t| ("기기 함께 쓰기", t, "settings:share"))
+            }
             "jobs.changed" => finished(p).map(|text| ("파일 변환", text.into(), "drop")),
             _ => None,
         };

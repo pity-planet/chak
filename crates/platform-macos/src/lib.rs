@@ -398,6 +398,16 @@ impl PlatformAdapter for MacAdapter {
     fn clipboard_count(&self) -> Option<i64> {
         Some(clipboard::count())
     }
+    fn clipboard_picture(&self) -> Option<Vec<u8>> {
+        clipboard::picture()
+    }
+    fn set_clipboard_picture(&self, png: &[u8]) -> AppResult<()> {
+        if clipboard::set_picture(png) {
+            Ok(())
+        } else {
+            Err(AppError::internal("받은 그림을 클립보드에 넣지 못했습니다."))
+        }
+    }
     fn clipboard_text(&self) -> Option<String> {
         clipboard::text()
     }

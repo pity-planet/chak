@@ -45,6 +45,7 @@ mod remote;
 mod ring;
 #[cfg(feature = "selftest")]
 mod selftest;
+mod share;
 mod shell;
 mod shot;
 mod slide;
@@ -148,6 +149,7 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
     handle.manage(system_commands::Picked::default());
     handle.manage(Arc::new(file_commands::Files::new(&state)));
     handle.manage(remote::Remote::new(handle, &state));
+    handle.manage(share::Shares::new(handle, &state));
     handle.manage(commands::build_router(handle, &state));
     let keys = hotkeys::Hotkeys::default();
     keys.start(handle, &state)?;
@@ -182,6 +184,9 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
                         over::put_aside(&app);
                     });
                 }
+            }
+            if p == Presence::Awake {
+                app.state::<Arc<share::Shares>>().wake();
             }
             focus::presence_changed(&app, p);
         }));
@@ -260,6 +265,12 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
         std::thread::spawn(move || {
             if let Err(e) = remote.refresh() {
                 eprintln!("remote failed: {}", e.message);
+            }
+        });
+        let shares = handle.state::<Arc<share::Shares>>().inner().clone();
+        std::thread::spawn(move || {
+            if let Err(e) = shares.refresh() {
+                eprintln!("share failed: {}", e.message);
             }
         });
     }

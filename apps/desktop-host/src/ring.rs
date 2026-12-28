@@ -53,6 +53,8 @@ fn now() -> std::sync::MutexGuard<'static, Option<Now>> {
 #[serde(rename_all = "snake_case")]
 enum Deed {
     Airdrop,
+    /// To another computer of the user.
+    Send,
     Convert,
     Zip,
     Keep,
@@ -97,6 +99,7 @@ fn view(app: &AppHandle) -> Value {
     let on = |m| state.is_enabled(m);
     json!({
         "prefs": load(&state), "about": about,
+        "peers": if on(ModuleId::Share) { app.state::<Arc<crate::share::Shares>>().linked() } else { Vec::new() },
         "off": { "file": !on(ModuleId::File), "atlas": !on(ModuleId::Atlas), "focus": !on(ModuleId::Focus) },
     })
 }
@@ -144,7 +147,7 @@ pub fn refresh(app: &AppHandle) {
     }
 }
 
-fn act(app: &AppHandle, deed: Deed) -> AppResult<()> {
+fn act(app: &AppHandle, deed: Deed, to: Option<&str>) -> AppResult<()> {
     let Some(Now { about, at, .. }) = now().take() else {
         return Err(AppError::new(ErrorCode::NotFound, "링이 닫혔습니다. 다시 길게 누르세요."));
     };
@@ -161,6 +164,7 @@ fn act(app: &AppHandle, deed: Deed) -> AppResult<()> {
             hold::click(at.0, at.1)
         }
         (Deed::Airdrop, Selected::Files(f)) => hold::airdrop(&f),
+        (Deed::Send, Selected::Files(f)) => app.state::<Arc<crate::share::Shares>>().send(to.unwrap_or_default(), &f),
         (Deed::Convert | Deed::Zip, Selected::Files(f)) => {
             crate::file_commands::hold(app, &f);
             if deed == Deed::Zip {
@@ -264,15 +268,17 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             /// A slice the person picked, by what it does.
             slice: Option<Action>,
             deed: Option<Deed>,
+            /// Which computer, where that has to be said.
+            to: Option<String>,
         }
         let h = h.clone();
         match parse_args(args)? {
-            Args { slice: Some(a), deed: None } => {
+            Args { slice: Some(a), deed: None, to: None } => {
                 now().take();
                 let _ = slide::hide(&h);
                 corners::run(&h, &a)?;
             }
-            Args { slice: None, deed: Some(d) } => act(&h, d)?,
+            Args { slice: None, deed: Some(d), to } => act(&h, d, to.as_deref())?,
             _ => return Err(AppError::invalid("한 가지만 고를 수 있습니다.")),
         }
         Ok(Value::Null)

@@ -10,6 +10,7 @@
 <key>NSAudioCaptureUsageDescription</key><string>음악 배경화면을 음악에 맞춰 움직일 때 음악 앱의 소리 크기만 확인합니다. 소리를 녹음하거나 저장하지 않습니다.</string>
 <key>NSCalendarsFullAccessUsageDescription</key><string>‘오늘’에서 일정을 보여 주고 새 일정을 추가합니다. 일정을 밖으로 보내지 않습니다.</string>
 <key>NSCalendarsUsageDescription</key><string>‘오늘’에서 일정을 보여 주고 새 일정을 추가합니다. 일정을 밖으로 보내지 않습니다.</string>
+<key>NSLocalNetworkUsageDescription</key><string>같은 네트워크에 있는 내 기기를 찾아 클립보드와 파일을 주고받을 때만 사용합니다.</string>
 <key>NSRemindersFullAccessUsageDescription</key><string>‘오늘’에서 할 일을 보여 주고 완료하거나 추가합니다. 할 일을 밖으로 보내지 않습니다.</string>
 <key>NSRemindersUsageDescription</key><string>‘오늘’에서 할 일을 보여 주고 완료하거나 추가합니다. 할 일을 밖으로 보내지 않습니다.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>선택한 영상이나 오디오의 말을 받아쓸 때 사용합니다. 이 Mac 안에서만 처리하고 밖으로 보내지 않습니다.</string>

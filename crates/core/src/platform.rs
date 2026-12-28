@@ -294,6 +294,14 @@ pub trait PlatformAdapter: Send + Sync {
     fn clipboard_text(&self) -> Option<String> {
         None
     }
+    /// A picture on the clipboard as PNG, under the same conditions as the text, and only when there are no files.
+    fn clipboard_picture(&self) -> Option<Vec<u8>> {
+        None
+    }
+    /// Puts a PNG on the clipboard.
+    fn set_clipboard_picture(&self, _png: &[u8]) -> AppResult<()> {
+        missing()
+    }
     /// How large the disk is that holds this folder, and how much of it is free, in bytes.
     fn disk(&self, _path: &std::path::Path) -> AppResult<(u64, u64)> {
         missing()

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { call, subscribe, type Cue, type FileAction, type FileInput, type FileInfo, type FilePlan, type FilePreset, type FileTool, type HeldFiles, type Job } from "./lib/api";
+  import { call, subscribe, type Cue, type FileAction, type FileInput, type FileInfo, type FilePlan, type FilePreset, type FileTool, type HeldFiles, type Job, type SharePeer, type ShareState } from "./lib/api";
   import State from "./lib/State.svelte";
   import Switch from "./lib/Switch.svelte";
   import Ground from "./look/Ground.svelte";
@@ -165,8 +165,13 @@
   const only = $derived(inputs.length === 1 ? inputs[0] : undefined);
   const inner = $derived(TOOLBOX.map((t): Wedge => ({ id: t.id, label: t.label, off: t.fits(inputs) ? undefined : t.why, act: () => { if (LAYERED.includes(t.id)) { outer = t.id; aim = -1; } else void choose(t.id); } })).concat(presets.length ? [{ id: "mine", label: "내 도구", off: inputs.length ? undefined : "파일을 추가하세요", act: () => { mine = true; } }] : []));
   let mine = $state(false);
+  /** Other computers of the user that are there, and whether one of them is being chosen. */
+  let peers = $state<SharePeer[]>([]);
+  let whom = $state(false);
+  const give = (p: SharePeer) => act(async () => { await call("share.send", { id: p.id, what: "held" }); whom = false; aim = -1; });
   const LAYERED: Tool[] = ["image", "compress", "upscale", "media", "text"];
   const second = $derived.by((): Wedge[] => {
+    if (whom) return peers.map((p) => ({ id: p.id, label: p.name, act: () => void give(p) }));
     if (mine) return presets.slice(0, 8).map((p) => ({ id: p.label, label: p.label, act: () => { mine = false; void quick(p.action); } }));
     const more: Wedge = { id: "more", label: "자세히", act: () => { if (outer) void choose(outer); } };
     switch (outer) {
@@ -181,7 +186,7 @@
   const busy = $derived(jobs.filter((j) => j.status === "running" || j.status === "queued" || j.status === "cancelling"));
   const last = $derived(jobs[0]);
   const share = $derived(busy.length ? (busy.find((j) => j.status === "running")?.progress ?? null) : null);
-  const wedges = $derived(second.length ? [...second, { id: "back", label: "뒤로", act: () => { outer = null; mine = false; aim = -1; } } satisfies Wedge] : [...inner, { id: "list", label: "더 보기", act: () => { asList = true; unfold(true); } } satisfies Wedge]);
+  const wedges = $derived(second.length ? [...second, { id: "back", label: "뒤로", act: () => { outer = null; mine = false; whom = false; aim = -1; } } satisfies Wedge] : [...inner, ...(peers.length && inputs.length ? [{ id: "send", label: "내 기기", act: () => { const [one] = peers; if (peers.length === 1 && one) void give(one); else { whom = true; aim = -1; } } } satisfies Wedge] : []), { id: "list", label: "더 보기", act: () => { asList = true; unfold(true); } } satisfies Wedge]);
   /** A small picture of the one file that was dropped, for the middle. */
   let thumb = $state<string | null>(null);
   $effect(() => { const f = only; thumb = null; if (f?.group === "image" || f?.group === "pdf") void call("files.describe", { index: 0 }).then((i) => { if (only === f) thumb = i.picture ?? null; }, () => {}); });
@@ -208,8 +213,11 @@
       if (i && "format" in i && ["webp", "jpeg", "png", "heic"].includes(i.format)) format = i.format as typeof format;
       if (m && "target" in m) target = m.target;
     });
+    // Only there when the function is on.
+    void call("share.status", {}).then((s) => (peers = s.peers.filter((p) => p.linked)), () => {});
     const stop = subscribe(({ type, payload }) => {
       if (type === "files.changed") receive(payload as HeldFiles);
+      else if (type === "share.changed") peers = (payload as ShareState).peers.filter((p) => p.linked);
       else if (type === "slide.visibility" && !(payload as { visible: boolean }).visible) { outer = null; tool = null; asList = false; if (opened) unfold(false); }
       else if (type === "files.dragging") over = (payload as { over: boolean }).over;
       else if (type === "jobs.changed") {
@@ -226,7 +234,7 @@
     if (e.key !== "Escape" || e.isComposing) return;
     e.preventDefault();
     if (tool) { tool = null; unfold(false); }
-    else if (outer || mine) { outer = null; mine = false; }
+    else if (outer || mine || whom) { outer = null; mine = false; whom = false; }
     else if (opened) { asList = false; unfold(false); }
     else void act(() => call("drop.toggle", {}));
   }

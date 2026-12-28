@@ -1,8 +1,8 @@
 //! Looking at the clipboard without touching it.
 
 use objc2::rc::Retained;
-use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
-use objc2_foundation::NSString;
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardTypeString};
+use objc2_foundation::{NSData, NSDictionary, NSString};
 
 /// Marks agreed on by password managers and clipboard tools (nspasteboard.org).
 const PRIVATE: &[&str] = &[
@@ -17,8 +17,9 @@ const PRIVATE: &[&str] = &[
 /// Test runs have a clipboard of their own, so that what the user has copied is neither read nor replaced.
 pub(crate) fn board() -> Retained<NSPasteboard> {
     #[cfg(feature = "probe")]
-    if std::env::var_os("OL_TEST_CLIPBOARD").is_some() {
-        return NSPasteboard::pasteboardWithName(&NSString::from_str("local.operatinglayer.test"));
+    if let Ok(which) = std::env::var("OL_TEST_CLIPBOARD") {
+        // Two of them beside each other are two computers.
+        return NSPasteboard::pasteboardWithName(&NSString::from_str(&format!("local.operatinglayer.test{which}")));
     }
     NSPasteboard::generalPasteboard()
 }
@@ -27,16 +28,38 @@ pub fn count() -> i64 {
     board().changeCount() as i64
 }
 
-pub fn text() -> Option<String> {
+/// What lies there, unless it is private or a file. Files are copied as addresses; their names alone would only be noise.
+fn open_board() -> Option<Retained<NSPasteboard>> {
     let board = board();
     let types = board.types()?;
     if types.iter().any(|t| PRIVATE.contains(&t.to_string().as_str())) {
         return None;
     }
-    // Files are copied as addresses; their names alone would only be noise.
-    if types.containsObject(&*NSString::from_str("public.file-url")) {
-        return None;
-    }
+    (!types.containsObject(&*NSString::from_str("public.file-url"))).then_some(board)
+}
+pub fn text() -> Option<String> {
     // SAFETY: a framework constant.
-    board.stringForType(unsafe { NSPasteboardTypeString }).map(|s| s.to_string())
+    open_board()?.stringForType(unsafe { NSPasteboardTypeString }).map(|s| s.to_string())
+}
+pub fn picture() -> Option<Vec<u8>> {
+    let board = open_board()?;
+    if let Some(png) = board.dataForType(&NSString::from_str("public.png")) {
+        return Some(png.to_vec());
+    }
+    let tiff = board.dataForType(&NSString::from_str("public.tiff"))?;
+    let rep = NSBitmapImageRep::imageRepWithData(&tiff)?;
+    // SAFETY: no properties are given.
+    let png = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
+    Some(png.to_vec())
+}
+pub fn set_picture(png: &[u8]) -> bool {
+    let data = NSData::with_bytes(png);
+    // Programs that do not know the one often take the other.
+    let Some(tiff) = NSBitmapImageRep::imageRepWithData(&data).and_then(|r| r.TIFFRepresentation()) else {
+        return false;
+    };
+    let board = board();
+    board.clearContents();
+    let put = |d: &NSData, kind: &str| board.setData_forType(Some(d), &NSString::from_str(kind));
+    put(&data, "public.png") & put(&tiff, "public.tiff")
 }
