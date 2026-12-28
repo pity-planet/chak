@@ -2,9 +2,7 @@
 //! cars. No app on the phone is needed. What comes from there is only handed on, never written down or logged.
 
 pub mod ancs;
-pub mod drive;
 pub mod hid;
-pub mod keys;
 
 use ancs::{Event, Line};
 use ol_core::{AppError, AppResult, ErrorCode};
@@ -128,7 +126,7 @@ fn buffer(b: &[u8]) -> windows::core::Result<IBuffer> {
 
 /// The paired device that has the service. Asking those that are not connected takes long, so what the system still
 /// knows of them comes first.
-fn find() -> windows::core::Result<Option<BluetoothLEDevice>> {
+pub(crate) fn find() -> windows::core::Result<Option<BluetoothLEDevice>> {
     let all = DeviceInformation::FindAllAsyncAqsFilter(&BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)?)?;
     let mut others = Vec::new();
     for info in all.join()? {

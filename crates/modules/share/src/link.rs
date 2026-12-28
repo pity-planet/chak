@@ -4,7 +4,7 @@
 use crate::call::Call;
 use crate::files::{self, Answer, Item, Moving, Offer, Transfer, Way};
 use crate::meet::meet;
-use crate::Peer;
+use crate::{Hand, Peer};
 use ol_core::{now_rfc3339, AppError, AppResult, ErrorCode};
 use ol_remote::net::{self, is_near, Own};
 use ol_remote::wire::{self, Receiver, Sender, RAW};
@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -32,6 +32,8 @@ pub const LARGEST_CLIP: usize = 32 * 1024 * 1024;
 /// Copied files go by themselves only up to here; more is sent when somebody asks for it.
 pub const LARGEST_COPY: u64 = 500 * 1024 * 1024;
 const MOST_COPIED: usize = 5_000;
+/// Hands that say nothing for so long are gone.
+const STILL: Duration = Duration::from_secs(6);
 const REMEMBERED: usize = 20;
 /// Seconds between calls for computers that are not there: soon at first, then hardly ever.
 const PATIENCE: [u64; 6] = [2, 5, 15, 60, 120, 300];
@@ -64,6 +66,10 @@ pub trait Home: Send + Sync {
         None
     }
     fn clip_files(&self, _peer: &Peer, _paths: &[PathBuf]) {}
+    /// Takes the hands of another computer. Whatever they hold has to be let go when what is given back here is dropped.
+    fn hands(&self, _peer: &Peer) -> AppResult<Box<dyn FnMut(Hand) + Send>> {
+        Err(AppError::unsupported("이 컴퓨터는 아직 조작을 받을 수 없습니다."))
+    }
     fn ended(&self, t: &Transfer);
     /// Something in the status is different.
     fn changed(&self);
@@ -125,6 +131,8 @@ struct State {
     pairing: Option<Pairing>,
     trouble: Option<String>,
     transfers: Vec<Moved>,
+    /// Another computer uses this one right now.
+    hands: Option<TcpStream>,
     /// Files that the other side has been asked to come for.
     ready: HashMap<u64, (Vec<u8>, Offer, Vec<Item>)>,
     /// Every call failed: the system does not let this app into the network.
@@ -295,6 +303,33 @@ impl Share {
         std::thread::spawn(move || me.carry(n, &peer, offer, items));
         Ok(n)
     }
+    /// The way for the mouse and the keyboard here to another computer, once that has agreed.
+    pub fn reach(&self, id: &str) -> AppResult<Reach> {
+        let peer = self.0.home.peers().into_iter().find(|p| p.id == id).ok_or_else(away)?;
+        let at = self.0.place_of(&peer).ok_or_else(away)?;
+        let (tx, mut rx, s) = self.0.greet(&peer, at, b'H')?;
+        tx.send(&Hand::Mouse { b: 0, x: 0, y: 0, w: 0 })?;
+        let a: Answer = rx.read()?;
+        if !a.ok {
+            let why = a.message.unwrap_or_else(|| "상대 기기에서 받지 않았습니다.".into());
+            return Err(AppError::new(ErrorCode::PermissionDenied, why));
+        }
+        s.set_read_timeout(None).map_err(wire::gone)?;
+        let over = Arc::new(AtomicBool::new(false));
+        let ended = over.clone();
+        std::thread::spawn(move || {
+            // Nothing more is said from there; this comes back when the line is closed.
+            let _ = rx.read::<Answer>();
+            ended.store(true, Ordering::SeqCst);
+        });
+        Ok(Reach { tx, stream: s, over })
+    }
+    /// Nobody uses this computer from elsewhere any more.
+    pub fn let_go(&self) {
+        if let Some(s) = self.0.state().hands.take() {
+            let _ = s.shutdown(Shutdown::Both);
+        }
+    }
     pub fn cancel(&self, n: u64) {
         let mut s = self.0.state();
         s.ready.remove(&n);
@@ -342,6 +377,9 @@ impl Share {
             for (_, l) in s.links.drain() {
                 let _ = l.stream.shutdown(Shutdown::Both);
             }
+            if let Some(h) = s.hands.take() {
+                let _ = h.shutdown(Shutdown::Both);
+            }
             for t in &s.transfers {
                 t.m.stop.store(true, Ordering::Relaxed);
                 if let Some(c) = &t.stream {
@@ -363,6 +401,22 @@ impl Share {
 impl Drop for Share {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+pub struct Reach {
+    tx: Tx,
+    stream: TcpStream,
+    over: Arc<AtomicBool>,
+}
+impl Reach {
+    pub fn tell(&self, h: &Hand) -> bool {
+        !self.over.load(Ordering::SeqCst) && self.tx.send(h).is_ok()
+    }
+}
+impl Drop for Reach {
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(Shutdown::Both);
     }
 }
 
@@ -640,7 +694,7 @@ impl Inner {
             (&mut &*s).read_exact(&mut kind).map_err(wire::gone)?;
             Ok(match kind[0] {
                 b'P' if self.state().visible.is_some_and(|v| v.elapsed() < VISIBLE) => None,
-                k @ (b'C' | b'F' | b'G') => {
+                k @ (b'C' | b'F' | b'G' | b'H') => {
                     let mut h = wire::builder(wire::SESSION)?
                         .local_private_key(&self.me.private)
                         .and_then(snow::Builder::build_responder)
@@ -677,6 +731,7 @@ impl Inner {
                 let offer: Offer = rx.read()?;
                 self.take_in(&peer, &offer, &tx, &mut rx, s)
             }
+            b'H' => self.held(&peer, &tx, &mut rx, s),
             _ => {
                 let id = rx.read::<Fetch>()?.id;
                 let mut st = self.state();
@@ -689,6 +744,36 @@ impl Inner {
                 Ok(())
             }
         }
+    }
+
+    /// Another computer uses this one, until it stops, is stopped or falls silent.
+    fn held(&self, peer: &Peer, tx: &Tx, rx: &mut Rx, s: &TcpStream) -> AppResult<()> {
+        // The first one only shows that this is no recording.
+        rx.read::<Hand>()?;
+        let no = |m: &str| tx.send(&Answer { ok: false, message: Some(m.to_owned()) });
+        if !peer.hands {
+            return no("그 컴퓨터의 ‘기기 함께 쓰기’ 설정에서 이 기기의 조작을 허용하세요.");
+        }
+        {
+            let mut st = self.state();
+            if st.off || st.hands.is_some() {
+                return no("다른 기기가 조작하고 있습니다.");
+            }
+            st.hands = s.try_clone().ok();
+        }
+        let r = match self.home.hands(peer) {
+            Err(e) => no(&e.message),
+            Ok(mut hands) => (|| {
+                tx.send(&Answer { ok: true, message: None })?;
+                s.set_read_timeout(Some(STILL)).map_err(wire::gone)?;
+                loop {
+                    hands(rx.read()?);
+                }
+            })(),
+        };
+        self.state().hands = None;
+        self.home.changed();
+        r
     }
 
     // The first meeting.
@@ -734,6 +819,7 @@ impl Inner {
             paired_at: now_rfc3339(),
             clipboard: true,
             ask: false,
+            hands: false,
             place,
         };
         let agreed = met.agree(yes);

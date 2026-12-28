@@ -176,6 +176,7 @@
         return (await call("control.set", { target: "mute", muted: !audio.muted })).audio?.muted ? "음소거했습니다." : "음소거를 해제했습니다.";
       } },
       ...peers.flatMap((p): Item[] => [
+        ...(navigator.userAgent.includes("Windows") ? [{ id: `share-drive-${p.id}`, group: "시스템", label: `${p.name} 조작 시작`, run: async () => { await call("share.drive", { id: p.id }); return ""; } } satisfies Item] : []),
         { id: `share-pick-${p.id}`, group: "시스템", label: `${p.name}에 파일 보내기`, pic: "out", run: async () => { await call("share.send", { id: p.id, what: "pick" }); } },
         { id: `share-clip-${p.id}`, group: "시스템", label: `${p.name}에 복사한 내용 보내기`, pic: "copy", run: async () => { await call("share.send", { id: p.id, what: "clipboard" }); } },
       ]),

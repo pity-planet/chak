@@ -250,7 +250,7 @@ impl Shares {
             .iter()
             .map(|p| {
                 let linked = status.as_ref().is_some_and(|s| s.linked.contains(&p.id));
-                json!({ "id": p.id, "name": p.name, "system": p.system, "clipboard": p.clipboard, "ask": p.ask, "linked": linked })
+                json!({ "id": p.id, "name": p.name, "system": p.system, "clipboard": p.clipboard, "ask": p.ask, "hands": p.hands, "linked": linked })
             })
             .collect();
         json!({ "running": share.is_some(), "name": self.name(), "peers": peers, "inbox": self.inbox(), "now": status })
@@ -384,6 +384,10 @@ impl Home for Shares {
         }
         *own = count();
     }
+    #[cfg(windows)]
+    fn hands(&self, peer: &Peer) -> AppResult<Box<dyn FnMut(ol_share::Hand) + Send>> {
+        far::take(&self.handle, peer)
+    }
     fn ended(&self, t: &Transfer) {
         let payload = json!({ "way": t.way, "state": t.state, "peer": t.peer_name, "count": t.count, "name": t.name, "message": t.message });
         self.app.bus.publish("share.ended", None, payload);
@@ -466,12 +470,19 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             id: String,
             clipboard: Option<bool>,
             ask: Option<bool>,
+            hands: Option<bool>,
         }
         let a: Args = parse_args(args)?;
         let mut p = x.peers().into_iter().find(|p| p.id == a.id).ok_or_else(gone)?;
         p.clipboard = a.clipboard.unwrap_or(p.clipboard);
         p.ask = a.ask.unwrap_or(p.ask);
+        p.hands = a.hands.unwrap_or(p.hands);
+        let hands = p.hands;
         x.save(p)?;
+        // What is no longer allowed ends now.
+        if let (false, Ok(s)) = (hands, x.running()) {
+            s.let_go();
+        }
         Ok(x.view())
     });
     let x = me.clone();
@@ -558,6 +569,28 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             .reveal(&path.ok_or_else(|| AppError::new(ErrorCode::NotFound, "파일이 옮겨졌거나 없어졌습니다."))?)?;
         Ok(Value::Null)
     });
+    // The mouse and the keyboard here go to another computer, or those of another one stop being used here.
+    #[cfg(windows)]
+    {
+        let (x, h) = (me.clone(), handle.clone());
+        r.register(on(write("share.drive")), move |_, args| {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Args {
+                id: String,
+            }
+            let id = parse_args::<Args>(args)?.id;
+            let p = x.peers().into_iter().find(|p| p.id == id).ok_or_else(gone)?;
+            far::begin(&h, &p, x.running()?.reach(&id)?)?;
+            Ok(Value::Null)
+        });
+        let x = me.clone();
+        r.register(on(write("share.let_go")), move |_, args| {
+            parse_args::<NoArgs>(args)?;
+            x.running()?.let_go();
+            Ok(Value::Null)
+        });
+    }
     let x = me;
     r.register(on(write("share.inbox")), move |_, args| {
         parse_args::<NoArgs>(args)?;
@@ -570,6 +603,75 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         Ok(x.view())
     });
 }
+/// The mouse and the keyboard of one computer at another.
+#[cfg(windows)]
+mod far {
+    use super::*;
+    use crate::alarm::{self, About, Note};
+    use ol_platform_windows::drive::{self, far::Hands, keys::Say, keys::Whose, Far, Out, To};
+    use ol_share::{Hand, Reach};
+
+    struct Line(Reach);
+    impl Far for Line {
+        /// Asked every second, so the other side also hears that this one is still there.
+        fn there(&self) -> bool {
+            self.0.tell(&Hand::Media { m: 0 })
+        }
+        fn tell(&self, o: &Out) -> bool {
+            self.0.tell(&match o {
+                Out::Mouse { buttons, dx, dy, wheel } => Hand::Mouse { b: *buttons, x: *dx, y: *dy, w: *wheel },
+                Out::Say(Say::Keys(k)) => Hand::Keys { k: *k },
+                Out::Say(Say::Media(m)) => Hand::Media { m: *m },
+                Out::End => return true,
+            })
+        }
+    }
+    pub fn begin(app: &AppHandle, p: &Peer, line: Reach) -> AppResult<()> {
+        let whose = if p.system == "Windows" { Whose::Windows } else { Whose::Mac };
+        crate::iphone::drive(app, To::Far(Box::new(Line(line)), whose), Some(&p.name))
+    }
+
+    /// Takes the sign away again when it is over.
+    struct Sign(AppHandle);
+    impl Drop for Sign {
+        fn drop(&mut self) {
+            alarm::quiet(&self.0);
+        }
+    }
+    pub fn take(app: &AppHandle, p: &Peer) -> AppResult<Box<dyn FnMut(Hand) + Send>> {
+        let a = app.state::<Arc<App>>();
+        // Two that use each other would go round in circles.
+        if drive::is_on() {
+            return Err(AppError::new(ErrorCode::Conflict, "그 컴퓨터가 지금 다른 기기를 조작하고 있습니다."));
+        }
+        if a.platform.is_locked() {
+            return Err(AppError::new(ErrorCode::Conflict, "그 컴퓨터가 잠겨 있습니다."));
+        }
+        let note = Note {
+            about: About::Phone,
+            title: format!("“{}”에서 조작하고 있습니다", p.name),
+            text: "마우스와 키보드를 함께 쓰는 중".into(),
+            buttons: vec![("끝내기", "share.let_go", json!({}))],
+            hold: Some(6.0),
+            page: "today",
+        };
+        alarm::say(app, note);
+        let sign = Sign(app.clone());
+        let mut hands = Hands::default();
+        // In a demo both ends are this computer: what comes would go round for ever.
+        let paper = a.demo;
+        Ok(Box::new(move |h| {
+            let _ = &sign;
+            match h {
+                h if paper => eprintln!("hands {h:?}"),
+                Hand::Mouse { b, x, y, w } => hands.mouse(b, x, y, w),
+                Hand::Keys { k } => hands.keys(k),
+                Hand::Media { m } => hands.media(m),
+            }
+        }))
+    }
+}
+
 /// Files over the settings window. The page knows which device lies under them; it gets to know where they are, not which.
 pub fn on_drag(app: &AppHandle, event: &tauri::DragDropEvent) {
     use tauri::DragDropEvent::{Drop, Enter, Leave, Over};

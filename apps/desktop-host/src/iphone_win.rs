@@ -5,7 +5,8 @@ use crate::alarm::{self, About, Note};
 use crate::app::App;
 use crate::commands::{read, write, NoArgs};
 use ol_core::{parse_args, AppError, AppResult, ErrorCode, Router};
-use ol_platform_windows::iphone::{self, drive::Told, News, Notice, Status};
+use ol_platform_windows::drive::{To, Told};
+use ol_platform_windows::iphone::{self, News, Notice, Status};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -74,7 +75,7 @@ pub fn refresh(app: &AppHandle) {
             fake::play(say);
         }
     } else {
-        iphone::drive::stop();
+        ol_platform_windows::drive::stop();
         iphone::stop();
         let phone = app.state::<Phone>();
         let said = {
@@ -222,9 +223,10 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             on: bool,
         }
         if parse_args::<Args>(args)?.on {
-            drive(&h)?;
+            let goal = if h.state::<Arc<App>>().demo { To::Paper } else { To::Phone };
+            drive(&h, goal, None)?;
         } else {
-            ol_platform_windows::iphone::drive::stop();
+            ol_platform_windows::drive::stop();
         }
         Ok(Value::Null)
     });
@@ -250,28 +252,35 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
 
 // ---- the mouse and the keyboard at the phone
 
-fn drive(app: &AppHandle) -> AppResult<()> {
+/// Gives them to the phone, or to the computer of that name.
+pub fn drive(app: &AppHandle, goal: To, computer: Option<&str>) -> AppResult<()> {
     let a = app.state::<Arc<App>>().inner().clone();
     if a.is_paused() {
         return Err(AppError::new(ErrorCode::Conflict, "모든 기능이 일시 정지되어 있습니다."));
     }
     let scale = crate::slide::display_in_use(app).map_or(1.0, |d| d.scale.max(1.0));
     let caps = a.store().setting("caps_hangul")?.as_deref() == Some("1");
-    let h = app.clone();
+    let (h, computer) = (app.clone(), computer.map(ToOwned::to_owned));
+    let who = computer.as_ref().map_or("아이폰".to_owned(), |n| format!("“{n}”"));
+    let near = if computer.is_some() {
+        "저쪽에서 끝냈거나 연결이 끊겼습니다"
+    } else {
+        "아이폰의 Bluetooth가 켜져 있고 가까이 있는지 확인하세요"
+    };
+    if computer.is_none() {
+        say(app, About::Phone, "아이폰에 연결하는 중", "잠시만 기다리세요", 12.0);
+    }
     let told = Arc::new(move |t: Told| {
         let (title, text, hold) = match t {
-            Told::Began => ("아이폰을 조작하고 있습니다", "Ctrl과 Alt를 함께 누르면 PC로 돌아옵니다", 5.0),
-            Told::Ended => ("PC로 돌아왔습니다", "마우스와 키보드가 다시 PC를 조작합니다", 2.0),
-            Told::Lost => ("아이폰과 연결이 끊겼습니다", "마우스와 키보드가 PC로 돌아왔습니다", 4.0),
-            Told::Refused => {
-                ("아이폰을 조작할 수 없습니다", "아이폰의 Bluetooth가 켜져 있고 가까이 있는지 확인하세요", 5.0)
-            }
+            Told::Began => (format!("{who} 조작 중"), "Ctrl과 Alt를 함께 누르면 이 PC로 돌아옵니다", 5.0),
+            Told::Ended => ("이 PC로 돌아왔습니다".into(), "마우스와 키보드가 다시 이 PC를 조작합니다", 2.0),
+            Told::Lost => ("연결이 끊겼습니다".into(), "마우스와 키보드가 이 PC로 돌아왔습니다", 4.0),
+            Told::Refused => (format!("{who} 조작을 시작하지 못했습니다"), near, 5.0),
         };
-        say(&h, if matches!(t, Told::Began | Told::Ended) { About::Phone } else { About::Trouble }, title, text, hold);
+        say(&h, if matches!(t, Told::Began | Told::Ended) { About::Phone } else { About::Trouble }, &title, text, hold);
         h.state::<Arc<App>>().bus.publish("iphone.drive", None, json!({ "on": t == Told::Began }));
     });
-    say(app, About::Phone, "아이폰에 연결하는 중", "잠시만 기다리세요", 12.0);
-    ol_platform_windows::iphone::drive::start(1.0 / scale, caps, a.demo, told)
+    ol_platform_windows::drive::start(goal, 1.0 / scale, caps, told)
 }
 fn say(app: &AppHandle, about: About, title: &str, text: &str, hold: f64) {
     let (title, text) = (title.to_owned(), text.to_owned());

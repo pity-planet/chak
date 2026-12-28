@@ -1,6 +1,16 @@
-//! Keys of this keyboard as those of a keyboard at the phone. Control becomes Command, so that what the hands know, such
-//! as copying, does the same there; the Windows key takes the place of Control.
+//! Keys of this keyboard as those of a keyboard somewhere else. For what comes from Apple, Control becomes Command, so that
+//! what the hands know, such as copying, does the same there; the Windows key takes the place of Control.
 
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+/// Whose keys they are to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Whose {
+    Phone,
+    Mac,
+    Windows,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
     /// One bit of the first byte.
@@ -14,22 +24,27 @@ pub const CONTROL: u8 = 0x01;
 const SPACE: u8 = 0x2C;
 
 /// By where the key is, not by what is printed on it: the phone has its own layout.
-pub fn at(scan: u32, extended: bool, vk: u16, caps_is_language: bool) -> Option<Key> {
+pub fn at(scan: u32, extended: bool, vk: u16, caps_is_language: bool, whose: Whose) -> Option<Key> {
     use Key::*;
+    let apple = whose != Whose::Windows;
+    // A computer has a key for the language.
+    let language = if whose == Whose::Phone { Language } else { Plain(0x90) };
     match vk {
         // Hangul, wherever the keyboard has it.
-        0x15 => return Some(Language),
-        0x14 => return Some(if caps_is_language { Language } else { Plain(0x39) }),
+        0x15 => return Some(language),
+        0x19 => return Some(Plain(0x91)),
+        0x14 => return Some(if caps_is_language { language } else { Plain(0x39) }),
         _ => {}
     }
     if extended {
         return Some(match scan {
             0x1C => Plain(0x58),
-            0x1D => With(0x80),
+            0x1D => With(if apple { 0x80 } else { 0x10 }),
             0x35 => Plain(0x54),
             0x38 => With(0x40),
             // Home is the way to the home screen.
-            0x47 => Media(0x0223),
+            0x47 if whose == Whose::Phone => Media(0x0223),
+            0x47 => Plain(0x4A),
             0x48 => Plain(0x52),
             0x49 => Plain(0x4B),
             0x4B => Plain(0x50),
@@ -39,7 +54,10 @@ pub fn at(scan: u32, extended: bool, vk: u16, caps_is_language: bool) -> Option<
             0x51 => Plain(0x4E),
             0x52 => Plain(0x49),
             0x53 => Plain(0x4C),
-            0x5B | 0x5C => With(CONTROL),
+            0x5B | 0x5C if apple => With(CONTROL),
+            0x5B => With(0x08),
+            0x5C => With(0x80),
+            0x5D => Plain(0x65),
             0x10 => Media(0xB6),
             0x19 => Media(0xB5),
             0x20 => Media(0xE2),
@@ -59,11 +77,28 @@ pub fn at(scan: u32, extended: bool, vk: u16, caps_is_language: bool) -> Option<
         0x5A, 0x5B, 0x62, 0x63, 0, 0, 0x64, 0x44, 0x45,
     ];
     Some(match scan {
-        0x1D => With(0x08),
+        0x1D => With(if apple { 0x08 } else { CONTROL }),
         0x2A => With(0x02),
         0x36 => With(0x20),
         0x38 => With(0x04),
         _ => Plain(*ROWS.get(scan as usize).filter(|u| **u != 0)?),
+    })
+}
+
+/// Where a key is, by what it is called on the line: the way back, for the other end.
+pub fn places() -> &'static HashMap<u8, (u16, bool)> {
+    static ALL: OnceLock<HashMap<u8, (u16, bool)>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut all = HashMap::new();
+        for extended in [false, true] {
+            for scan in 0..0x80 {
+                if let Some(Key::Plain(k)) = at(scan, extended, 0, false, Whose::Windows) {
+                    all.entry(k).or_insert((scan as u16, extended));
+                }
+            }
+        }
+        all.insert(0x39, (0x3A, false));
+        all
     })
 }
 
@@ -124,7 +159,7 @@ mod tests {
     #[test]
     fn keys_are_found_by_their_place() {
         // A, 1, Enter, F12, the arrow up, and the same place on the pad of figures.
-        let plain = |scan, ext| at(scan, ext, 0, false);
+        let plain = |scan, ext| at(scan, ext, 0, false, Whose::Phone);
         assert_eq!(
             [plain(0x1E, false), plain(0x02, false), plain(0x1C, false)],
             [4, 0x1E, 0x28].map(|k| Some(Key::Plain(k)))
@@ -146,12 +181,27 @@ mod tests {
     }
     #[test]
     fn control_is_command_and_the_language_key_changes_the_language() {
-        assert_eq!(at(0x1D, false, 0xA2, false), Some(Key::With(8)));
-        assert_eq!(at(0x5B, true, 0x5B, false), Some(Key::With(CONTROL)));
-        assert_eq!(at(0x38, true, 0x15, false), Some(Key::Language));
+        assert_eq!(at(0x1D, false, 0xA2, false, Whose::Phone), Some(Key::With(8)));
+        assert_eq!(at(0x5B, true, 0x5B, false, Whose::Phone), Some(Key::With(CONTROL)));
+        assert_eq!(at(0x38, true, 0x15, false, Whose::Phone), Some(Key::Language));
         assert_eq!(
-            (at(0x3A, false, 0x14, true), at(0x3A, false, 0x14, false)),
+            (at(0x3A, false, 0x14, true, Whose::Phone), at(0x3A, false, 0x14, false, Whose::Phone)),
             (Some(Key::Language), Some(Key::Plain(0x39)))
+        );
+    }
+    #[test]
+    fn another_computer_gets_the_same_keys() {
+        let there = |scan, ext, vk| at(scan, ext, vk, false, Whose::Windows);
+        assert_eq!([there(0x1D, false, 0xA2), there(0x5B, true, 0x5B)], [Some(Key::With(CONTROL)), Some(Key::With(8))]);
+        assert_eq!(
+            (there(0x38, true, 0x15), there(0x47, true, 0x24)),
+            (Some(Key::Plain(0x90)), Some(Key::Plain(0x4A)))
+        );
+        assert_eq!(at(0x1D, false, 0xA2, false, Whose::Mac), Some(Key::With(8)));
+        // And back to the same place.
+        assert_eq!(
+            [places()[&4], places()[&0x28], places()[&0x52], places()[&0x39]],
+            [(0x1E, false), (0x1C, false), (0x48, true), (0x3A, false)]
         );
     }
     #[test]

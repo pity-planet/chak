@@ -9,6 +9,7 @@ struct Room {
     clips: Mutex<Vec<Clip>>,
     says: Mutex<bool>,
     copied: Mutex<Vec<PathBuf>>,
+    hands: Arc<Mutex<(Vec<Hand>, bool)>>,
 }
 impl Room {
     fn new(name: &'static str) -> Arc<Self> {
@@ -19,6 +20,7 @@ impl Room {
             clips: Mutex::default(),
             says: Mutex::new(true),
             copied: Mutex::default(),
+            hands: Arc::default(),
         })
     }
     fn set(&self, f: impl Fn(&mut Peer)) {
@@ -58,6 +60,16 @@ impl Home for Room {
     }
     fn clip_files(&self, _: &Peer, paths: &[PathBuf]) {
         *self.copied.lock().unwrap() = paths.to_vec();
+    }
+    fn hands(&self, _: &Peer) -> AppResult<Box<dyn FnMut(Hand) + Send>> {
+        struct End(Arc<Mutex<(Vec<Hand>, bool)>>);
+        impl Drop for End {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().1 = true;
+            }
+        }
+        let end = End(self.hands.clone());
+        Ok(Box::new(move |h| end.0.lock().unwrap().0.push(h)))
     }
     fn ended(&self, _: &Transfer) {}
     fn changed(&self) {}
@@ -270,4 +282,29 @@ fn a_version_from_before_understands_an_offer_that_is_not_for_the_clipboard() {
     assert!(!serde_json::to_string(&offer).unwrap().contains("clip"));
     assert!(serde_json::to_string(&Offer { clip: true, ..offer }).unwrap().contains("\"clip\":true"));
     assert!(files::collect_within(&[d.path().join("a")], 10, 2).is_err());
+}
+
+#[test]
+fn hands_reach_only_who_allows_them_and_let_go_at_the_end() {
+    let (ra, a, rb, b) = two();
+    let to_b = ra.peers()[0].id.clone();
+    let e = a.reach(&to_b).err().unwrap();
+    assert!(e.code == ErrorCode::PermissionDenied && e.message.contains("허용"));
+
+    rb.set(|p| p.hands = true);
+    let r = a.reach(&to_b).unwrap();
+    // One at a time.
+    assert!(a.reach(&to_b).is_err());
+    let said =
+        [Hand::Mouse { b: 1, x: 5, y: -3, w: 0 }, Hand::Keys { k: [1, 0, 6, 0, 0, 0, 0, 0] }, Hand::Media { m: 0xE9 }];
+    assert!(said.iter().all(|h| r.tell(h)));
+    until("hands", || rb.hands.lock().unwrap().0 == said);
+    assert!(!rb.hands.lock().unwrap().1);
+    drop(r);
+    until("let go", || rb.hands.lock().unwrap().1);
+
+    // The one that is used can end it as well.
+    let r = a.reach(&to_b).unwrap();
+    b.let_go();
+    until("stopped", || !r.tell(&said[0]));
 }

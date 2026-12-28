@@ -121,7 +121,7 @@ export interface RecallState {
   leftOut: number;
   listening: boolean;
 }
-export interface SharePeer { id: string; name: string; system: "macOS" | "Windows"; clipboard: boolean; ask: boolean; linked: boolean }
+export interface SharePeer { id: string; name: string; system: "macOS" | "Windows"; clipboard: boolean; ask: boolean; hands: boolean; linked: boolean }
 export interface Transfer { id: number; way: "in" | "out"; peer: string; peerName: string; name: string; count: number; bytes: number; done: number; state: "waiting" | "moving" | "done" | "failed" | "stopped"; message: string | null; clip: boolean }
 export interface ShareState {
   running: boolean; name: string; peers: SharePeer[]; inbox: string;
@@ -640,7 +640,9 @@ interface Commands {
   "share.look": [{ on: boolean }, ShareState];
   "share.pair": [{ place: string }, null];
   "share.answer": [{ code: string; yes: boolean }, null];
-  "share.set": [{ id: string; clipboard?: boolean; ask?: boolean }, ShareState];
+  "share.set": [{ id: string; clipboard?: boolean; ask?: boolean; hands?: boolean }, ShareState];
+  "share.drive": [{ id: string }, null];
+  "share.let_go": [Record<string, never>, null];
   "share.forget": [{ id: string }, ShareState];
   "share.send": [{ id: string; what: "pick" | "pick_folder" | "dropped" | "held" | "selected" | "clipboard" }, { sent: number }];
   "share.cancel": [{ id: number }, null];

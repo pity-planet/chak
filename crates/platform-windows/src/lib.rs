@@ -58,6 +58,8 @@ pub mod dock;
 #[cfg(windows)]
 pub mod drag;
 #[cfg(windows)]
+pub mod drive;
+#[cfg(windows)]
 mod events;
 #[cfg(windows)]
 pub mod hold;

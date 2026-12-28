@@ -1,8 +1,12 @@
-//! The mouse and the keyboard of this computer go to the phone until Control and Alt are pressed together. While they do,
+//! The mouse and the keyboard of this computer go to a phone or to another computer until Control and Alt are pressed
+//! together. While they do,
 //! nothing of them reaches Windows. What is typed is handed on and forgotten.
 
-use super::hid::Hid;
-use super::keys::{self, Held, Key, Say};
+pub mod far;
+pub mod keys;
+
+use crate::iphone::hid::Hid;
+use keys::{Held, Key, Say, Whose};
 use ol_core::{AppError, AppResult, ErrorCode};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -32,10 +36,21 @@ pub enum Told {
     /// It did not take them.
     Refused,
 }
-enum Out {
+pub enum Out {
     Mouse { buttons: u8, dx: i32, dy: i32, wheel: i32 },
     Say(Say),
     End,
+}
+/// Another computer, as the app reaches it.
+pub trait Far: Send {
+    fn there(&self) -> bool;
+    fn tell(&self, o: &Out) -> bool;
+}
+/// Where they go. `Paper` is for a test.
+pub enum To {
+    Phone,
+    Paper,
+    Far(Box<dyn Far>, Whose),
 }
 struct Hands {
     to: Sender<Out>,
@@ -50,6 +65,7 @@ struct Hands {
     turn: i32,
     by: f64,
     caps: bool,
+    whose: Whose,
 }
 thread_local! { static HANDS: RefCell<Option<Hands>> = const { RefCell::new(None) }; }
 static ON: AtomicBool = AtomicBool::new(false);
@@ -74,14 +90,16 @@ impl Hands {
         if !up {
             self.down.insert(place);
         }
-        let Some(key) = keys::at(e.scanCode, extended, e.vkCode as u16, self.caps) else { return true };
+        let Some(key) = keys::at(e.scanCode, extended, e.vkCode as u16, self.caps, self.whose) else { return true };
         if !self.leaving {
             for s in self.held.next(key, up) {
                 let _ = self.to.send(Out::Say(s));
             }
         }
         let held = |all: &[(u32, bool)]| all.iter().any(|k| self.down.contains(k));
-        if held(&[(0x1D, false), (0x1D, true)]) && held(&[(0x38, false), (0x38, true)]) && !matches!(key, Key::Language)
+        if held(&[(0x1D, false), (0x1D, true)])
+            && held(&[(0x38, false), (0x38, true)])
+            && !matches!(key, Key::Language | Key::Plain(0x90))
         {
             self.leaving = true;
         }
@@ -113,9 +131,10 @@ impl Hands {
             }
             WM_MOUSEWHEEL => {
                 self.turn += i32::from((e.mouseData >> 16) as i16);
-                // The phone goes further for one than Windows does for a whole notch.
-                wheel = self.turn / 60;
-                self.turn %= 60;
+                // The phone goes further for one than Windows does for a whole notch. A computer gets it as it is.
+                let one = if self.whose == Whose::Phone { 60 } else { 1 };
+                wheel = self.turn / one;
+                self.turn %= one;
                 if wheel == 0 {
                     return true;
                 }
@@ -152,7 +171,7 @@ unsafe extern "system" fn on_mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 /// Both hooks on a thread of their own, until the guard goes.
 struct Hooks(u32, Option<std::thread::JoinHandle<()>>);
 impl Hooks {
-    fn new(to: Sender<Out>, by: f64, caps: bool) -> Option<Self> {
+    fn new(to: Sender<Out>, by: f64, caps: bool, whose: Whose) -> Option<Self> {
         let (ready, started) = channel();
         let thread = std::thread::spawn(move || {
             let hands = Hands {
@@ -165,6 +184,7 @@ impl Hooks {
                 turn: 0,
                 by,
                 caps,
+                whose,
             };
             HANDS.set(Some(hands));
             // SAFETY: static functions; the hooks live as long as the loop of this thread and are taken away after it.
@@ -201,17 +221,20 @@ impl Drop for Hooks {
 enum Ear {
     Phone(Hid),
     Paper,
+    Far(Box<dyn Far>),
 }
 impl Ear {
     fn there(&self) -> bool {
         match self {
             Self::Phone(h) => h.heard_by().0 > 0,
             Self::Paper => true,
+            Self::Far(f) => f.there(),
         }
     }
     fn tell(&self, o: &Out) -> bool {
         match (self, o) {
             (_, Out::End) => true,
+            (Self::Far(f), o) => f.tell(o),
             (Self::Phone(h), Out::Mouse { buttons, dx, dy, wheel }) => h.mouse(*buttons, *dx, *dy, *wheel),
             (Self::Phone(h), Out::Say(Say::Keys(k))) => h.keys(k),
             (Self::Phone(h), Out::Say(Say::Media(m))) => h.media(*m),
@@ -227,17 +250,17 @@ impl Ear {
     }
 }
 
-/// `by` is how many points of the phone one pixel here is worth. `paper` keeps it from any phone, for a test.
-pub fn start(by: f64, caps: bool, paper: bool, told: Arc<dyn Fn(Told) + Send + Sync>) -> AppResult<()> {
+/// `by` is how many points over there one pixel here is worth.
+pub fn start(goal: To, by: f64, caps: bool, told: Arc<dyn Fn(Told) + Send + Sync>) -> AppResult<()> {
     if ON.swap(true, SeqCst) {
-        return Err(AppError::new(ErrorCode::Conflict, "이미 아이폰을 조작하고 있습니다."));
+        return Err(AppError::new(ErrorCode::Conflict, "이미 다른 기기를 조작하고 있습니다."));
     }
     let (to, from) = channel();
     *TO.lock().unwrap_or_else(PoisonError::into_inner) = Some(to.clone());
     std::thread::spawn(move || {
         // SAFETY: this thread is ours and ends with its work.
         let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
-        let end = run(to, &from, by, caps, paper, &told);
+        let end = run(to, &from, goal, by, caps, &told);
         TO.lock().unwrap_or_else(PoisonError::into_inner).take();
         ON.store(false, SeqCst);
         told(end);
@@ -247,21 +270,22 @@ pub fn start(by: f64, caps: bool, paper: bool, told: Arc<dyn Fn(Told) + Send + S
 fn run(
     to: Sender<Out>,
     from: &Receiver<Out>,
+    goal: To,
     by: f64,
     caps: bool,
-    paper: bool,
     told: &Arc<dyn Fn(Told) + Send + Sync>,
 ) -> Told {
-    let ear = if paper {
-        Ear::Paper
-    } else {
-        // Holding the phone keeps the line to it open.
-        match Hid::new(true) {
-            Ok(h) => Ear::Phone(h),
-            Err(_) => return Told::Refused,
+    let mut _phone = None;
+    let (ear, whose) = match goal {
+        To::Paper => (Ear::Paper, Whose::Phone),
+        To::Far(f, whose) => (Ear::Far(f), whose),
+        To::Phone => {
+            let Ok(h) = Hid::new(true) else { return Told::Refused };
+            // Holding the phone keeps the line to it open.
+            _phone = crate::iphone::find().ok().flatten();
+            (Ear::Phone(h), Whose::Phone)
         }
     };
-    let _phone = if paper { None } else { super::find().ok().flatten() };
     let began = Instant::now();
     while !ear.there() {
         if began.elapsed() > PATIENCE {
@@ -271,7 +295,7 @@ fn run(
             return Told::Ended;
         }
     }
-    let Some(hooks) = Hooks::new(to, by, caps) else { return Told::Refused };
+    let Some(hooks) = Hooks::new(to, by, caps, whose) else { return Told::Refused };
     told(Told::Began);
     let mut last = Instant::now();
     let end = 'on: loop {

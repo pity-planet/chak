@@ -519,7 +519,7 @@ fn follow() {
     let with = |f: &mut dyn FnMut(&mut State) -> Option<Swipe>| {
         let said = STATE.with_borrow_mut(|s| s.as_mut().and_then(|s| f(s).map(|w| (s.tell.clone(), w))));
         // The fingers move the pointer of the phone right now.
-        if let Some((tell, what)) = said.filter(|_| !crate::iphone::drive::is_on()) {
+        if let Some((tell, what)) = said.filter(|_| !crate::drive::is_on()) {
             tell(what);
         }
     };
