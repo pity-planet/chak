@@ -392,7 +392,10 @@ impl Walk<'_> {
     fn carry(&mut self, video: isize, what: What) -> Option<(Page, Option<Heard>)> {
         let page = super::ask::shown().and_then(|ip| Page::new(what.clone(), ip, downloads()).ok())?;
         let began = Instant::now();
-        let there = self.visit(video, &page);
+        // Each step looks whether the one before it has come, so beginning anew does no harm.
+        let was = self.still(video);
+        let there = self.visit(video, &page) || self.visit(video, &page);
+        self.before = was;
         note(&format!("the page opened: {there} after {} ms", began.elapsed().as_millis()));
         if !there {
             return None;
