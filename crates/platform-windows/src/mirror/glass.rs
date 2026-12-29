@@ -81,6 +81,8 @@ struct Glass {
     pads: RefCell<crate::swipe::Reports>,
     /// How often in a row it was looked for and not to be seen, once in one and a half seconds.
     waited: Cell<u32>,
+    /// When fingers were last written down for whoever looks for what went wrong.
+    told: Cell<u64>,
 }
 thread_local! { static G: Glass = Glass::default(); }
 fn g<T>(f: impl FnOnce(&Glass) -> T) -> T {
@@ -752,17 +754,29 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
             WM_MBUTTONUP => press(4, false, l),
             WM_INPUT => {
                 for one in g(|g| g.pads.borrow_mut().read(HRAWINPUT(l.0 as _))) {
-                    if one.fingers.len() > 1 {
-                        g(|g| g.touched.set(GetTickCount64()));
+                    if one.fingers.len() > 1 && GetTickCount64().saturating_sub(g(|g| g.told.get())) > 3000 {
+                        g(|g| g.told.set(GetTickCount64()));
+                        let (inside, shown, b) = g(|g| (g.inside.get(), g.shown.get(), g.buttons.get()));
+                        let n = one.fingers.len();
+                        hands::note(&format!(
+                            "{n} fingers, inside {inside}, shown {shown}, held {b}, pressed {}",
+                            one.pressed
+                        ));
                     }
                     let ours = g(|g| g.inside.get() && g.shown.get() && g.buttons.get() == 0) && !one.pressed;
                     give(Do::Pad(if ours { one.fingers } else { Vec::new() }));
                 }
             }
             // The same fingers once more, as the system understands them.
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL if g(|g| g.near.get()) && touch::felt() => {
+                return zero;
+            }
+            // The fingers themselves were not told. What the system makes of them is, and a finger goes along with that.
             WM_MOUSEWHEEL | WM_MOUSEHWHEEL
-                if g(|g| g.near.get() && GetTickCount64().saturating_sub(g.touched.get()) < 2500) =>
+                if g(|g| g.near.get()) && (i32::from((w.0 >> 16) as i16) % 120 != 0 || touch::rolls()) =>
             {
+                let by = f64::from(i32::from((w.0 >> 16) as i16)) * 0.6;
+                give(if m == WM_MOUSEWHEEL { Do::Pan(0.0, by) } else { Do::Pan(-by, 0.0) });
                 return zero;
             }
             WM_MOUSEWHEEL | WM_MOUSEHWHEEL if !g(|g| g.near.get()) && fingers(m, w) => return zero,
@@ -968,7 +982,7 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
             hands::News::Reached(there) => say(if there { "reached 1" } else { "reached 0" }),
         };
         if near {
-            crate::swipe::listen(me);
+            hands::note(&format!("the trackpad tells its fingers: {}", crate::swipe::listen(me)));
             if let Err(e) = windows::Win32::System::Ole::OleInitialize(None) {
                 eprintln!("phone: drag: {e}");
             }

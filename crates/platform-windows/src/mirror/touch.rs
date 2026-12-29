@@ -62,6 +62,25 @@ static PULLED: Mutex<Option<PathBuf>> = Mutex::new(None);
 pub fn pulled() -> Option<PathBuf> {
     PULLED.lock().unwrap_or_else(PoisonError::into_inner).take()
 }
+/// When the fingers of the trackpad moved something last, and when what the system makes of them did.
+static FELT: Mutex<Option<Instant>> = Mutex::new(None);
+static ROLLED: Mutex<Option<Instant>> = Mutex::new(None);
+fn since(m: &Mutex<Option<Instant>>, ms: u64) -> bool {
+    m.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|t| t.elapsed() < Duration::from_millis(ms))
+}
+fn mark(m: &Mutex<Option<Instant>>) {
+    *m.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+}
+/// Whether the fingers themselves are followed; what comes after them from the system is only its own swing.
+pub fn felt() -> bool {
+    since(&FELT, 2500)
+}
+/// Whether that goes on which the system makes of a trackpad. A single step of it may look like one of a wheel.
+pub fn rolls() -> bool {
+    since(&ROLLED, 250)
+}
+/// So long nothing comes once the fingers are off it.
+const LIFT: Duration = Duration::from_millis(60);
 const BROWSER: &str = "com.apple.mobilesafari";
 fn give(g: Give) -> bool {
     let line = LINE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -317,7 +336,9 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        if until.is_some_and(|t| t <= Instant::now()) || until.is_some() && matches!(next, Some(Do::Pad(..))) {
+        if until.is_some_and(|t| t <= Instant::now())
+            || until.is_some() && matches!(&next, Some(Do::Pad(f)) if f.len() == 2) && !rolls()
+        {
             until = None;
             hand.lift();
         }
@@ -375,10 +396,22 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
             Some(Do::Pad(f)) if buttons == 0 => {
                 if hand.pad(&f, pointer) {
                     (wheel, rested) = (0.0, 0);
+                    if !matches!(hand.pair, Pair::Landed(..)) {
+                        mark(&FELT);
+                    }
                 }
                 if std::mem::take(&mut hand.home) {
                     home();
                 }
+            }
+            Some(Do::Pan(x, y)) if buttons == 0 && matches!(hand.pair, Pair::Off | Pair::Landed(..)) => {
+                mark(&ROLLED);
+                (wheel, rested) = (0.0, 0);
+                if hand.on.is_empty() {
+                    hand.put(&[(0, hand.within(pointer))]);
+                }
+                hand.go((x, y));
+                until = Some(Instant::now() + LIFT);
             }
             Some(Do::Wheel(n)) if buttons == 0 => (wheel, rested) = (wheel + f64::from(n) * NOTCH, 6),
             Some(Do::Say(Say::Keys(k))) => {

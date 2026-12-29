@@ -63,19 +63,36 @@ pub fn set(on: bool) -> AppResult<()> {
         if m.TetheringOperationalState()? == TetheringOperationalState::On && on {
             return Ok(true);
         }
-        let r = if on {
+        if !on {
+            let _ = NetworkOperatorTetheringManager::EnableNoConnectionsTimeout();
+            return Ok(m.StopTetheringAsync()?.join()?.Status()? == TetheringOperationStatus::Success);
+        }
+        let _ = NetworkOperatorTetheringManager::DisableNoConnectionsTimeout();
+        // 5 GHz is the better one. A computer that sees no other network there may not send there; then what it may.
+        for band in [TetheringWiFiBand::FiveGigahertz, TetheringWiFiBand::Auto] {
             let c = m.GetCurrentAccessPointConfiguration()?;
-            if c.IsBandSupported(TetheringWiFiBand::FiveGigahertz)? && c.Band()? != TetheringWiFiBand::FiveGigahertz {
-                c.SetBand(TetheringWiFiBand::FiveGigahertz)?;
+            if !c.IsBandSupported(band)? {
+                continue;
+            }
+            if c.Band()? != band {
+                c.SetBand(band)?;
                 m.ConfigureAccessPointAsync(&c)?.join()?;
             }
-            let _ = NetworkOperatorTetheringManager::DisableNoConnectionsTimeout();
-            m.StartTetheringAsync()?.join()?
-        } else {
-            let _ = NetworkOperatorTetheringManager::EnableNoConnectionsTimeout();
-            m.StopTetheringAsync()?.join()?
-        };
-        Ok(r.Status()? == TetheringOperationStatus::Success)
+            let mut went = m.StartTetheringAsync()?.join()?.Status()? == TetheringOperationStatus::Success;
+            // It may still be on its way when it is said to have failed.
+            for _ in 0..8 {
+                if went || m.TetheringOperationalState()? != TetheringOperationalState::InTransition {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                went = m.TetheringOperationalState()? == TetheringOperationalState::On;
+            }
+            if went {
+                eprintln!("direct: on, 5 GHz: {}", band == TetheringWiFiBand::FiveGigahertz);
+                return Ok(true);
+            }
+        }
+        Ok(false)
     })?;
     if went {
         Ok(())

@@ -54,7 +54,7 @@
   {#if direct}
     <h2>직접 연결</h2>
     <div class="group">
-      <div class="row"><span class="grow">공유기 없이 이 PC에 바로 연결<span class="note" id="why-direct">{!direct.on ? "PC가 5GHz 무선을 직접 만듭니다. 아이폰과 아이패드의 인터넷도 그대로 됩니다" : direct.guests ? "공유기를 거치지 않고 바로 이어져 있습니다" : "아이폰이나 아이패드의 카메라로 QR 코드를 비추고 연결을 누르세요. 처음 한 번만 하면 됩니다"}</span></span>
+      <div class="row"><span class="grow">공유기 없이 이 PC에 바로 연결<span class="note" id="why-direct">{!direct.on ? "PC가 무선을 직접 만듭니다. 아이폰과 아이패드의 인터넷도 그대로 됩니다" : direct.guests ? "공유기를 거치지 않고 바로 이어져 있습니다" : "아이폰이나 아이패드의 카메라로 QR 코드를 비추고 연결을 누르세요. 처음 한 번만 하면 됩니다"}</span></span>
         {#if direct.on}<State tone={direct.guests ? "good" : "wait"} text={direct.guests ? `${direct.guests}대 연결됨` : "기다리는 중"} />{/if}
         <Switch checked={direct.on} label="공유기 없이 이 PC에 바로 연결" describedby="why-direct" onchange={(on) => act(async () => { direct = await call("iphone.set_direct", { on }); })} /></div>
       {#if direct.on && !direct.guests}<div class="row"><span class="grow">연결할 Wi-Fi<span class="note">{direct.name}</span></span><img src={`data:image/svg+xml;utf8,${encodeURIComponent(direct.svg)}`} alt="이 PC의 무선에 연결하는 QR 코드" width="180" height="180" /></div>{/if}
