@@ -8,6 +8,8 @@
 mod card;
 #[cfg(windows)]
 mod setup;
+#[cfg(windows)]
+mod wlan;
 
 #[cfg(windows)]
 fn main() {

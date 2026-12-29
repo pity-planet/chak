@@ -69,9 +69,9 @@ fn ask(app: &AppHandle, o: &Offer) -> bool {
     held(&ANSWER).take();
     touch();
     if let Some(l) = o.links.first().filter(|_| yes) {
-        // The person has seen where it leads and said yes to it. There is no network while the card is lent, so it ends first.
+        // The person has seen where it leads and said yes to it. Wait for the card only if the router is unavailable.
         let mut air = held(&AIR);
-        if let Some(a) = air.as_mut() {
+        if let Some(a) = air.as_mut().filter(|a| !a.net) {
             (a.ends, a.link) = (true, Some(l.clone()));
         } else {
             let _ = app.state::<Arc<App>>().platform.open_url(l);
@@ -104,6 +104,9 @@ fn take(app: &AppHandle, l: TcpListener, name: &str) -> Result<(), String> {
     let (h, g) = (app.clone(), app.clone());
     let came = Arc::new(move |r: Result<Vec<std::path::PathBuf>, String>| match r {
         Ok(all) => {
+            if let Some(first) = all.first() {
+                let _ = g.state::<Arc<App>>().platform.reveal(first);
+            }
             let names: Vec<_> =
                 all.iter().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
             say(&g, "에어드롭으로 받았습니다".into(), named(&names), Vec::new(), 5.0);
@@ -118,11 +121,15 @@ fn take(app: &AppHandle, l: TcpListener, name: &str) -> Result<(), String> {
 }
 // ---- over the air
 
-/// Longer than this nobody goes without their network for nothing.
-const IDLE: Duration = Duration::from_secs(5 * 60);
+impl Air {
+    fn idle(&self) -> Duration {
+        Duration::from_secs(if self.net { 30 * 60 } else { 5 * 60 })
+    }
+}
 struct Air {
     /// `starting`, `on` or `ending`.
     now: &'static str,
+    net: bool,
     touched: Instant,
     ends: bool,
     /// To be opened once the network is back.
@@ -140,11 +147,11 @@ fn touch() {
 }
 fn view(a: &App) -> Value {
     let air = held(&AIR);
-    let left = air.as_ref().map(|a| IDLE.saturating_sub(a.touched.elapsed()).as_secs());
+    let left = air.as_ref().map(|a| a.idle().saturating_sub(a.touched.elapsed()).as_secs());
     let around = air.iter().flat_map(|a| &a.around).map(|(n, at)| json!({ "name": n, "at": at.to_string() }));
     json!({
         "on": is_on(a), "ready": helper::ready(), "can": helper::ready() || helper::parts().is_some(),
-        "air": air.as_ref().map_or("off", |a| a.now), "left": left, "around": around.collect::<Vec<_>>(),
+        "air": air.as_ref().map_or("off", |a| a.now), "net": air.as_ref().is_some_and(|a| a.net), "left": left, "around": around.collect::<Vec<_>>(),
     })
 }
 fn told(app: &AppHandle) {
@@ -154,6 +161,7 @@ fn told(app: &AppHandle) {
 fn set(app: &AppHandle, now: &'static str) {
     if let Some(a) = held(&AIR).as_mut() {
         a.now = now;
+        a.net = now == "on" && helper::state() == "on net";
     }
     told(app);
 }
@@ -168,7 +176,14 @@ fn fly(app: &AppHandle) -> AppResult<()> {
             return Ok(());
         }
         helper::begin()?;
-        *air = Some(Air { now: "starting", touched: Instant::now(), ends: false, link: None, around: Vec::new() });
+        *air = Some(Air {
+            now: "starting",
+            net: false,
+            touched: Instant::now(),
+            ends: false,
+            link: None,
+            around: Vec::new(),
+        });
     }
     told(app);
     let app = app.clone();
@@ -205,14 +220,14 @@ fn stay(app: &AppHandle) -> Result<(), String> {
     let (index, own) = loop {
         helper::keep();
         let s = helper::state();
-        began |= matches!(s.as_str(), "taking" | "on");
+        began |= s == "taking" || s.starts_with("on");
         if held(&AIR).as_ref().is_none_or(|a| a.ends) {
             return Ok(());
         }
         if began && s.starts_with("failed") || t.elapsed() > Duration::from_secs(60) {
             return Err(format!("no link: {s}"));
         }
-        if let Some(l) = helper::link().filter(|_| s == "on") {
+        if let Some(l) = helper::link().filter(|_| s.starts_with("on")) {
             break l;
         }
         std::thread::sleep(Duration::from_millis(300));
@@ -231,16 +246,21 @@ fn stay(app: &AppHandle) -> Result<(), String> {
     set(app, "on");
     say(app, "에어드롭을 켰습니다".into(), format!("아이폰의 공유 › AirDrop에서 {NAME}을 고르세요"), Vec::new(), 6.0);
     // Who does not want to talk to everybody is left alone for a while.
+    let mut missing = false;
     let asked = Arc::new(Mutex::new(HashMap::<SocketAddr, Instant>::new()));
     loop {
         helper::keep();
         std::thread::sleep(Duration::from_millis(400));
-        if held(&AIR).as_ref().is_none_or(|a| a.ends || a.touched.elapsed() > IDLE) {
+        if held(&AIR).as_ref().is_none_or(|a| a.ends || a.touched.elapsed() > a.idle()) {
             return Ok(());
         }
-        if helper::state() != "on" {
-            return Err(helper::state());
+        let state = helper::state();
+        if state == "on net" && held(&AIR).as_ref().is_some_and(|a| !a.net) {
+            set(app, "on");
+        } else if (missing || !state.is_empty()) && !state.starts_with("on") {
+            return Err(state);
         }
+        missing = state.is_empty();
         let there = near.there();
         let gone = held(&AIR).as_mut().is_some_and(|a| {
             let n = a.around.len();

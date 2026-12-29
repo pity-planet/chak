@@ -1,5 +1,6 @@
 //! The card: whose it is, lending it and taking it back.
-use std::io::Write;
+use crate::wlan;
+use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -24,8 +25,8 @@ pub fn at<E: std::fmt::Display>(what: &'static str) -> impl FnOnce(E) -> String 
 const CARDS: &[(&str, &str)] = &[("VEN_8086&DEV_A840", "149 --width 80 --he80 --aggregate --bz-block-ack")];
 /// How long the app may be silent before the card goes back.
 const SILENT: Duration = Duration::from_secs(30);
-/// However much is going on, nobody goes without their network for longer than this.
-const LONGEST: Duration = Duration::from_secs(30 * 60);
+/// Give the card back even if the app keeps asking.
+const LONGEST: Duration = Duration::from_secs(8 * 60 * 60);
 
 /// Where all of it lies. Never taken from outside.
 pub fn home() -> PathBuf {
@@ -78,7 +79,7 @@ impl Card {
     fn plain(&self) -> HSTRING {
         HSTRING::from(self.id.split("&SUBSYS").next().unwrap_or(&self.id))
     }
-    fn says(&self, key: &DEVPROPKEY) -> String {
+    pub(crate) fn says(&self, key: &DEVPROPKEY) -> String {
         let (mut node, mut kind) = (0, DEVPROPTYPE::default());
         let mut b = [0u16; 260];
         let mut long = size_of_val(&b) as u32;
@@ -185,16 +186,32 @@ fn part(exe: &str, with: &[&str]) -> Done<Child> {
 fn ended(c: &mut Child) -> bool {
     !matches!(c.try_wait(), Ok(None))
 }
-fn speak(card: &Card, stop: &Flag, alive: &Flag) -> Done {
+fn speak(card: &Card, stop: &Flag, alive: &Flag, station: bool) -> Done {
     let firmware = home().join("firmware").to_string_lossy().into_owned();
     let mut how: Vec<&str> = card.how.split(' ').collect();
     how.extend(["--firmware", &firmware]);
+    let config = wlan::file();
+    if station {
+        how.extend(["--sta-config", config.to_str().ok_or("station path")?]);
+    }
     let mut radio = part("winawdl_radio", &how)?;
     std::thread::sleep(Duration::from_millis(1000));
     let mut link = part("awdld", &["-c", "149", "-r"]);
     let (begun, mut heard, mut tries) = (Instant::now(), Instant::now(), 0);
+    let mut log = station.then(|| std::fs::File::open(home().join("winawdl_radio.log")).ok()).flatten();
+    let mut tail = Vec::new();
     let mut end = Ok(());
     while !stop.is_up() && begun.elapsed() < LONGEST {
+        if let Some(f) = &mut log {
+            const UP: &[u8] = b"station: connected";
+            let _ = f.take(65536).read_to_end(&mut tail);
+            if tail.windows(UP.len()).any(|s| s == UP) {
+                note("on net");
+                let _ = wlan::clear();
+                log = None;
+            }
+            tail.drain(..tail.len().saturating_sub(UP.len()));
+        }
         if alive.is_up() {
             heard = Instant::now();
         }
@@ -234,18 +251,24 @@ fn speak(card: &Card, stop: &Flag, alive: &Flag) -> Done {
 }
 /// Lends the card for as long as the app wants it, and gives it back however that ends.
 pub fn run() -> Done {
+    wlan::clear()?;
     let (stop, alive) = (Flag::new(w!(r"Global\ChakAirStop"))?, Flag::new(w!(r"Global\ChakAirAlive"))?);
     note("taking");
     let card = Card::find()?;
     if card.is_lent() {
         card.take_back()?;
     }
+    wlan::restore(&card)?;
+    let station = wlan::save(&card)?;
     let went = card.lend().and_then(|()| {
         note("on");
-        speak(&card, &stop, &alive)
+        speak(&card, &stop, &alive, station)
     });
     note("returning");
+    let cleared = wlan::clear();
     card.take_back()?;
+    wlan::restore(&card)?;
+    cleared?;
     went?;
     note("off");
     Ok(())
@@ -255,8 +278,11 @@ pub fn back() -> Done {
     for exe in ["awdld.exe", "winawdl_radio.exe"] {
         let _ = tool("taskkill.exe", &["/f", "/im", exe]);
     }
+    let cleared = wlan::clear();
     let card = Card::find()?;
     card.take_back()?;
+    wlan::restore(&card)?;
+    cleared?;
     note("off");
     Ok(())
 }

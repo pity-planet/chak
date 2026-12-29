@@ -776,6 +776,8 @@ dependencies = [
 name = "chak-air"
 version = "0.6.0"
 dependencies = [
+ "quick-xml 0.42.0",
+ "serde_json",
  "windows 0.101.0",
 ]
 

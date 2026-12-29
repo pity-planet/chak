@@ -22,7 +22,7 @@ use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLE
 const HOME: &str = r"C:\Program Files\Chak AirDrop";
 /// Whether an administrator has set it up.
 pub fn ready() -> bool {
-    Path::new(HOME).join("print.txt").is_file()
+    Path::new(HOME).join("print.txt").is_file() && Path::new(HOME).join("tap.txt").is_file()
 }
 /// Where it can be set up from, when it lies beside this app.
 pub fn parts() -> Option<PathBuf> {
