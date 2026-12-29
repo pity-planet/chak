@@ -10,7 +10,7 @@
 
   const WIDE = 72, LONG = 260, MIDDLE = LONG / 2, STAY = 1300, BAR = 122;
   /** Livelier than on the Mac: until a page is drawn here the hand has waited already. */
-  const LIVELY: Spring = [1100, 52], CALM: Spring = [210, 28];
+  const LIVELY: Spring = [2600, 92], CALM: Spring = [210, 28];
   const shape = (half: number, depth: number) => [MIDDLE - half, MIDDLE + half, depth];
   const NONE = shape(16, 0), LEVEL = shape(74, 16), SIGN = shape(36, 48);
   let v = $state.raw<HudSign | null>(null), out = $state(false), moves = $state(false);
@@ -67,9 +67,9 @@
 <style>
   .stage { position: fixed; inset: 0; clip-path: inset(50%); background: #000; color: #fff; }
   .what { position: absolute; top: 0; bottom: 0; display: grid; align-content: center; justify-items: center; gap: 9px; width: 48px; opacity: 0; transition: opacity 100ms linear; }
-  .what.bar { width: 16px; } .what.out { opacity: 1; transition: opacity 80ms ease-out 15ms; }
+  .what.bar { width: 16px; } .what.out { opacity: 1; transition: opacity 50ms ease-out; }
   .left .what { left: 0; } .right .what { right: 0; }
   .track { position: relative; width: 5px; height: 122px; border-radius: 2.5px; background: #ffffff3d; }
-  i { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 2.5px; background: #fff; } .moves { transition: height 170ms cubic-bezier(0.2, 0.9, 0.25, 1); }
+  i { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 2.5px; background: #fff; } .moves { transition: height 90ms cubic-bezier(0.2, 0.9, 0.25, 1); }
   :global(:root[data-motion="reduced"]) :is(.what, i) { transition: none; }
 </style>

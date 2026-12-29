@@ -245,12 +245,23 @@ pub fn watch(tell: impl Fn(String, f64) + Send + 'static) -> Arc<AtomicBool> {
     });
     on
 }
+/// A key that is held moves the level only every fifth of a second or so, in tenths. What follows another one so closely, the
+/// same way, is carried on by this app until the next: as much again, in small steps.
+const HELD: Duration = Duration::from_millis(290);
+const MORE: u32 = 10;
+/// Where a key that is held goes on to, and nothing for one that is pressed once.
+fn onward(last: Option<(Instant, bool)>, at: Instant, before: u32, now: u32) -> Option<u32> {
+    let up = now > before;
+    let (then, way) = last?;
+    let to = if up { (now + MORE).min(100) } else { now.saturating_sub(MORE) };
+    (way == up && at.duration_since(then) < HELD && to != now).then_some(to)
+}
 fn listen(on: &AtomicBool, tell: &impl Fn(String, f64)) -> Option<()> {
     let (to, changes) = std::sync::mpsc::channel();
     panel::listen(Some(Box::new(move |before, now| {
-        let _ = to.send((before, now));
+        let _ = to.send((before, now, Instant::now()));
     })));
-    let mut inner = None;
+    let (mut inner, mut last, mut waiting) = (None, None, None);
     while on.load(Ordering::SeqCst) {
         if inner.is_none() {
             // The service for it may not be there yet right after the start.
@@ -261,10 +272,27 @@ fn listen(on: &AtomicBool, tell: &impl Fn(String, f64)) -> Option<()> {
             INNER.lock().unwrap_or_else(PoisonError::into_inner).clone_from(&inner);
         }
         let wait = Duration::from_secs(if inner.is_some() { 2 } else { 10 });
-        let Ok((before, now)) = changes.recv_timeout(wait) else { continue };
+        let next = waiting.take().or_else(|| changes.recv_timeout(wait).ok());
+        let Some((before, now, at)) = next else { continue };
         let mine = MINE.compare_exchange(now, u32::MAX, Ordering::SeqCst, Ordering::SeqCst).is_ok();
-        if let Some(id) = inner.as_ref().filter(|_| by_hand(before, now) && !mine && !is_ours()) {
-            tell(id.clone(), f64::from(now) / 100.0);
+        let Some(id) = inner.as_ref().filter(|_| by_hand(before, now) && !mine && !is_ours()) else { continue };
+        let before = before.unwrap_or(now);
+        let goal = onward(last, at, before, now);
+        last = Some((at, now > before));
+        tell(id.clone(), f64::from(goal.unwrap_or(now)) / 100.0);
+        let Some(goal) = goal else { continue };
+        let mut level = now;
+        while level != goal && waiting.is_none() {
+            level = if goal > level { (level + 2).min(goal) } else { level.saturating_sub(2).max(goal) };
+            MINE.store(level, Ordering::SeqCst);
+            if panel::set(level).is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(12));
+            // The next one of the key goes on from here.
+            waiting = changes
+                .try_iter()
+                .find(|c| MINE.compare_exchange(c.1, u32::MAX, Ordering::SeqCst, Ordering::SeqCst).is_err());
         }
     }
     panel::listen(None);
@@ -313,6 +341,18 @@ mod tests {
         }
         println!("inner known {}", INNER.lock().unwrap().is_some());
         on.store(false, Ordering::SeqCst);
+    }
+    #[test]
+    fn only_a_key_that_is_held_goes_on() {
+        let t = Instant::now();
+        let soon = t + Duration::from_millis(150);
+        assert_eq!(onward(None, t, 50, 60), None);
+        assert_eq!(onward(Some((t, true)), soon, 50, 60), Some(70));
+        assert_eq!(onward(Some((t, false)), soon, 20, 10), Some(0));
+        // The other way, much later, and at the end.
+        assert_eq!(onward(Some((t, false)), soon, 50, 60), None);
+        assert_eq!(onward(Some((t, true)), t + Duration::from_millis(400), 50, 60), None);
+        assert_eq!(onward(Some((t, true)), soon, 90, 100), None);
     }
     #[test]
     fn a_key_is_told_from_a_sensor_and_from_ourselves() {
