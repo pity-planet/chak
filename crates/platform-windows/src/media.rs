@@ -10,7 +10,7 @@ use windows::{
         Core::MediaSource,
         Editing::{MediaClip, MediaComposition, VideoFramePrecision},
         MediaProperties::*,
-        Ocr::OcrEngine,
+        Ocr::{OcrEngine, OcrResult},
         Transcoding::MediaTranscoder,
     },
     Storage::{Streams::*, *},
@@ -114,14 +114,28 @@ fn info(f: &StorageFile) -> Result<AvInfo> {
     Ok(AvInfo { seconds, has_audio: profile.Audio().is_ok(), video })
 }
 
-/// The lines of a picture with four bytes for each point, blue first, and where each begins and has its middle.
-pub(crate) fn lines(bgra: &[u8], w: i32, h: i32) -> windows::core::Result<Vec<(String, f64, f64)>> {
+/// The words of a picture, and the middle of each.
+pub(crate) fn words(bgra: &[u8], w: i32, h: i32) -> windows::core::Result<Vec<(String, f64, f64)>> {
+    let mut out = Vec::new();
+    for l in read(bgra, w, h)?.Lines()? {
+        for one in l.Words()? {
+            let r = one.BoundingRect()?;
+            out.push((one.Text()?.to_string_lossy(), f64::from(r.X + r.Width / 2.0), f64::from(r.Y + r.Height / 2.0)));
+        }
+    }
+    Ok(out)
+}
+fn read(bgra: &[u8], w: i32, h: i32) -> windows::core::Result<OcrResult> {
     let engine = OcrEngine::TryCreateFromUserProfileLanguages()?;
     let writer = DataWriter::new()?;
     writer.WriteBytes(bgra)?;
     let bitmap = SoftwareBitmap::CreateCopyFromBuffer(&writer.DetachBuffer()?, BitmapPixelFormat::Bgra8, w, h)?;
+    engine.RecognizeAsync(&bitmap)?.join()
+}
+/// The lines of a picture with four bytes for each point, blue first, and where each begins and has its middle.
+pub(crate) fn lines(bgra: &[u8], w: i32, h: i32) -> windows::core::Result<Vec<(String, f64, f64)>> {
     let mut out = Vec::new();
-    for l in engine.RecognizeAsync(&bitmap)?.join()?.Lines()? {
+    for l in read(bgra, w, h)?.Lines()? {
         let first = l.Words()?.GetAt(0)?.BoundingRect()?;
         let text = l.Text()?.to_string_lossy().replace(' ', "");
         out.push((text, f64::from(first.X), f64::from(first.Y + first.Height / 2.0)));

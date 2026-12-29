@@ -121,14 +121,34 @@ impl Walk<'_> {
             std::thread::sleep(Duration::from_millis(120));
             self.hid.mouse(1, 0, 0, 0);
             std::thread::sleep(Duration::from_millis(50));
-            self.go((w * 0.5, h * 0.55), 1);
+            // As fast as a finger. What comes at once is taken back by the phone.
+            for n in 1..=15 {
+                self.go((w * 0.5, h * (1.0 - 0.45 * f64::from(n) / 15.0)), 1);
+            }
             self.hid.mouse(0, 0, 0, 0);
-            std::thread::sleep(Duration::from_millis(480));
+            std::thread::sleep(Duration::from_millis(620));
         }
         if w / h > 0.5 {
             // Short and wide: a phone with a real button, which knows no such way of a finger.
             self.key(HOME);
             std::thread::sleep(Duration::from_millis(700));
+        }
+    }
+    /// Shuts the control centre, once it can be seen that it is open. A press beside everything does that; without it
+    /// the same press could mean something to the app below.
+    fn shut(&mut self) {
+        for _ in 0..25 {
+            std::thread::sleep(Duration::from_millis(120));
+            if let Some(v) = video().filter(|v| button_seen(*v, self.way.screen).is_some()) {
+                let above = (self.way.screen.0 * 0.5, 58.0);
+                self.way.lose();
+                // The list first, and then all of it.
+                while button_seen(v, self.way.screen).is_some() {
+                    self.press(above);
+                    std::thread::sleep(Duration::from_millis(700));
+                }
+                return;
+            }
         }
     }
     /// Opens the control centre.
@@ -166,53 +186,55 @@ impl Walk<'_> {
         self.hid.say(&Say::Keys([0; 8]));
         std::thread::sleep(Duration::from_millis(16));
     }
-    /// Letters by the places they have on the keyboard, whatever the phone writes with them.
-    fn letters(&self, word: &str) {
-        word.bytes().for_each(|c| self.stroke(0, 4 + (c - b'a')));
+    fn see(video: isize) -> Option<super::Look> {
+        super::look(windows::Win32::Foundation::HWND(video as _))
     }
-    /// Whether that word can be read where the search of the phone has what is typed, before the time is over. What it
-    /// offers above that may have the same word.
-    fn reads(&self, video: isize, word: &str, time: u64) -> bool {
-        let began = Instant::now();
-        while began.elapsed() < Duration::from_millis(time) {
-            let l = super::look(windows::Win32::Foundation::HWND(video as _));
-            let tall = l.as_ref().map_or(0.0, |l| f64::from(l.tall));
-            let all = l.and_then(|l| crate::media::lines(&l.px, l.wide, l.tall).ok()).unwrap_or_default();
-            let low = tall * 0.42;
-            if all.iter().any(|t| t.2 > low && t.0.to_lowercase().contains(word)) {
-                return true;
+    /// How much of the phone is another picture now.
+    fn other(&self, a: &super::Look, b: &super::Look) -> f64 {
+        let r = super::glass::part(f64::from(a.wide), f64::from(a.tall), self.way.screen.0 / self.way.screen.1);
+        let all = super::find::Part { left: 0, top: 0, right: a.wide, bottom: a.tall };
+        super::find::differs(a, b, &all).len() as f64
+            / (f64::from(r.right - r.left) * f64::from(r.bottom - r.top) / 64.0)
+    }
+    /// Waits until nothing moves any more: a phone hears nothing while it goes from one thing to another.
+    fn still(&self, video: isize) -> Option<super::Look> {
+        let mut old = Self::see(video)?;
+        for _ in 0..22 {
+            std::thread::sleep(Duration::from_millis(130));
+            let Some(now) = Self::see(video) else { continue };
+            let still = self.other(&old, &now) < 0.02;
+            old = now;
+            if still {
+                break;
             }
-            std::thread::sleep(Duration::from_millis(60));
+        }
+        Some(old)
+    }
+    /// Presses a key and waits until so much of the screen has changed by it and is still again. Once more if nothing
+    /// came of it.
+    fn turns(&self, video: isize, with: u8, key: u8, much: f64) -> bool {
+        for _ in 0..2 {
+            let Some(old) = self.still(video) else { return false };
+            self.stroke(with, key);
+            for _ in 0..14 {
+                std::thread::sleep(Duration::from_millis(100));
+                if Self::see(video).is_some_and(|now| self.other(&old, &now) > much) {
+                    self.still(video);
+                    return true;
+                }
+            }
         }
         false
     }
-    /// Opens a page of this computer on the phone: the browser by the search every phone has, then a tab of its own, so
-    /// that nothing the person has open there is lost.
-    fn visit(&self, video: isize, page: &Page) -> bool {
-        self.stroke(8, 0x2C);
-        std::thread::sleep(Duration::from_millis(600));
-        self.stroke(8, 0x04);
-        self.letters("safari");
-        let other = !self.reads(video, "safari", 1100);
-        if other {
-            // It writes another language now.
-            self.stroke(1, 0x2C);
-            self.stroke(8, 0x04);
-            self.letters("safari");
-            if !self.reads(video, "safari", 1500) {
-                note("the browser was not found");
-                return false;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(450));
-        self.stroke(0, 0x28);
-        std::thread::sleep(Duration::from_millis(900));
-        self.stroke(8, 0x17);
-        std::thread::sleep(Duration::from_millis(500));
-        // A phone does not go into the address by itself, as a tablet does.
-        self.stroke(8, 0x0F);
-        std::thread::sleep(Duration::from_millis(500));
-        for c in page.address().chars() {
+    /// To the home screen and into its search. Says whether that came.
+    fn search(&mut self, video: isize) -> bool {
+        self.stroke(8, 0x0B);
+        std::thread::sleep(Duration::from_millis(550));
+        self.turns(video, 8, 0x2C, 0.3)
+    }
+    /// Digits and their signs, which are the same keys in every language.
+    fn digits(&self, text: &str) {
+        for c in text.chars() {
             match c {
                 '0' => self.stroke(0, 0x27),
                 '1'..='9' => self.stroke(0, 0x1E + (c as u8 - b'1')),
@@ -221,17 +243,68 @@ impl Walk<'_> {
                 _ => self.stroke(2, 0x33),
             }
         }
+    }
+    /// Opens a page of this computer on the phone: the browser by the search every phone has, then a tab of its own, so
+    /// that nothing the person has open there is lost.
+    fn visit(&mut self, video: isize, page: &Page) -> bool {
+        // The search only comes over the home screen. Anywhere else the letters would go into what the person writes
+        // there, so none is sent before the whole screen has changed.
+        // The key does nothing among the open apps; the way of the finger leads out of there.
+        let came = self.search(video) || {
+            self.home(2);
+            self.search(video)
+        };
+        if !came {
+            note("the search did not come");
+            return false;
+        }
+        // What the search knows nothing of it offers to look for with the browser, and so that opens. It is an address of
+        // nobody, in digits: letters may come out as those of another language, and what is put together of them then
+        // swallows the keys that follow.
+        self.digits("0.0.0.0");
+        std::thread::sleep(Duration::from_millis(1100));
+        if !self.turns(video, 0, 0x28, 0.3) {
+            note("the browser did not open");
+            return false;
+        }
+        // A tab of its own, and into the address: a phone does not go there by itself, as a tablet does.
+        self.stroke(8, 0x17);
+        std::thread::sleep(Duration::from_millis(500));
+        if !self.turns(video, 8, 0x0F, 0.15) {
+            note("the address did not open");
+            return false;
+        }
+        self.digits(&page.address());
         std::thread::sleep(Duration::from_millis(120));
         self.stroke(0, 0x28);
-        if other {
-            self.stroke(1, 0x2C);
-        }
         page.heard.recv_timeout(Duration::from_secs(6)) == Ok(Heard::Ready)
+    }
+    /// The word that takes a file, in the question the browser of the phone asks: it stands alone in the last line.
+    fn yes(&self, video: isize) -> Option<(f64, f64)> {
+        const YES: [&str; 8] =
+            ["다운로드", "Download", "ダウンロード", "下载", "下載", "Laden", "Télécharger", "Descargar"];
+        let (w, h) = self.way.screen;
+        for _ in 0..12 {
+            std::thread::sleep(Duration::from_millis(200));
+            let Some(l) = super::look(windows::Win32::Foundation::HWND(video as _)) else { continue };
+            let r = super::glass::part(f64::from(l.wide), f64::from(l.tall), w / h);
+            let k = f64::from(r.right - r.left) / w;
+            let all = crate::media::words(&l.px, l.wide, l.tall).unwrap_or_default();
+            let all = all.into_iter().filter(|t| YES.contains(&t.0.trim()));
+            if let Some(t) = all.max_by(|a, b| a.2.total_cmp(&b.2)) {
+                return Some(((t.1 - f64::from(r.left)) / k, (t.2 - f64::from(r.top)) / k));
+            }
+        }
+        note("the question for the file was not found");
+        None
     }
     /// The tab goes, and the app that was there before comes back.
     fn back(&self) {
         self.stroke(8, 0x1A);
-        std::thread::sleep(Duration::from_millis(350));
+        std::thread::sleep(Duration::from_millis(450));
+        // The search of the browser took the place of what was open there.
+        self.stroke(8, 0x2F);
+        std::thread::sleep(Duration::from_millis(250));
         self.stroke(8, 0x2B);
         std::thread::sleep(Duration::from_millis(700));
     }
@@ -260,7 +333,19 @@ impl Walk<'_> {
                 self.stroke(8, 0x19);
                 Some(next(8000).ok()?)
             }
-            What::Files(_) | What::Choose => None,
+            What::Files(all) => {
+                for n in 0..all.len() {
+                    if n > 0 {
+                        self.press((w * 0.5, h * 0.42));
+                    }
+                    // The phone asks for each whether it is to come. Where that is not found the person answers.
+                    let Some(yes) = self.yes(video) else { break };
+                    self.press(yes);
+                    std::thread::sleep(Duration::from_millis(900));
+                }
+                None
+            }
+            What::Choose => None,
         };
         Some((page, got))
     }
@@ -295,7 +380,7 @@ impl Walk<'_> {
                     std::thread::sleep(Duration::from_millis(900));
                     if shown() {
                         note(&format!("try {n}: it came"));
-                        self.home(1);
+                        self.shut();
                         return true;
                     }
                 }
@@ -357,7 +442,6 @@ fn note(what: &str) {
     eprintln!("phone {:.2}: {what}", BEGAN.elapsed().as_secs_f64());
 }
 /// The window of the receiver, which is there while a phone shows itself.
-#[cfg(test)]
 fn video() -> Option<isize> {
     use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
     // SAFETY: a plain question.
@@ -759,10 +843,7 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
             Do::Enter if left.elapsed() > KEEPS => way.lose(),
             Do::Enter => {}
             Do::Screen(..) | Do::On(_) | Do::Learn | Do::Reach(_) | Do::Carry(_) => {}
-            Do::Home => {
-                Walk { hid, way: &mut way }.home(1);
-                way.lose();
-            }
+            Do::Home => Walk { hid, way: &mut way }.stroke(8, 0x0B),
             Do::Aim { x, y, buttons: b } => {
                 let mut to = (x, y);
                 let mut rested = left.elapsed() > REST;

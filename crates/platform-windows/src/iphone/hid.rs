@@ -91,8 +91,9 @@ impl Hid {
             }
         };
         let read = GattCharacteristicProperties::Read;
-        // Version 1.11, no country, may wake the phone and connects again by itself.
-        add(INFO, Some(&[0x11, 0x01, 0x00, 0x03]), read)?;
+        // Version 1.11, the keys of the United States, may wake the phone and connects again by itself. Without a country
+        // a phone from Korea takes the letters for Korean ones even while it writes English.
+        add(INFO, Some(&[0x11, 0x01, 0x21, 0x03]), read)?;
         let map = if with_keys { [MOUSE_MAP, KEYS_MAP, MEDIA_MAP].concat() } else { MOUSE_MAP.to_vec() };
         add(MAP, Some(&map), read)?;
         add(CONTROL, None, GattCharacteristicProperties::WriteWithoutResponse)?;
