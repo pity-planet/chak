@@ -7,8 +7,10 @@
   import { ROWS } from "./dots";
   import { QUICK, run, type Pulse } from "./pulse";
   import { length } from "./song";
-  let { track, exact, pulse, moving = false, still = false, today = null, aim = null, held = false, pale = false }: {
+  let { track, exact, pulse, leads = false, moving = false, still = false, today = null, aim = null, held = false, pale = false }: {
     track: Track; /** Seconds into the song at this very moment. */ exact: () => number | null; pulse: Pulse;
+    /** Nothing else draws, so it takes the pulse along itself. */
+    leads?: boolean;
     moving?: boolean; still?: boolean; today?: number | null;
     /** The place under the pointer, from 0 to 1, and whether it is being pulled. */
     aim?: number | null; held?: boolean;
@@ -71,7 +73,7 @@
     if (still) { board.front = total ? Math.min(1, (untrack(exact) ?? 0) / total) : 0; untrack(() => draw(0)); return; }
     let quiet = 0;
     // While dots move or it is pulled it is drawn quickly, and otherwise along with the light.
-    const stop = run((seconds) => { quiet = draw(seconds) ? 0 : quiet + seconds; if (!moving && quiet > 0.4) stop(); }, () => (quiet < 0.3 || held || aim !== null ? QUICK : pulse.rate()));
+    const stop = run((seconds) => { if (leads && moving) pulse.step(seconds); quiet = draw(seconds) ? 0 : quiet + seconds; if (!moving && quiet > 0.4) stop(); }, () => (quiet < 0.3 || held || aim !== null ? QUICK : pulse.rate()));
     return stop;
   });
   const pointed = $derived(aim === null ? null : length(aim * total));

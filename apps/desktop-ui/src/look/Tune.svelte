@@ -87,8 +87,10 @@
     }
     draw();
   });
+  /** The covers lie still: then only the figure moves, and it leads. */
+  const draws = $derived(!!glass || scene === "color" || scene === "pixels");
   $effect(() => {
-    if (!moving) return;
+    if (!moving || !draws) return;
     return run((seconds) => { pulse.step(seconds); draw(); }, pulse.rate);
   });
 </script>
@@ -134,7 +136,7 @@
     {/if}
   </div>
   {/if}
-  {#if track?.seconds && (scene !== "color" || words !== "none")}<div class="total"><SongClock {track} {exact} {pulse} {moving} {still} today={s.today} {aim} {held} {pale} /></div>{/if}
+  {#if track?.seconds && (scene !== "color" || words !== "none")}<div class="total"><SongClock {track} {exact} {pulse} leads={!draws} {moving} {still} today={s.today} {aim} {held} {pale} /></div>{/if}
   {#if s.photo && s.prefs.hasPhoto && !still}<img class="photo" src={s.photo} alt="" />{/if}
 </div>
 

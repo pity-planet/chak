@@ -332,7 +332,7 @@ fn check(me: HWND) {
         // A phone that is spoken to directly comes back within a second. It is let go, so that it does not tire.
         let waits = g(|g| {
             g.waited.set(g.waited.get() + 1);
-            g.near.get() && g.waited.get() > 80
+            g.near.get() && g.waited.get() > 20
         });
         if waits {
             touch::enough();

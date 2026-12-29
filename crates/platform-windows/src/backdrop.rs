@@ -22,6 +22,50 @@ pub fn show(hwnd: isize, area: Rect) -> AppResult<()> {
     }
 }
 
+/// Whether enough of it is to be seen for anybody to look at it: of places spread over it, those that no window covers.
+pub fn is_seen(hwnd: isize) -> bool {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::LPARAM;
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    const PLACES: (usize, usize) = (18, 11);
+    struct Look {
+        own: isize,
+        free: Vec<(f64, f64)>,
+    }
+    /// From the front to the back, until ours comes or nothing of it is free any more.
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        // SAFETY: handed over below for the length of the call.
+        let look = unsafe { &mut *(l.0 as *mut Look) };
+        if h.0 as isize == look.own {
+            return false.into();
+        }
+        // SAFETY: plain questions about a window, with a live output of the size that is told.
+        let covers = unsafe {
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4);
+            // One that may be seen through covers nothing for sure.
+            let clear = GetWindowLongW(h, GWL_EXSTYLE) as u32 & (WS_EX_LAYERED | WS_EX_TRANSPARENT).0 != 0;
+            IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && cloaked == 0 && !clear
+        };
+        if covers {
+            if let Some((_, r)) = crate::windows::frames(h) {
+                look.free.retain(|p| !(r.x <= p.0 && p.0 < r.x + r.w && r.y <= p.1 && p.1 < r.y + r.h));
+            }
+        }
+        (!look.free.is_empty()).into()
+    }
+    let Some((r, _)) = crate::windows::frames(HWND(hwnd as _)) else { return true };
+    let at = |i: usize, n: usize, from: f64, long: f64| from + long * (i as f64 + 0.5) / n as f64;
+    let free = (0..PLACES.0 * PLACES.1)
+        .map(|i| (at(i % PLACES.0, PLACES.0, r.x, r.w), at(i / PLACES.0, PLACES.1, r.y, r.h)))
+        .collect();
+    let mut look = Look { own: hwnd, free };
+    // SAFETY: the function above, and what it writes into lives until it is done. It ends early on purpose.
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&raw mut look as isize)) };
+    // A strip beside a window is no picture yet.
+    look.free.len() * 25 > PLACES.0 * PLACES.1
+}
+
 pub fn hide(hwnd: isize) -> AppResult<()> {
     // SAFETY: The handle is opaque and SetWindowPos validates it. No pointers are passed.
     unsafe {

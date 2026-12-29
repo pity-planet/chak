@@ -289,9 +289,9 @@ struct Three {
 }
 impl Three {
     /// So far, in millimetres, so much more than up or down, and so soon.
-    const FAR: f64 = 11.0;
-    const CLEARLY: f64 = 1.7;
-    const SOON: Duration = Duration::from_millis(800);
+    const FAR: f64 = 8.0;
+    const CLEARLY: f64 = 1.4;
+    const SOON: Duration = Duration::from_millis(1300);
     fn next(&mut self, at: Duration, f: &[(usize, f64, f64)]) -> Option<bool> {
         if f.is_empty() {
             *self = Self::default();

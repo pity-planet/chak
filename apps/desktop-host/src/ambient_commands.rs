@@ -887,22 +887,54 @@ mod layer {
                 .build()
                 .map_err(ui)?,
         };
-        backdrop::show(window.hwnd().map_err(ui)?.0 as isize, area)?;
-        app.state::<Arc<App>>().bus.publish("ambient.visible", None, json!({ "visible": true }));
+        let h = window.hwnd().map_err(ui)?.0 as isize;
+        backdrop::show(h, area)?;
+        wake(app, backdrop::is_seen(h));
+        mind(app, h);
         Ok(())
+    }
+    /// Which watch counts, and whether the scene draws.
+    static TURN: AtomicU64 = AtomicU64::new(0);
+    static AWAKE: AtomicBool = AtomicBool::new(false);
+    /// The page draws, or rests and gives back what it holds on the graphics card.
+    fn wake(app: &AppHandle, on: bool) {
+        AWAKE.store(on, Ordering::SeqCst);
+        if let Some(w) = app.get_webview_window(LABEL) {
+            let _ = w.with_webview(move |view| {
+                // SAFETY: the live page of this window, on its own thread, for the length of this call.
+                let _ = unsafe { view.controller().SetIsVisible(on) };
+            });
+        }
+        app.state::<Arc<App>>().bus.publish("ambient.visible", None, json!({ "visible": on }));
+    }
+    /// Behind windows that cover it nobody looks at it, and it rests until they are gone.
+    fn mind(app: &AppHandle, h: isize) {
+        let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
+        let app = app.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(700));
+            if TURN.load(Ordering::SeqCst) != turn {
+                return;
+            }
+            let seen = backdrop::is_seen(h);
+            if seen != AWAKE.load(Ordering::SeqCst) {
+                wake(&app, seen);
+            }
+        });
     }
 
     pub fn listen(_: &AppHandle) -> AppResult<()> {
         Ok(())
     }
     pub fn is_seen() -> bool {
-        true
+        AWAKE.load(Ordering::SeqCst)
     }
     pub fn hide(app: &AppHandle) -> AppResult<()> {
         if let Some(window) = app.get_webview_window(LABEL) {
             let hwnd = window.hwnd().map_err(|_| AppError::internal("음악 배경화면을 찾지 못했습니다."))?;
+            TURN.fetch_add(1, Ordering::SeqCst);
             backdrop::hide(hwnd.0 as isize)?;
-            app.state::<Arc<App>>().bus.publish("ambient.visible", None, json!({ "visible": false }));
+            wake(app, false);
         }
         Ok(())
     }

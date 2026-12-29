@@ -724,11 +724,26 @@ pub fn pass(app: &AppHandle, back: bool) -> AppResult<()> {
         } else {
             (at + 1) % n
         };
-        if s.wanted && to == at {
-            return Ok(());
-        }
-        s.items[to].slot
+        eprintln!("three fingers: {} of {n}, out {}", to + 1, s.wanted);
+        (s.items[to].slot, s.wanted && to == at)
     };
+    let (to, alone) = to;
+    if alone {
+        // Silence would look as if it were broken.
+        crate::alarm::say(
+            app,
+            crate::alarm::Note {
+                about: crate::alarm::About::Phone,
+                title: "바꿀 앱이 없습니다".into(),
+                text: "앱을 하나 더 담으세요".into(),
+                buttons: vec![("추가", "over.tool", json!({ "what": "add" }))],
+                hold: Some(4.0),
+                page: "dock",
+                open: None,
+            },
+        );
+        return Ok(());
+    }
     bring_in(app, to, true)
 }
 /// The following app of the stack; with a single one there is nothing to change.
