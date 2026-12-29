@@ -114,6 +114,7 @@ pub mod shade;
 mod share;
 #[cfg(windows)]
 pub mod shot;
+pub mod snap;
 #[cfg(windows)]
 pub mod swipe;
 #[cfg(windows)]

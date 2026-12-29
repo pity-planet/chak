@@ -279,7 +279,8 @@
 <div class="palette" role="presentation" onmousedown={(e) => { if (e.target !== input) e.preventDefault(); }}>
   <div class="head"><input bind:this={input} bind:value={query} onkeydown={onKey} type="text" placeholder={look === "files" ? "파일 이름" : look === "phone" ? "아이폰 알림 검색" : "검색"} spellcheck="false" autocomplete="off"
     role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={active.length ? `${round.length ? "orb" : "opt"}-${at}` : undefined} aria-label="검색" />
-    <div class="seg" role="radiogroup" aria-label="보기 방식">{#each LOOKS as [id, name, pic] (id)}<button type="button" role="radio" aria-checked={look === id} aria-label={name} title={name} onclick={() => setLook(id)}><Pix name={pic} size={16} /></button>{/each}</div></div>
+    <div class="seg" role="radiogroup" aria-label="보기 방식">{#each LOOKS as [id, name, pic] (id)}<button type="button" role="radio" aria-checked={look === id} aria-label={name} title={name} onclick={() => setLook(id)}><Pix name={pic} size={16} /></button>{/each}</div>
+    <button class="set" type="button" aria-label="설정" title="설정" onclick={() => void call("surface.show", {}).then(() => call("slide.hide", {})).catch(() => {})}><Pix name="settings" size={16} /></button></div>
   {#if round.length}
     <div class="ring">
       <Ring list {slices} bind:aim={at} hue="sky" name="즐겨찾기와 최근 앱" onwander={() => {}} onpick={(i, e) => run(round[i], e?.altKey)}>{#snippet core()}<div><b>{round[at]?.label ?? ""}</b>{#if round[at]?.detail}<small>{round[at]?.detail}</small>{/if}</div>{/snippet}</Ring>
@@ -325,6 +326,7 @@
   input { height: 44px; flex: 1; min-width: 0; padding: 0 20px; border: 0; border-radius: 22px; background: var(--surface); font-size: 17px; user-select: text; -webkit-user-select: text; }
   input:focus-visible { outline: none; }
   .list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 8px; }
+  .set { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; } .set:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
   .heading { padding: 12px 14px 5px; font-size: 14px; font-weight: 700; }
   .item { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 4px 14px; border-radius: 21px; }
   .item::before { border-radius: 21px; }

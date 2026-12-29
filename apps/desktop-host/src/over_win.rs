@@ -584,6 +584,11 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
     struct SlotId {
         slot: u32,
     }
+    // The same from the layouts that Windows shows at the button that makes a window large.
+    let h = handle.clone();
+    ol_platform_windows::snap::watch(Arc::new(move |id| {
+        crate::commands::run_in_background(&h, "over.attach", json!({ "id": id }));
+    }));
     let h = handle.clone();
     r.register(on(read("over.list")), move |_, args| {
         parse_args::<NoArgs>(args)?;
