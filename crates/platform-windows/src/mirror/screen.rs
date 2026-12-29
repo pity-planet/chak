@@ -234,12 +234,11 @@ impl Screen {
         };
         let mut shown = 0;
         // SAFETY: a sample of ours.
-        while let Err(e) = unsafe { d.mft.ProcessInput(0, &sample, 0) } {
+        if let Err(e) = unsafe { d.mft.ProcessInput(0, &sample, 0) } {
             if e.code() != MF_E_NOTACCEPTING {
                 return Err(e);
             }
             shown += self.empty()?;
-            let Some(_) = self.decoder.as_ref() else { return Ok(shown) };
             return Ok(shown + self.again(&sample)?);
         }
         Ok(shown + self.empty()?)

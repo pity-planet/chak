@@ -33,20 +33,21 @@ pub enum Out {
 #[derive(Default)]
 pub struct Line(Vec<u8>);
 impl Line {
-    pub fn take(&mut self, more: &[u8]) -> Result<Vec<Vec<u8>>, ()> {
+    /// Nothing where the line brings nonsense, after which nothing on it can be read.
+    pub fn take(&mut self, more: &[u8]) -> Option<Vec<Vec<u8>>> {
         self.0.extend_from_slice(more);
         let (mut all, mut at) = (Vec::new(), 0);
         while let Some(len) = u32_at(&self.0, at) {
             let len = len as usize;
             if !(8..=MOST).contains(&len) {
-                return Err(());
+                return None;
             }
             let Some(one) = self.0.get(at..at + len) else { break };
             all.push(one.to_vec());
             at += len;
         }
         self.0.drain(..at);
-        Ok(all)
+        Some(all)
     }
 }
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
@@ -370,6 +371,6 @@ mod tests {
         assert_eq!(out[0], Out::Format { hevc: false, size: (1170, 2532), sets });
         assert_eq!(out[1], Out::Picture { data: nal.to_vec(), at: 1.5 });
         assert_eq!(sent(&out).len(), 1);
-        assert!(line.take(&[0xFF; 8]).is_err());
+        assert!(line.take(&[0xFF; 8]).is_none());
     }
 }
