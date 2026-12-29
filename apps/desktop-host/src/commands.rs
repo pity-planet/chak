@@ -473,6 +473,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
         crate::gestures::register(&mut r, handle);
         crate::iphone::register(&mut r, handle);
         crate::pad::register(&mut r, handle);
+        crate::near::register(&mut r, handle);
         crate::edges::register(&mut r, app);
         crate::slide::register_surface(&mut r);
         crate::taskbar::register(&mut r, app);

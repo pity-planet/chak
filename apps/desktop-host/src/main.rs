@@ -52,6 +52,9 @@ mod menubar;
 #[cfg(windows)]
 #[path = "meter_win.rs"]
 mod meter;
+#[cfg(windows)]
+#[path = "near_win.rs"]
+mod near;
 mod operator;
 #[cfg(target_os = "macos")]
 mod over;

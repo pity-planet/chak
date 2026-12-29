@@ -1,0 +1,17 @@
+[package]
+name = "ol-near"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+ol-core.workspace = true
+# The way Apple's own tools speak to a phone, in Rust and MIT. Nothing of it runs before somebody has paired a phone.
+idevice = { version = "0.1.69", default-features = false, features = ["ring", "remote_pairing", "rsd", "tunnel_tcp_stack", "core_device", "display_stream"] }
+mdns-sd = { version = "0.19", default-features = false }
+tokio = { version = "1", features = ["rt", "net", "time", "macros", "sync"] }
+
+[lints]
+workspace = true

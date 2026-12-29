@@ -214,6 +214,8 @@ export interface UsageReport { days: { day: string; total: number; longestBreak:
 export interface DayEvent { uid: string; title: string; location: string | null; startUnix: number | null; endUnix: number | null; allDay: boolean; day: string; own: boolean }
 /** How things stand with a list of the Mac; null where there is none. */
 export interface AppleDevice { id: string; name: string; model: string; phone: boolean; near: boolean }
+/** The iPhone spoken to directly, without anything pressed there. Windows only. */
+export interface NearState { paired: boolean; waits: boolean; pin: string | null }
 /** The network this computer makes for phones and tablets. Windows only. */
 export interface DirectState { on: boolean; guests: number; name: string; svg: string }
 /** A screen of this computer on a tablet. Windows only. */
@@ -820,6 +822,8 @@ interface Commands {
   "iphone.set": [{ on?: boolean; screen?: boolean; words?: boolean }, Iphone];
   "iphone.open": [Record<string, never>, null];
   "iphone.learn": [Record<string, never>, null];
+  "near.get": [Record<string, never>, NearState];
+  "near.pair": [Record<string, never>, NearState];
   "iphone.direct": [Record<string, never>, DirectState];
   "iphone.set_direct": [{ on: boolean }, DirectState];
   "pad.get": [Record<string, never>, PadState];

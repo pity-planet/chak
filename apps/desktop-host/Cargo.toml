@@ -50,6 +50,7 @@ selftest = ["ol-platform-macos/probe", "ol-platform-windows/probe"]
 [target.'cfg(target_os = "macos")'.dependencies]
 ol-platform-macos.workspace = true
 [target.'cfg(windows)'.dependencies]
+ol-near.workspace = true
 ol-platform-windows.workspace = true
 
 [target.'cfg(unix)'.dependencies]

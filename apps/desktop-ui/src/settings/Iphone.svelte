@@ -1,7 +1,7 @@
 <script lang="ts">
   /** An iPhone near this computer: its notices, as they come and as a list. Windows only; the Mac has this in the system. */
   import { onMount } from "svelte";
-  import { call, subscribe, type AppleDevice, type DirectState, type Iphone, type PadState } from "../lib/api";
+  import { call, subscribe, type AppleDevice, type DirectState, type Iphone, type NearState, type PadState } from "../lib/api";
   import State from "../lib/State.svelte";
   import Switch from "../lib/Switch.svelte";
   import Pix from "../look/Pix.svelte";
@@ -10,17 +10,19 @@
   let s = $state<Iphone | null>(null);
   let pad = $state.raw<PadState | null>(null);
   let direct = $state.raw<DirectState | null>(null);
+  let near = $state.raw<NearState | null>(null);
   /** All that are paired; asked for once, since it takes a moment. */
   let all = $state<AppleDevice[]>([]);
   onMount(() => {
     const load = () => void call("iphone.get", {}).then((v) => (s = v), () => {});
     load();
-    const near = () => { if (!document.hidden) void call("iphone.direct", {}).then((v) => (direct = v), () => {}); };
-    near();
-    const every = setInterval(near, 3000);
+    void call("near.get", {}).then((v) => (near = v), () => {});
+    const look = () => { if (!document.hidden) void call("iphone.direct", {}).then((v) => (direct = v), () => {}); };
+    look();
+    const every = setInterval(look, 3000);
     void call("pad.get", {}).then((v) => (pad = v), () => {});
     void call("iphone.devices", {}).then((l) => (all = l), () => {});
-    const stop = subscribe(({ type, payload }) => { if (type === "iphone.changed") s = payload as Iphone; else if (type === "pad.changed") pad = payload as PadState; }, load);
+    const stop = subscribe(({ type, payload }) => { if (type === "iphone.changed") s = payload as Iphone; else if (type === "pad.changed") pad = payload as PadState; else if (type === "near.changed") near = payload as NearState; }, load);
     return () => { clearInterval(every); void stop.then((f) => f()); };
   });
   const set = (to: { on?: boolean; screen?: boolean; words?: boolean }) => act(async () => { s = await call("iphone.set", to); });
@@ -35,6 +37,13 @@
 </script>
 
 {#if s}
+  {#if near}
+    <h2>무선으로 바로 연결 (iOS 27 이상)</h2>
+    <div class="group">
+      <div class="row"><span class="grow">{near.pin ? "아이폰에 이 숫자를 넣으세요" : near.paired ? "아이폰과 짝을 지었습니다" : "아이폰과 짝짓기"}<span class="note">{near.pin ? "아이폰에 나온 칸에 넣으면 끝납니다" : near.waits ? "아이폰에서 설정 › 개발자 › 페어링된 Mac을 열고 .wildchak을 누르세요" : near.paired ? "아이폰에서 누를 것 없이 연결합니다" : "처음 한 번만 합니다. 아이폰의 개발자 모드가 켜져 있어야 합니다"}</span></span>
+        {#if near.pin}<b class="pin">{near.pin}</b>{:else if near.waits}<State tone="wait" text="아이폰을 기다리는 중" />{:else}<button class={["btn", { strong: !near.paired }]} type="button" onclick={() => act(async () => { near = await call("near.pair", {}); })}>{near.paired ? "다시 하기" : "시작"}</button>{/if}</div>
+    </div>
+  {/if}
   <div class="group">
     <div class="row"><span class="grow">아이폰 알림 받기<span class="note" id="why-iphone">{s.on && s.status in HELP ? HELP[s.status as keyof typeof HELP] : "아이폰에 온 알림과 전화를 화면 위쪽에 보여 줍니다. 저장하지 않습니다"}</span></span>
       {#if s.on}{#if s.status === "on"}<State tone="good" text={s.battery === null ? "연결됨" : `연결됨, 배터리 ${s.battery}%`} />{:else if s.status === "refused"}<State tone="bad" text="알림 공유 꺼짐" />{:else if s.status === "missing"}<button class="btn" type="button" onclick={() => act(async () => { await call("permissions.open", { id: "bluetooth" }); })}>아이폰 추가</button>{:else}<State tone="wait" text="기다리는 중" />{/if}{/if}
@@ -87,6 +96,7 @@
 {/if}
 
 <style>
+  .pin { font-size: 28px; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; }
   [aria-pressed="true"] { background: var(--selected); color: var(--on-selected); font-weight: 650; }
   .notice { align-items: flex-start; } .notice .grow { display: grid; gap: 3px; min-width: 0; }
   .text { white-space: pre-line; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow-wrap: anywhere; }

@@ -137,6 +137,8 @@
     "menubar.set",
     "modules.list",
     "modules.set",
+    "near.get",
+    "near.pair",
     "notes.export",
     "over.list",
     "over.remove",
