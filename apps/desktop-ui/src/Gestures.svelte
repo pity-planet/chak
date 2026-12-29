@@ -26,6 +26,8 @@
 </script>
 
 {#if g}
+  <div class="row"><span class="grow">트랙패드 사용<span class="note" id="why-pad">꺼도 옆 패널, 화면 가장자리, Slide Over는 그대로 작동합니다</span></span><Switch checked={g.on} label="트랙패드 사용" describedby="why-pad" onchange={(on) => set({ on })} /></div>
+  {#if g.on}
   {#if !allowed}<div class="row"><span class="grow" role="status">손쉬운 사용 권한이 필요합니다</span><button class="btn strong" type="button" aria-label="손쉬운 사용 허용하기" onclick={() => act(async () => { await call("permissions.open", { id: "accessibility" }); })}>허용</button></div>{/if}
   {#if taken && g.aside}<div class="row"><span class="grow" role="status">Windows의 세 손가락 동작을 끄는 것이 좋습니다<span class="note">켜져 있으면 앱을 바꿀 때 Windows의 창 전환도 함께 일어납니다. ‘세 손가락 제스처’에서 왼쪽과 오른쪽을 ‘없음’으로 고르세요</span></span><button class="btn strong" type="button" onclick={() => act(async () => { await call("permissions.open", { id: "touchpad" }); })}>설정 열기</button></div>{/if}
   {#if !mac}<div class="row"><span class="grow">세 손가락으로 옆으로 쓸기<span class="note" id="why-aside">Slide Over에 담아 둔 앱을 차례로 바꿉니다</span></span><Switch checked={g.aside} label="세 손가락으로 옆으로 쓸기" describedby="why-aside" onchange={(aside) => set({ aside })} /></div>{/if}
@@ -35,6 +37,7 @@
     <div class="wide"><Pad of="sides" /><p><span class="grow">트랙패드 가장자리 따라 밀기<span class="note">왼쪽은 밝기, 오른쪽은 음량</span></span><Switch checked={g.sides} label="패드 옆면을 한 손가락으로 따라 밀기, 왼쪽은 밝기, 오른쪽은 음량" onchange={(sides) => set({ sides })} /></p></div>
   </div>
   <PadCorners {act} />
+  {/if}
 {/if}
 
 <style> .two { display: grid; gap: 10px; padding: 12px; } .two > div { display: grid; gap: 8px; min-width: 0; } p { display: flex; align-items: center; gap: 8px; } .grow { flex: 1; min-width: 0; } @media (min-width: 560px) { .two { grid-template-columns: 1fr 1fr; } .wide { grid-column: 1 / -1; } } </style>

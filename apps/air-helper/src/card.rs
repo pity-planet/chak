@@ -22,7 +22,37 @@ pub fn at<E: std::fmt::Display>(what: &'static str) -> impl FnOnce(E) -> String 
     move |e| format!("{what}: {e}")
 }
 /// The cards that were tried, and how the radio is begun on them.
-const CARDS: &[(&str, &str)] = &[("VEN_8086&DEV_A840", "149 --width 80 --he80 --aggregate --bz-block-ack")];
+struct Profile {
+    pci: &'static str,
+    subsystems: &'static [&'static str],
+    args: &'static str,
+    firmware: &'static str,
+    tested: bool,
+}
+const CARDS: &[Profile] = &[
+    Profile {
+        pci: "VEN_8086&DEV_2723",
+        subsystems: &[],
+        args: "149 --width 80",
+        firmware: "iwlwifi-cc-a0-68.ucode",
+        tested: false,
+    },
+    Profile {
+        pci: "VEN_8086&DEV_A840",
+        subsystems: &["00E0", "00E4", "00E8", "00EC"],
+        args: "149 --width 80 --he80 --aggregate --bz-block-ack",
+        firmware: "iwlwifi-bz-b0-fm-c0-c107.ucode",
+        tested: true,
+    },
+];
+fn profile(id: &str) -> Option<&'static Profile> {
+    let hardware = id.split('\\').nth(1)?;
+    let (pci, tail) = hardware.split_once("&SUBSYS_").unwrap_or((hardware, ""));
+    CARDS.iter().find(|c| {
+        pci.eq_ignore_ascii_case(c.pci) && (c.subsystems.is_empty() || c.subsystems.iter().any(|s| tail.starts_with(s)))
+    })
+}
+
 /// How long the app may be silent before the card goes back.
 const SILENT: Duration = Duration::from_secs(90);
 /// Where all of it lies. Never taken from outside.
@@ -81,9 +111,23 @@ fn diagnostic(stderr: &str, stdout: &str) -> Option<String> {
 
 pub struct Card {
     pub id: String,
-    how: &'static str,
+    profile: &'static Profile,
 }
 impl Card {
+    pub fn trial_code(&self) -> i32 {
+        if self.profile.tested {
+            0
+        } else {
+            10
+        }
+    }
+    pub fn check(&self, root: &std::path::Path) -> Done {
+        let file = root.join("firmware").join(self.profile.firmware);
+        if !file.metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
+            return Err("missing firmware".into());
+        }
+        Ok(())
+    }
     pub fn find() -> Done<Self> {
         let flags = CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT;
         let mut long = 0;
@@ -99,8 +143,8 @@ impl Card {
             String::from_utf16_lossy(&b)
         };
         ids.split('\0')
-            .find_map(|id| CARDS.iter().find(|c| id.contains(c.0)).map(|c| Self { id: id.to_owned(), how: c.1 }))
-            .ok_or_else(|| "no card that is known".into())
+            .find_map(|id| profile(id).map(|profile| Self { id: id.to_owned(), profile }))
+            .ok_or_else(|| "unsupported card".into())
     }
     /// What Windows calls exactly this kind of card.
     fn kind(&self) -> HSTRING {
@@ -274,7 +318,7 @@ fn station_deadlines() {
 
 fn speak(card: &Card, stop: &Flag, alive: &Flag) -> Done {
     let firmware = home().join("firmware").to_string_lossy().into_owned();
-    let mut how: Vec<&str> = card.how.split(' ').collect();
+    let mut how: Vec<&str> = card.profile.args.split(' ').collect();
     how.extend(["--firmware", &firmware]);
     let config = wlan::file();
     how.extend(["--sta-config", config.to_str().ok_or("station path")?]);
@@ -342,14 +386,18 @@ fn speak(card: &Card, stop: &Flag, alive: &Flag) -> Done {
 }
 /// Lends the card for as long as the app wants it, and gives it back however that ends.
 pub fn run() -> Done {
+    let card = Card::find()?;
+    if !card.is_lent() {
+        card.check(&home())?;
+    }
     wlan::clear()?;
     let (stop, alive) = (Flag::new(w!(r"Global\ChakAirStop"))?, Flag::new(w!(r"Global\ChakAirAlive"))?);
     note("taking");
-    let card = Card::find()?;
     if card.is_lent() {
         card.take_back()?;
     }
     wlan::restore(&card)?;
+    card.check(&home())?;
     crate::tap::check_selected()?;
     let went = if !wlan::save(&card)? {
         Err("net".into())
@@ -386,4 +434,14 @@ fn tool_diagnostics() {
     assert_eq!(diagnostic("reason\n\n", "other").as_deref(), Some("reason"));
     assert_eq!(diagnostic("password=redacted", "detail\n").as_deref(), Some("detail"));
     assert_eq!(diagnostic("", "SSID: redacted"), None);
+}
+
+#[test]
+fn card_families_are_distinct() {
+    let ax = profile(r"PCI\VEN_8086&DEV_2723&SUBSYS_00848086").unwrap();
+    assert!(!ax.tested && !ax.args.contains("--bz") && ax.firmware.ends_with("cc-a0-68.ucode"));
+    assert!(profile(r"PCI\VEN_8086&DEV_A840&SUBSYS_00948086").is_none());
+    assert!(profile(r"PCI\VEN_8086&DEV_A840&SUBSYS_00E48086").unwrap().tested);
+    assert!(profile(r"PCI\VEN_8086&DEV_2725").is_none());
+    assert!(Card { id: String::new(), profile: ax }.check(std::path::Path::new("missing-test-folder")).is_err());
 }

@@ -168,6 +168,16 @@ fn meets_copies_and_sends() {
     assert!(!rb.inbox().join("폴더 2").exists());
 }
 
+/// Longer than a greeting may take. On Windows the patience of a greeting once stayed with the side that reads.
+#[test]
+fn a_connection_in_which_nothing_is_said_stays() {
+    let (_ra, a, _rb, b) = two();
+    let began = std::time::Instant::now();
+    while began.elapsed() < Duration::from_millis(6500) {
+        assert!(a.status().linked.len() == 1 && b.status().linked.len() == 1, "gone after {:?}", began.elapsed());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
 #[test]
 fn comes_for_files_when_the_way_is_closed() {
     let (ra, a, rb, _b) = two();

@@ -53,6 +53,7 @@ ol-platform-macos.workspace = true
 ol-near.workspace = true
 ol-drop.workspace = true
 ol-platform-windows.workspace = true
+tauri-plugin-updater = "2.14.1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

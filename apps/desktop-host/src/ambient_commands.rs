@@ -110,7 +110,8 @@ impl Default for Prefs {
             detail: Detail::default(),
             season: Season::default(),
             photo: None,
-            connected: Vec::new(),
+            // Windows has one way to all of them, and Spotify comes first there.
+            connected: if cfg!(windows) { vec![PlayerId::System] } else { Vec::new() },
             sound: false,
             history: true,
         }
@@ -1263,7 +1264,9 @@ mod tests {
     #[test]
     fn everything_is_off_until_chosen() {
         let p = Prefs::default();
-        assert!(!p.on && p.connected.is_empty() && p.photo.is_none() && !p.sound);
+        assert!(!p.on && p.photo.is_none() && !p.sound);
+        // On Windows the music there is already connected, but nothing is drawn before it is chosen.
+        assert_eq!(p.connected.is_empty(), !cfg!(windows));
     }
     #[test]
     fn earlier_settings_stay_and_earlier_scenes_are_known() {

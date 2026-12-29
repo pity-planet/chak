@@ -6,7 +6,7 @@ use crate::commands::{read, write, NoArgs};
 use ol_core::{parse_args, AppError, AppResult, ErrorCode, Router};
 use ol_near::cable::{self, Step};
 use ol_near::pair::{self, Keys};
-use ol_platform_windows::mirror::{image, keep, keys};
+use ol_platform_windows::mirror::{self, image, keep, keys, setup};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -20,8 +20,9 @@ const WAITS: Duration = Duration::from_secs(1800);
 struct Now {
     waits: bool,
     pin: Option<String>,
+    issue: Option<String>,
 }
-static NOW: Mutex<Now> = Mutex::new(Now { waits: false, pin: None });
+static NOW: Mutex<Now> = Mutex::new(Now { waits: false, pin: None, issue: None });
 fn now() -> MutexGuard<'static, Now> {
     NOW.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -54,7 +55,7 @@ pub fn probe() -> bool {
 fn view() -> Value {
     let paired = keys().ok().flatten().is_some_and(|k| k.paired());
     let n = now();
-    json!({ "paired": paired, "waits": n.waits, "pin": n.pin })
+    json!({ "paired": paired, "waits": n.waits, "pin": n.pin, "issue": n.issue })
 }
 fn changed(app: &AppHandle) {
     app.state::<Arc<App>>().bus.publish("near.changed", None, view());
@@ -73,6 +74,7 @@ fn begin(app: &AppHandle) -> AppResult<()> {
             return Ok(());
         }
         (n.waits, n.pin) = (true, None);
+        n.issue = None;
     }
     let k = match keys() {
         Ok(k) => k.unwrap_or_else(|| Keys::new(NAME)),
@@ -108,25 +110,128 @@ fn begin(app: &AppHandle) -> AppResult<()> {
     std::thread::spawn(move || {
         // Both have to fail before it has failed.
         let done = from.recv().ok().and_then(|r| if r.is_ok() { Some(r) } else { from.recv().ok() });
-        let done = done.unwrap_or_else(|| Err(AppError::internal("아이폰과 짝을 짓지 못했습니다.")));
+        let done = done.unwrap_or_else(|| Err(AppError::internal("아이폰을 페어링하지 못했습니다.")));
         let done = done.and_then(|(p, k)| keep(&k).map(|()| p));
         {
             let mut n = now();
             (n.waits, n.pin) = (false, None);
+            n.issue = done.as_ref().err().map(|e| e.message.to_string());
         }
         match done {
             Ok(p) => {
                 eprintln!("near: paired with {}", p.model);
                 crate::iphone::refresh(&app);
-                say(&app, "아이폰과 짝을 지었습니다", "케이블을 빼세요. 이제부터 무선입니다", 8.0);
+                say(
+                    &app,
+                    "아이폰을 페어링했습니다",
+                    "같은 네트워크에서 아이폰 열기를 누르세요. USB 테더링 중이면 케이블을 그대로 두세요.",
+                    8.0,
+                );
             }
-            Err(e) => say(&app, "아이폰과 짝을 짓지 못했습니다", &e.message, 8.0),
+            Err(e) => say(&app, "아이폰을 페어링하지 못했습니다", &e.message, 8.0),
         }
         changed(&app);
     });
     Ok(())
 }
+fn available(h: &AppHandle) -> AppResult<()> {
+    if h.state::<Arc<App>>().demo {
+        return Err(AppError::new(ErrorCode::Unsupported, "데모에서는 아이폰 연결 준비를 실행하지 않습니다."));
+    }
+    Ok(())
+}
+
+fn launch() -> AppResult<()> {
+    if !setup::start_apple() {
+        return Err(AppError::internal(
+            "Apple 기기 앱을 열지 못했습니다. 시작 메뉴에서 열고 약관이나 업데이트를 확인하세요.",
+        ));
+    }
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(600));
+        if setup::apple() == "running" {
+            return Ok(());
+        }
+    }
+    Err(AppError::internal(
+        "Apple 기기 앱이나 USB 연결 서비스가 준비되지 않았습니다. 실행을 취소했으면 다시 열고, 앱의 약관과 연결 상태를 확인하세요.",
+    ))
+}
+
 pub fn register(r: &mut Router, handle: &AppHandle) {
+    let h = handle.clone();
+    r.register(read("near.check"), move |_, args| {
+        parse_args::<NoArgs>(args)?;
+        available(&h)?;
+        let video = std::thread::Builder::new().spawn(mirror::video_status);
+        let apple = setup::apple();
+        Ok(json!({
+            "apple": apple,
+            "video": video.ok().and_then(|worker| worker.join().ok()).unwrap_or("unknown"),
+            "receiver": mirror::receiver_there(),
+            "winget": setup::has_winget(),
+            "cached": ol_near::image::cached(&image())
+        }))
+    });
+    let h = handle.clone();
+    r.register(write("near.setup"), move |_, args| {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            action: Action,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        enum Action {
+            Apple,
+            Hevc,
+            Receiver,
+            Image,
+            Installer,
+            Features,
+            Launch,
+        }
+        let action = parse_args::<Args>(args)?.action;
+        available(&h)?;
+        let product = match action {
+            Action::Apple => setup::Product::Apple,
+            Action::Hevc => setup::Product::Hevc,
+            Action::Installer => setup::Product::Installer,
+            Action::Features => setup::Product::Features,
+            Action::Receiver => match setup::install_receiver() {
+                Ok(true) => return Ok(Value::Null),
+                Ok(false) => {
+                    return Err(AppError::internal(
+                        "UxPlay 설치가 취소됐거나 실패했습니다. 설치 창의 오류를 확인하고 다시 시도하세요.",
+                    ))
+                }
+                Err(_) => {
+                    return Err(AppError::internal("WinGet을 열지 못했습니다. Windows 앱 설치 관리자를 확인하세요."))
+                }
+            },
+            Action::Image => {
+                let result = std::thread::Builder::new()
+                    .spawn(|| ol_near::image::prepare(&image()))
+                    .ok()
+                    .and_then(|worker| worker.join().ok());
+                if !matches!(result, Some(Ok(()))) {
+                    return Err(AppError::internal(
+                        "개발용 이미지를 받지 못했습니다. 인터넷 연결과 PC 저장 공간을 확인한 뒤 다시 시도하세요.",
+                    ));
+                }
+                return Ok(Value::Null);
+            }
+            Action::Launch => {
+                launch()?;
+                return Ok(Value::Null);
+            }
+        };
+        if !setup::open(product) {
+            return Err(AppError::internal("설치 페이지를 열지 못했습니다. 스토어 또는 기본 브라우저를 확인하세요."));
+        }
+        Ok(Value::Null)
+    });
     r.register(read("near.get"), move |_, args| {
         parse_args::<NoArgs>(args)?;
         Ok(view())
@@ -134,8 +239,12 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
     let h = handle.clone();
     r.register(write("near.pair"), move |_, args| {
         parse_args::<NoArgs>(args)?;
-        if h.state::<Arc<App>>().demo {
-            return Err(AppError::new(ErrorCode::Unsupported, "데모에서는 실제 아이폰과 연결하지 않습니다."));
+        available(&h)?;
+        match setup::apple() {
+            "closed" | "starting" => launch()?,
+            "broken" => return Err(AppError::internal("Apple 기기 앱을 복구한 뒤 페어링을 다시 시작하세요.")),
+            // Preserve PIN pairing and the direct USB fallback when the app is unavailable.
+            _ => {}
         }
         begin(&h)?;
         changed(&h);

@@ -278,7 +278,7 @@ impl Share {
         for peer in self.0.home.peers().into_iter().filter(|p| p.clipboard && linked.contains(&p.key)) {
             let (offer, items) = files::collect_within(paths, MOST_COPIED, LARGEST_COPY)?;
             let offer = Offer { clip: true, ..offer };
-            let n = self.0.begin(Way::Out, &peer, &offer);
+            let n = self.0.begin(Way::Out, &peer, &offer)?;
             let me = self.0.clone();
             std::thread::spawn(move || me.carry(n, &peer, offer, items));
         }
@@ -298,7 +298,7 @@ impl Share {
     pub fn send(&self, id: &str, paths: &[PathBuf]) -> AppResult<u64> {
         let peer = self.0.home.peers().into_iter().find(|p| p.id == id).ok_or_else(away)?;
         let (offer, items) = files::collect(paths)?;
-        let n = self.0.begin(Way::Out, &peer, &offer);
+        let n = self.0.begin(Way::Out, &peer, &offer)?;
         let me = self.0.clone();
         std::thread::spawn(move || me.carry(n, &peer, offer, items));
         Ok(n)
@@ -314,7 +314,7 @@ impl Share {
             let why = a.message.unwrap_or_else(|| "상대 기기에서 받지 않았습니다.".into());
             return Err(AppError::new(ErrorCode::PermissionDenied, why));
         }
-        s.set_read_timeout(None).map_err(wire::gone)?;
+        rx.source().set_read_timeout(None).map_err(wire::gone)?;
         let over = Arc::new(AtomicBool::new(false));
         let ended = over.clone();
         std::thread::spawn(move || {
@@ -419,6 +419,9 @@ impl Drop for Reach {
         let _ = self.stream.shutdown(Shutdown::Both);
     }
 }
+
+/// Serializes admission of new transfers with the host's final status check.
+pub static ADMISSION: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 fn away() -> AppError {
     AppError::new(ErrorCode::NotFound, "기기를 찾지 못했습니다. 같은 Wi-Fi에 있고 앱이 켜져 있는지 확인하세요.")
@@ -765,7 +768,7 @@ impl Inner {
             Err(e) => no(&e.message),
             Ok(mut hands) => (|| {
                 tx.send(&Answer { ok: true, message: None })?;
-                s.set_read_timeout(Some(STILL)).map_err(wire::gone)?;
+                rx.source().set_read_timeout(Some(STILL)).map_err(wire::gone)?;
                 loop {
                     hands(rx.read()?);
                 }
@@ -860,7 +863,7 @@ impl Inner {
         mut rx: Rx,
         s: TcpStream,
     ) -> AppResult<()> {
-        s.set_read_timeout(Some(SILENCE)).map_err(wire::gone)?;
+        rx.source().set_read_timeout(Some(SILENCE)).map_err(wire::gone)?;
         let link = Arc::new(Link { peer: peer.key.clone(), ours, tx, stream: s, heard: Mutex::new(Instant::now()) });
         {
             let mut st = self.state();
@@ -960,7 +963,8 @@ impl Inner {
 
     // Files.
 
-    fn begin(&self, way: Way, peer: &Peer, offer: &Offer) -> u64 {
+    fn begin(&self, way: Way, peer: &Peer, offer: &Offer) -> AppResult<u64> {
+        let _admission = ADMISSION.try_read().map_err(|_| AppError::invalid("Chak 업데이트 중입니다."))?;
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let t = Transfer {
             id,
@@ -984,7 +988,7 @@ impl Inner {
         }
         drop(s);
         self.home.changed();
-        id
+        Ok(id)
     }
     fn on_way(self: &Arc<Self>, id: u64, state: &'static str, stream: Option<&TcpStream>) -> Arc<Moving> {
         let mut s = self.state();
@@ -1064,7 +1068,7 @@ impl Inner {
         s: &TcpStream,
     ) -> AppResult<()> {
         self.on_way(id, "waiting", Some(s));
-        s.set_read_timeout(Some(DECIDES)).map_err(wire::gone)?;
+        rx.source().set_read_timeout(Some(DECIDES)).map_err(wire::gone)?;
         tx.send(offer)?;
         let a: Answer = rx.read()?;
         if !a.ok {
@@ -1091,14 +1095,14 @@ impl Inner {
         } else {
             self.home.inbox()
         };
-        let id = self.begin(Way::In, peer, offer);
+        let id = self.begin(Way::In, peer, offer)?;
         self.on_way(id, "waiting", Some(s));
         if peer.ask && !offer.clip && !self.home.accept(peer, offer) {
             self.cancel_quietly(id);
             return no("상대 기기에서 받지 않았습니다.");
         }
         let r = tx.send(&Answer { ok: true, message: None }).and_then(|()| {
-            s.set_read_timeout(Some(SILENCE)).map_err(wire::gone)?;
+            rx.source().set_read_timeout(Some(SILENCE)).map_err(wire::gone)?;
             let m = self.on_way(id, "moving", Some(s));
             files::receive(rx, offer, &room, &m)
         });

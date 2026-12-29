@@ -127,6 +127,11 @@ impl<W: Write> Sender<W> {
 }
 
 impl<R: Read> Receiver<R> {
+    /// What it reads from. A copy of a socket has a patience of its own on Windows, so it is set here and not on the
+    /// socket the copy was made of.
+    pub fn source(&self) -> &R {
+        &self.from
+    }
     /// The next piece of a file, never empty.
     pub fn read_bytes(&mut self) -> AppResult<Vec<u8>> {
         let sealed = read_packet(&mut self.from)?;

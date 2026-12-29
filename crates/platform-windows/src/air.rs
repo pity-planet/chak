@@ -52,6 +52,10 @@ fn task(name: &str) -> AppResult<()> {
     }
 }
 pub fn begin() -> AppResult<()> {
+    if is_old() {
+        return Err(AppError::invalid("설정에서 에어드롭 도우미를 먼저 업데이트하세요."));
+    }
+    check_card(&Path::new(HOME).join("chak-air.exe"))?;
     task("Chak AirDrop")
 }
 /// For when it could not give the card back by itself.
@@ -95,7 +99,23 @@ pub fn link() -> Option<(u32, Ipv6Addr)> {
     }
 }
 /// Asks for an administrator once and waits until all is done.
+fn check_card(exe: &Path) -> AppResult<()> {
+    use std::os::windows::process::CommandExt;
+    let result = std::process::Command::new(exe).arg("check").creation_flags(0x08000000).status();
+    match result.ok().and_then(|s| s.code()) {
+        Some(0 | 10) => {}
+        Some(20) => {
+            return Err(AppError::invalid(
+                "이 Wi-Fi 카드는 에어드롭을 지원하지 않습니다. 기기 함께 쓰기나 케이블로 파일을 보내세요.",
+            ))
+        }
+        Some(21) => return Err(AppError::invalid("이 카드의 펌웨어가 없습니다. 에어드롭 부품을 다시 설치하세요.")),
+        _ => return Err(AppError::invalid("Wi-Fi 카드를 확인할 수 없습니다.")),
+    }
+    Ok(())
+}
 pub fn setup(exe: &Path) -> AppResult<()> {
+    check_card(exe)?;
     let (exe, what) = (HSTRING::from(exe), w!("setup"));
     let mut i = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,

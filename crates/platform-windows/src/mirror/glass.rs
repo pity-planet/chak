@@ -60,6 +60,7 @@ struct Glass {
     video: Cell<HWND>,
     pictures: RefCell<Vec<isize>>,
     hook: Cell<HWINEVENTHOOK>,
+    resizing: Cell<bool>,
     shown: Cell<bool>,
     lies: Cell<bool>,
     card: Cell<bool>,
@@ -518,7 +519,11 @@ unsafe extern "system" fn on_edge(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                 let _ = SetForegroundWindow(me);
                 return LRESULT(MA_NOACTIVATE as isize);
             }
+            WM_ENTERSIZEMOVE => {
+                g(|g| g.resizing.set(false));
+            }
             WM_SIZING => {
+                g(|g| g.resizing.set(true));
                 let r = &mut *(l.0 as *mut RECT);
                 let e = 2.0 * (EDGE * scale(h)).round();
                 let wide = f64::from(r.right - r.left).max(150.0 * scale(h) + e) - e;
@@ -536,6 +541,10 @@ unsafe extern "system" fn on_edge(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                 return LRESULT(1);
             }
             WM_EXITSIZEMOVE => {
+                if !g(|g| g.resizing.replace(false)) {
+                    say("moved");
+                    return LRESULT(0);
+                }
                 let r = frame_of(me);
                 let size = r.w.max(r.h) / super::real(r.x + r.w / 2.0, r.y + r.h / 2.0, scale(me)) * 100.0;
                 super::SIZE.store(size.round() as u32, SeqCst);
@@ -755,6 +764,21 @@ fn asked(what: usize) {
         give(Do::Say(Say::Media(0)));
     };
     match what {
+        5 => {
+            if !g(|g| g.card.get()) {
+                let me = g(|g| g.me.get());
+                let r = frame_of(me);
+                let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+                let long = super::long_side(x, y, scale(me), f64::MAX);
+                let factor = long / r.w.max(r.h).max(1.0);
+                let (width, height) = ((r.w * factor).round(), (r.h * factor).round());
+                move_to(
+                    me,
+                    Rect::new((x - width / 2.0).round(), (y - height / 2.0).round(), width, height),
+                    SWP_NOACTIVATE | SWP_NOZORDER,
+                );
+            }
+        }
         0 => by_itself(false),
         1 => by_itself(true),
         2 => give(Do::Home),
@@ -1104,6 +1128,8 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
                 _ => return,
             }),
             hands::News::NotCarried => say("carried nothing"),
+            hands::News::VideoFailed => say("video-failed"),
+            hands::News::ImageFailed => say("image-failed"),
             hands::News::Reached(there) => say(if there { "reached 1" } else { "reached 0" }),
         };
         if near {
@@ -1158,6 +1184,7 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
                 }
                 if let Some(n) = line.strip_prefix("size ").and_then(|n| n.parse().ok()) {
                     super::SIZE.store(n, SeqCst);
+                    post(ASKED, 5);
                     continue;
                 }
                 let all = ["card", "free", "home", "apps", "search"];

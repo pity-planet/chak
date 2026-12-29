@@ -14,6 +14,11 @@
   const LIVELY: Spring = [300, 25], CALM: Spring = [210, 28], WIDE: Spring = [230, 26];
   /** How long the pointer may be away before everything goes back, and how old open figures may get. */
   const AWAY = 400, OLD = 60_000;
+  let feedback = $state("");
+  async function probe() {
+    feedback = "확인 중…";
+    feedback = await call("spend.probe", {}).catch(() => "사용량을 확인하지 못했습니다");
+  }
   let v = $state.raw<MeterView | null>(null);
   let open = $state<"dot" | "rings" | "sheet">("dot"), at = $state<number | null>(null), pinned = $state(false), detail = $state(false);
   let hand = $state<{ x: number; y: number } | null>(null);
@@ -139,7 +144,7 @@
   onMount(() => {
     const paint = follow(["motion", "contrast", "palette", "theme"]);
     const load = () => void call("meter.now", {}).then(take, () => {});
-    const end = subscribe(({ type, payload }) => { if (type === "meter.changed") take(payload as MeterView); }, load);
+    const end = subscribe(({ type, payload }) => { if (type === "spend.login") feedback = "터미널에서 로그인하면 이어서 보여 줍니다"; else if (type === "meter.changed") take(payload as MeterView); }, load);
     void end.then(load);
     return () => { paint(); cancelAnimationFrame(frame); clearTimeout(leave); void end.then((f) => f()); };
   });
@@ -158,7 +163,7 @@
 {#snippet plan(p: MeterPlan)}
   <section aria-label={p.name}>
     <header><b>{p.name}</b>{#if p.bars.length}<small>{p.note}</small>{/if}</header>
-    {#each p.bars as b (b.name)}<div class="bar"><span>{b.name}</span><strong>{b.value}</strong><small>{b.reset}</small><i><b style:width={`${Math.min(1, b.share) * 100}%`} style:background={rgb(p.color)}></b></i></div>{:else}<p>{p.note}</p>{/each}
+    {#each p.bars as b (b.name)}<div class="bar"><span>{b.name}</span><strong>{b.value}</strong><small>{b.reset}</small><i><b style:width={`${Math.min(1, b.share) * 100}%`} style:background={rgb(p.color)}></b></i></div>{:else}{#if p.probe}<button type="button" class="way" onclick={probe}>사용량 보기</button><small role="status">{feedback || "사용량을 아주 조금 씁니다"}</small>{:else}<p>{p.note}</p>{/if}{/each}
   </section>
 {/snippet}
 
@@ -181,6 +186,9 @@
           <b>{arm.name}</b><span class={["pin", { on: pinned }]} aria-hidden="true"><Pix name="pin" size={11} /></span>
           {#if "figures" in arm.says}<div class="figures">{#each arm.says.figures as [value, caption] (caption)}<span><strong>{value}</strong><small>{caption}</small></span>{/each}</div>
           {:else if arm.says.plan.bars.length}<em>{arm.says.plan.note}</em>{#each arm.says.plan.bars as p (p.name)}<div class="line"><small>{p.name}</small><strong>{p.value}</strong><small>{p.reset}</small></div>{/each}
+          {:else if arm.says.plan.probe}
+            <button type="button" class="way" onclick={probe}>사용량 보기</button>
+            <small role="status">{feedback || "사용량을 아주 조금 씁니다"}</small>
           {:else}<p>{arm.says.plan.note}</p>{/if}
         </div>{/key}{/if}
     {:else if open === "sheet" && sheet}{const b = sheetBody()}

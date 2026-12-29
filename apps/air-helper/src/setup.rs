@@ -89,6 +89,8 @@ fn task(name: &str, what: &str, begins: &str) -> Done {
     done.map(drop)
 }
 pub fn setup() -> Done {
+    let source = std::env::current_exe().map_err(at("own"))?;
+    Card::find()?.check(source.parent().ok_or("own")?)?;
     back()?;
     let selection = home().join("tap.txt");
     if selection.try_exists().map_err(at("TAP selection"))? {

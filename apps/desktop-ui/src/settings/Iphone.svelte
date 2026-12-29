@@ -1,5 +1,6 @@
 <script lang="ts">
   /** An iPhone near this computer: its notices, as they come and as a list. Windows only; the Mac has this in the system. */
+  import PhoneSetup from "./PhoneSetup.svelte";
   import { onMount } from "svelte";
   import { call, subscribe, type AirDrop, type AppleDevice, type DirectState, type Iphone, type NearState, type PadState } from "../lib/api";
   import State from "../lib/State.svelte";
@@ -38,7 +39,7 @@
     const stop = subscribe(({ type, payload }) => { if (type === "iphone.changed") s = payload as Iphone; else if (type === "pad.changed") pad = payload as PadState; else if (type === "near.changed") near = payload as NearState; else if (type === "airdrop.changed") drop = payload as AirDrop; }, load);
     return () => { clearInterval(every); void stop.then((f) => f()); };
   });
-  const set = (to: { on?: boolean; screen?: boolean; words?: boolean }) => act(async () => { s = await call("iphone.set", to); });
+  const set = (to: { actual?: boolean; on?: boolean; screen?: boolean; words?: boolean }) => act(async () => { s = await call("iphone.set", to); });
   const put = (uid: number, yes: boolean) => act(async () => { await call("iphone.act", { uid, yes }); });
   const hush = (app: string, name: string, quiet: boolean) => act(async () => { s = await call("iphone.hush", { app, name, quiet }); });
   const at = (d: string) => (/^\d{8}T\d{4}/.test(d) ? `${d.slice(9, 11)}:${d.slice(11, 13)}` : "");
@@ -51,9 +52,11 @@
 
 {#if s}
   {#if near}
+    <PhoneSetup paired={near.paired} refresh={() => { void call("iphone.get", {}).then((v) => (s = v), () => {}); }} />
     <h2>무선으로 바로 연결 (iOS 27 이상)</h2>
     <div class="group">
-      <div class="row"><span class="grow">{near.pin ? "아이폰에 이 숫자를 넣으세요" : near.paired ? "아이폰과 짝을 지었습니다" : "아이폰과 짝짓기"}<span class="note">{near.pin ? "아이폰에 나온 칸에 넣으면 끝납니다" : near.waits ? "Apple 기기 앱을 연 채 아이폰을 케이블로 한 번만 꽂고, 아이폰에서 ‘신뢰’를 누르세요. 끝나면 빼도 됩니다" : near.paired ? "아이폰에서 누를 것 없이 1~2초 만에 화면이 열립니다" : "처음 한 번만 케이블로 합니다. 이 PC에 Apple 기기 앱이 있고, 아이폰의 개발자 모드가 켜져 있어야 합니다"}</span></span>
+      {#if near.issue}<div class="row" role="alert">{near.issue}</div>{/if}
+      <div class="row"><span class="grow">{near.pin ? "아이폰에 이 숫자를 넣으세요" : near.paired ? "아이폰을 페어링했습니다" : "아이폰 페어링"}<span class="note">{near.pin ? "아이폰에 나온 칸에 넣으면 끝납니다" : near.waits ? "Apple 기기 앱을 연 채 아이폰을 케이블로 한 번만 꽂고, 아이폰에서 ‘신뢰’를 누르세요. 페어링이 끝날 때까지 케이블을 꽂아 두세요" : near.paired ? "같은 네트워크에서 아이폰 잠금을 풀고 아래 ‘열기’를 누르세요" : "처음 한 번만 케이블로 합니다. 이 PC에 Apple 기기 앱이 있고, 아이폰의 개발자 모드가 켜져 있어야 합니다"}</span></span>
         {#if near.pin}<b class="pin">{near.pin}</b>{:else if near.waits}<State tone="wait" text="아이폰을 기다리는 중" />{:else}<button class={["btn", { strong: !near.paired }]} type="button" onclick={() => act(async () => { near = await call("near.pair", {}); })}>{near.paired ? "다시 하기" : "시작"}</button>{/if}</div>
     </div>
   {/if}
@@ -75,9 +78,10 @@
   {/if}
   <h2>화면과 조작</h2>
   <div class="group">
-    <div class="row"><span class="grow">아이폰 화면 받기<span class="note" id="why-screen">{near?.paired ? "아이폰을 열면 화면이 Slide Over로 나옵니다" : s.receiver ? "아이폰에서 제어 센터 › 화면 미러링 › .wildchak을 누르면 화면이 Slide Over로 나옵니다" : "화면을 받는 프로그램이 이 PC에 없습니다. 마우스와 키보드로 조작하는 것은 됩니다"}</span></span>
+    <div class="row"><span class="grow">아이폰 화면 받기<span class="note" id="why-screen">{near?.paired ? "아이폰을 열면 화면이 Slide Over로 나옵니다" : s.receiver ? "아이폰에서 제어 센터 › 화면 미러링 › .wildchak을 누르면 화면이 Slide Over로 나옵니다" : "AirPlay 수신기(UxPlay)가 없습니다. 위에서 페어링을 마치면 수신기 없이 화면을 볼 수 있습니다. 지금은 조작만 됩니다"}</span></span>
       {#if s.receiver && s.screen}<State tone={s.seen ? "good" : "wait"} text={s.seen ? (s.hands ? "화면과 조작 연결됨" : "화면 연결됨") : "기다리는 중"} />{/if}
       <Switch checked={s.screen && s.receiver} disabled={!s.receiver} label="아이폰 화면 받기" describedby="why-screen" onchange={(screen) => set({ screen })} /></div>
+      <div class="row"><span class="grow">이 모니터의 아이폰 크기</span><button class="btn" type="button" onclick={() => set({ actual: true })}>실물 크기로</button></div>
     <div class="row"><span class="grow">아이폰 열기<span class="note">{s.receiver ? "마우스를 아이폰 화면에 올리면 아이폰을, 밖으로 빼면 PC를 씁니다" : "Ctrl과 Alt를 함께 누르면 PC로 돌아옵니다"}</span></span><button class="btn strong" type="button" onclick={() => act(async () => { await call("iphone.open", {}); })}>열기</button></div>
     {#if s.receiver && !near?.paired}<div class="row"><span class="grow">저절로 연결<span class="note">{s.reach ? "아이폰을 열면 Chak이 화면 미러링을 대신 누릅니다. 아이폰의 잠금이 풀려 있어야 합니다" : s.seen ? "아이폰이 5초쯤 스스로 움직이며 화면 미러링 단추를 찾습니다" : "처음 한 번은 아이폰에서 직접 연결하세요. 그다음 여기서 켤 수 있습니다"}</span></span><button class="btn" type="button" disabled={!s.seen || !s.hands} onclick={() => act(async () => { await call("iphone.learn", {}); })}>{s.reach ? "다시 찾기" : "켜기"}</button></div>{/if}
     {#if near?.paired}<div class="row"><span class="grow">파일과 복사<span class="note">파일을 아이폰 화면에 놓으면 아이폰으로 갑니다. 아이폰에서 꾹 누른 것을 창 밖으로 끌면 PC로 옵니다. 복사한 것은 양쪽에서 바로 붙여넣을 수 있습니다</span></span></div>
@@ -85,6 +89,7 @@
   </div>
   {#if drop}
     <h2>에어드롭 (시험 중)</h2>
+    <p class="note">Intel AX200은 시험 중입니다. 지원하지 않는 카드에서는 기기 함께 쓰기나 케이블로 보내세요.</p>
     <div class="group">
       <div class="row"><span class="grow">아이폰과 아이패드<span class="note" id="why-air">{drop.air === "on" ? "아이폰의 공유 › AirDrop에서 Chak을 고르세요." : drop.air === "standby" ? "이 PC는 보이지 않습니다. 다시 켜면 바로 쓸 수 있습니다." : drop.ready ? "아이폰은 설정 › 일반 › AirDrop을 ‘모든 사람’으로 두세요." : drop.can ? "준비하려면 관리자 허용이 필요합니다." : "이 앱에 Wi-Fi 카드를 다루는 부품이 없습니다."}{#if drop.ready || drop.can} 처음 켤 때만 인터넷이 10~20초 동안 끊깁니다. 끄면 인터넷 연결을 유지한 채 대기합니다.{/if}</span></span>
         {#if drop.air !== "off"}<State tone={drop.air === "on" ? "good" : "wait"} text={AIR[drop.air]} />{/if}

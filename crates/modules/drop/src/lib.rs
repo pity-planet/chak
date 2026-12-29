@@ -13,7 +13,10 @@ use rustls::{ClientConfig, ClientConnection, ServerConfig, ServerConnection, Str
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock, RwLockReadGuard};
+
+/// Held exclusively while the Windows host is handing off to the installer.
+pub static TRANSFERS: RwLock<()> = RwLock::new(());
 use std::time::Duration;
 
 pub type Fault = String;
@@ -77,7 +80,7 @@ pub fn serve(l: TcpListener, name: &str, into: &Path, ask: Ask, came: Came) -> R
                 let Ok(s) = ServerConnection::new(tls) else { return };
                 let mut line = BufReader::new(StreamOwned::new(s, c));
                 // What was welcome counts for this line only.
-                let mut welcome = false;
+                let mut welcome = None;
                 while let Some(head) = read_head(&mut line) {
                     if one(&mut line, &head, &name, &into, &ask, &came, &mut welcome).is_none() || head.close {
                         line.get_mut().conn.send_close_notify();
@@ -100,7 +103,15 @@ fn reply(line: &mut Line, close: bool, code: &str, body: &[u8]) -> Option<()> {
     );
     out.write_all(head.as_bytes()).and_then(|()| out.write_all(body)).and_then(|()| out.flush()).ok()
 }
-fn one(line: &mut Line, h: &Head, name: &str, into: &Path, ask: &Ask, came: &Came, welcome: &mut bool) -> Option<()> {
+fn one(
+    line: &mut Line,
+    h: &Head,
+    name: &str,
+    into: &Path,
+    ask: &Ask,
+    came: &Came,
+    welcome: &mut Option<RwLockReadGuard<'static, ()>>,
+) -> Option<()> {
     if h.waits {
         line.get_mut().write_all(b"HTTP/1.1 100 Continue\r\n\r\n").ok()?;
         line.get_mut().flush().ok()?;
@@ -126,16 +137,17 @@ fn one(line: &mut Line, h: &Head, name: &str, into: &Path, ask: &Ask, came: &Cam
             let links = links.filter(web).map(|l| l.chars().filter(|c| !c.is_control()).take(4000).collect());
             let from = text("SenderComputerName");
             let offer = Offer { from, files: files.take(500).collect(), links: links.take(20).collect() };
-            let yes = !(offer.files.is_empty() && offer.links.is_empty()) && ask(&offer);
-            *welcome = yes && !offer.files.is_empty();
+            let permit = TRANSFERS.try_read().ok();
+            let yes = permit.is_some() && !(offer.files.is_empty() && offer.links.is_empty()) && ask(&offer);
+            *welcome = permit.filter(|_| yes && !offer.files.is_empty());
             if yes {
                 reply(line, h.close, "200 OK", &bytes(who(name)))
             } else {
                 reply(line, h.close, "401 Unauthorized", &[])
             }
         }
-        ("POST", "/Upload") if *welcome => {
-            *welcome = false;
+        ("POST", "/Upload") if welcome.is_some() => {
+            let _permit = welcome.take();
             let mut body = Body::new(line, h);
             let done = pack::unpack(&mut body, into);
             let fine = done.is_ok();
@@ -300,6 +312,7 @@ fn turn() -> String {
 }
 /// Gives files to somebody. Says whether they were welcome.
 pub fn send(to: SocketAddr, name: &str, files: &[PathBuf]) -> Result<bool, Fault> {
+    let _permit = TRANSFERS.try_read().map_err(|_| "Chak 업데이트 중입니다.".to_owned())?;
     transfer(&mut call(to)?, to, name, files)
 }
 fn transfer(line: &mut Out, to: SocketAddr, name: &str, files: &[PathBuf]) -> Result<bool, Fault> {

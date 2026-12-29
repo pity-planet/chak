@@ -30,7 +30,9 @@ const HELPER: &str = "--phone-window";
 /// In place of a device: the phone that is spoken to directly.
 pub const NEAR: &str = "near";
 pub use hands::downloads;
+pub use screen::video_status;
 pub use touch::{image, keep, keys};
+pub mod setup;
 /// Whether there is a phone that has agreed to that.
 pub fn near() -> bool {
     keys().ok().flatten().is_some_and(|k| k.paired())
@@ -45,6 +47,7 @@ pub fn receiver_there() -> bool {
 pub enum Said {
     /// The phone shows its screen, in this window.
     Shown(isize),
+    Moved,
     /// It lies on its side now, or stands again.
     Turned,
     Gone,
@@ -60,6 +63,8 @@ pub enum Said {
     Learnt(Option<String>),
     /// Whether the phone came after `reach`.
     Reached(bool),
+    VideoFailed,
+    ImageFailed,
     Carried(Load),
     /// Somebody has pulled at a corner: how large it is now, for how large it is in the hand.
     Sized(f64),
@@ -150,8 +155,11 @@ pub fn start(device: Option<&str>, model: &str, pace: f64, caps: bool, heard: Ar
                     "file" => Load::File(line.splitn(3, ' ').nth(2).unwrap_or_default().to_owned()),
                     _ => Load::Nothing,
                 }),
+                ["video-failed"] => Said::VideoFailed,
+                ["image-failed"] => Said::ImageFailed,
                 ["reached", there] => Said::Reached(there == "1"),
                 ["pace", n] => Said::Pace(n.parse().unwrap_or(1.0)),
+                ["moved"] => Said::Moved,
                 ["sized", n] => Said::Sized(n.parse().unwrap_or(100.0) / 100.0),
                 ["hands", on] => Said::Hands(on == "1"),
                 _ => continue,
@@ -184,6 +192,11 @@ pub fn stop() {
     }
 }
 /// The window with the screen of the phone, while there is one.
+pub fn monitor_id() -> Option<String> {
+    let h = HWND(window()? as _);
+    // SAFETY: only querying the output of the mirror window.
+    crate::displays::info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }).map(|d| d.id)
+}
 pub fn window() -> Option<isize> {
     Some(now().window).filter(|h| *h != 0)
 }

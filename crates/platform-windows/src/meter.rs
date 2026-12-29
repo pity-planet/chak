@@ -20,6 +20,7 @@ pub struct Plan {
     pub bars: Vec<Bar>,
     /// How old the figures are, or without any how to get them.
     pub note: String,
+    pub probe: bool,
     pub color: [f64; 3],
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]

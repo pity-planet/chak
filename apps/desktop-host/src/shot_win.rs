@@ -56,13 +56,12 @@ fn take(h: &AppHandle, whole: bool, round: u64) -> AppResult<()> {
     if slide::is_visible(h) && !slide::shows(h, "shot") {
         slide::hide(h)?;
     }
-    let (png, scale) = shot::capture(whole, active)?;
+    let (png, scale, screen) = shot::capture_on_display(whole, active)?;
     if !active() {
         return Ok(());
     }
     let fail = || AppError::internal("스크린샷을 저장하지 못했습니다.");
     let size = size_of(&png).ok_or_else(fail)?;
-    let screen = slide::display_in_use(h)?.frame;
     let room = Room::new().map_err(|_| fail())?;
     *HOME.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = folder(h).ok();
     let file = room.path().join(name(&app));

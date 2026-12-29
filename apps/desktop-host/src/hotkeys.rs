@@ -83,9 +83,10 @@ const ACTIONS: &[ActionDef] = &[
     system_action("ring_open", "링 메뉴 열기/닫기", "Alt+Shift+W", "ring.open", "{}"),
     #[cfg(windows)]
     system_action("iphone", "아이폰 열기", "Alt+Shift+I", "iphone.open", "{}"),
+    system_action("settings", "설정 열기", "Alt+Shift+Comma", "surface.show", "{}"),
     window_action("now", "음악·타이머 열기/닫기", "", "slide.toggle", r#"{"page":"now"}"#),
     window_action("today_open", "오늘 열기/닫기", "Alt+Shift+T", "slide.toggle", r#"{"page":"today"}"#),
-    window_action("toggle_slide", "옆 패널 열기/닫기", "Alt+Shift+P", "slide.toggle", "{}"),
+    window_action("toggle_slide", "옆 패널 열기/닫기", "Alt+Shift+P", "slide.toggle", r#"{"page":"windows"}"#),
     window_action("toggle_dock", "모든 앱 보기", "Alt+Shift+D", "slide.toggle", r#"{"page":"dock"}"#),
     window_action("over_toggle", "Slide Over 보기/가리기", "Alt+Shift+O", "over.toggle", "{}"),
     window_action("over_attach", "현재 앱을 Slide Over로 열기", "Alt+Shift+A", "over.attach", "{}"),

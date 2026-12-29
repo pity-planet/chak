@@ -22,6 +22,7 @@
     // The window this stands in.
     const seen = full ? "surface.visibility" : "slide.visibility";
     const stop = subscribe(({ type, payload }) => {
+      if (type === "spend.login") feedback = "터미널에서 로그인하면 이어서 보여 줍니다";
       if (type === seen) visible = (payload as { visible: boolean }).visible;
       if (type === "spend.changed" || type === "modules.changed" || (type === seen && visible)) void load();
       else if (!visible) clearTimeout(clock);
@@ -33,9 +34,17 @@
   const money = (v: number | null) => (v === null ? "알 수 없음" : v >= 100 ? `$${Math.round(v).toLocaleString("en-US")}` : `$${v.toFixed(2)}`);
   const sum = $derived({ tokens: s?.lines.reduce((a, l) => a + l.tokens, 0) ?? 0, cost: s?.lines.reduce((a, l) => a + (l.cost ?? 0), 0) ?? 0 });
   const budget = $derived(String(s?.budgets.filter((b) => b <= (s?.prefs.budget ?? 0)).pop() ?? 0));
-  type Plan = Spend["plans"][number];
+  type Plan = Spend["plans"][number] & { action?: "install" | "retry" };
+  const plans = $derived<Plan[]>(s?.plans ?? []);
   /** The one sentence of a card without numbers, or without new ones. */
-  const words = (p: Plan) => (p.state === "connect" ? (p.hint ? "Claude 사용량을 보려면 연결하세요" : "새 숫자를 받으려면 다시 연결하세요") : p.state === "wait" ? "연결했습니다. 터미널에서 Claude Code를 한 번 쓰면 숫자가 나타납니다" : p.state === "theirs" ? "Claude Code에 다른 상태 표시줄이 있어 숫자를 받을 수 없습니다" : p.state === "use" ? "Codex를 쓰면 숫자가 나타납니다" : "");
+  const win = navigator.userAgent.includes("Windows");
+  let feedback = $state("");
+  const probe = () => act(async () => { feedback = "확인 중…"; feedback = await call("spend.probe", {}); await load(); });
+  const codexProbe = (codex: "install" | "retry") => act(async () => {
+    await call("spend.probe", { codex });
+    await load();
+  });
+  const words = (p: Plan) => win && p.id === "claude" && (p.state === "wait" || p.state === "connect" || p.state === "theirs") ? feedback : (p.state === "connect" ? (p.hint ? "Claude 사용량을 보려면 연결하세요" : "새 숫자를 받으려면 다시 연결하세요") : p.state === "wait" ? "Claude Code에서 한 번 대화하세요" : p.state === "theirs" ? "Claude Code에 다른 상태 표시줄이 있어 숫자를 받을 수 없습니다" : p.state === "use" ? "Codex를 쓰면 숫자가 나타납니다" : "");
   /** An older connection that cannot tell the numbers is made anew by the same press. */
   const connect = () => act(async () => { await call("agent.connect", { connected: true }); await load(); });
   /** The light of a card stands where its five hours are. */
@@ -45,21 +54,32 @@
 
 {#if s && !s.prefs.on}
   <section class="card" aria-label="AI 사용량" {@attach light("violet")}>
-    <b>AI 사용량</b><p>이 컴퓨터의 기록에서 한도와 토큰 수만 읽습니다</p>
+    <b>AI 사용량</b><p>{win ? "기록에서 한도와 토큰 수를 읽고, 기록이 없거나 오래되면 Codex에 한도를 묻습니다." : "이 컴퓨터의 기록에서 한도와 토큰 수만 읽습니다"}</p>
     <button class="btn strong" type="button" aria-label="AI 사용량 보기" onclick={() => set({ on: true })}>보기</button>
   </section>
 {:else if s}
   <section class="spend" aria-label="AI 사용량">
-    {#each s.plans as p (p.id)}
+    {#each plans as p (p.id)}
       <div class="card" role="group" aria-label={p.name} {@attach light(() => glow(p))}>
         <div class="line"><b class="grow">{p.name}</b>{#if p.age}<small>{p.age}</small>{/if}</div>
         {#each p.windows.filter((w) => w !== null) as w (w.name)}
           <div class="window"><span>{w.name} <strong>{Math.round(w.used)}%</strong></span><small>{w.reset}</small>
             <i role="meter" aria-label={`${p.name} ${w.name} 사용량`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(w.used)} aria-valuetext={`${Math.round(w.used)}% ${w.reset}`}><b style:width={`${w.used}%`}></b></i></div>
         {/each}
-        {#if words(p)}<p role="status">{words(p)}</p>{/if}
+        {#if win && p.id === "codex"}
+          {#if p.hint}<p role="status">{p.hint}</p>{/if}
+          {#if p.action === "install"}
+            <button class="btn strong" type="button" onclick={() => codexProbe("install")}>Codex 공식 설치 안내</button>
+          {:else if p.action === "retry"}
+            <button class="btn strong" type="button" onclick={() => codexProbe("retry")}>사용량 보기</button>
+          {/if}
+        {:else if words(p)}<p role="status">{words(p)}</p>{/if}
+        {#if win && p.id === "claude" && (p.state === "wait" || p.state === "connect" || p.state === "theirs")}
+          <button class="btn strong" type="button" onclick={probe}>사용량 보기</button> <small>사용량을 아주 조금 씁니다</small>
+        {:else}
         {#if p.state === "connect"}<button class="btn strong" type="button" aria-label="Claude 연결" onclick={connect}>연결</button>{/if}
         {#if p.state === "connect" || p.state === "wait"}<small>{p.state === "connect" ? "터미널의 Claude Code가 알려 주는 숫자입니다. " : ""}Claude 앱만 쓰면 나타나지 않을 수 있습니다</small>{/if}
+        {/if}
       </div>
     {/each}
     <details>
@@ -79,7 +99,7 @@
 {/if}
 {#if s?.prefs.on && full}
   <div class="group">
-    <Toggle name="사용량 보기" note="기록에서 한도와 토큰 수만 읽습니다" checked onchange={(on) => set({ on })} />
+    <Toggle name="사용량 보기" note={win ? "기록이 없거나 10분이 지나면 Codex에 한도를 묻습니다." : "기록에서 한도와 토큰 수만 읽습니다"} checked onchange={(on) => set({ on })} />
     <div class="row"><span class="grow">화면에 표시할 위치</span><div class="seg" role="radiogroup" aria-label="화면에 표시할 위치">{#each [["left", "왼쪽"], ["right", "오른쪽"]] as const as [edge, text] (edge)}<button type="button" role="radio" aria-checked={s.prefs.edge === edge} onclick={() => set({ edge })}>{text}</button>{/each}</div></div>
     <div class="row"><span class="grow">높이<span class="why">화면에서 끌어 옮길 수도 있습니다.</span></span><div class="seg" role="radiogroup" aria-label="높이">{#each HEIGHTS as [height, text] (height)}<button type="button" role="radio" aria-checked={Math.abs(s.prefs.height - height) < 0.05} onclick={() => set({ height })}>{text}</button>{/each}</div></div>
     <label class="row"><span class="grow">하루 예산</span><select class="btn" value={budget} onchange={(e) => set({ budget: Number(e.currentTarget.value) })}>{#each s.budgets as b (b)}<option value={String(b)}>{b ? `$${b}` : "없음"}</option>{/each}</select></label>

@@ -13,8 +13,27 @@ mod windows;
 pub use adapter::WinAdapter;
 #[cfg(windows)]
 pub use vault::CredentialVault;
+pub use windows::raise as raise_window;
 #[cfg(windows)]
 pub mod air;
+
+#[cfg(windows)]
+pub fn launch_update(path: &std::path::Path) -> ol_core::AppResult<()> {
+    use ::windows::core::{w, HSTRING, PCWSTR};
+    use ::windows::Win32::UI::Shell::ShellExecuteW;
+    use ::windows::Win32::UI::WindowsAndMessaging::SW_SHOW;
+    let exe = HSTRING::from(path);
+    let args = HSTRING::from(format!("/P /UPDATE /R /CHAKPID={}", std::process::id()));
+    // SAFETY: the file name and parameters live through the elevation prompt.
+    let result =
+        unsafe { ShellExecuteW(None, w!("runas"), PCWSTR(exe.as_ptr()), PCWSTR(args.as_ptr()), None, SW_SHOW) };
+    if result.0 as isize <= 32 {
+        return Err(ol_core::AppError::invalid(
+            "관리자 확인을 취소했거나 설치 파일을 열지 못했습니다. 지금 버전을 계속 사용합니다.",
+        ));
+    }
+    Ok(())
+}
 #[cfg(windows)]
 pub mod backdrop;
 #[cfg(windows)]

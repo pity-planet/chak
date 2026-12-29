@@ -127,6 +127,7 @@ struct Air {
 const ALWAYS: &str = "airdrop.always";
 static AUTO: AtomicBool = AtomicBool::new(false);
 static VISIBLE: AtomicBool = AtomicBool::new(true);
+pub static RADIO: std::sync::RwLock<()> = std::sync::RwLock::new(());
 static AIR: Mutex<Option<Air>> = Mutex::new(None);
 fn air_is_on() -> bool {
     held(&AIR).as_ref().is_some_and(|a| a.now == "on" && a.visible && !a.ends)
@@ -137,6 +138,33 @@ pub fn release() {
         a.now = "ending";
     }
 }
+fn returned(state: &str) -> bool {
+    matches!(state, "off" | "failed: net" | "failed: missing firmware" | "failed: unsupported card")
+}
+
+pub fn restore_for_update() -> AppResult<()> {
+    let borrowed = held(&AIR).is_some();
+    if borrowed {
+        release();
+    } else if !helper::keep() {
+        let state = helper::state();
+        if helper::ready() && !state.is_empty() && !returned(&state) {
+            return Err(AppError::invalid("에어드롭 도우미가 Wi-Fi를 돌려줬는지 먼저 확인하세요."));
+        }
+        return Ok(());
+    } else {
+        helper::end();
+    }
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(90) {
+        if held(&AIR).is_none() && returned(&helper::state()) && helper::wifi_connected() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    Err(AppError::invalid("Wi-Fi 복원을 확인하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 업데이트하세요."))
+}
+
 fn view(a: &App) -> Value {
     let ready = helper::ready();
     let air = held(&AIR);
@@ -177,6 +205,7 @@ fn resume(air: Option<&mut Air>, automatic: bool) -> AppResult<bool> {
 fn fly(app: &AppHandle, automatic: bool) -> AppResult<()> {
     let previous;
     {
+        let _permit = RADIO.try_read().map_err(|_| AppError::invalid("Chak 업데이트 중입니다."))?;
         let mut air = held(&AIR);
         if resume(air.as_mut(), automatic)? {
             return Ok(());
@@ -220,12 +249,19 @@ fn fly(app: &AppHandle, automatic: bool) -> AppResult<()> {
             }
             std::thread::sleep(Duration::from_millis(300));
         };
-        if state != "off" && state != "failed: net" {
+        if !returned(&state) {
             let _ = helper::rescue();
         }
         held(&AIR).take();
         told(&app);
-        if state == "failed: net" {
+        if state == "failed: missing firmware" || state == "failed: unsupported card" {
+            let why = if state.ends_with("firmware") {
+                "카드 펌웨어가 없습니다"
+            } else {
+                "지원하지 않는 Wi-Fi 카드입니다"
+            };
+            say(&app, why.into(), "기기 함께 쓰기나 케이블로 보내세요".into(), Vec::new(), 6.0);
+        } else if state == "failed: net" {
             say(
                 &app,
                 "이 Wi-Fi 연결을 유지할 수 없었습니다".into(),
@@ -396,7 +432,7 @@ fn maintain(app: &AppHandle) {
     let mut stable = Instant::now();
     loop {
         std::thread::sleep(Duration::from_secs(3));
-        if !AUTO.load(Ordering::SeqCst) {
+        if !AUTO.load(Ordering::SeqCst) || RADIO.try_read().is_err() {
             tries = 0;
             continue;
         }
@@ -523,6 +559,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
     r.register(write("airdrop.setup"), move |_, args| {
         parse_args::<NoArgs>(args)?;
         let a = h.state::<Arc<App>>().inner().clone();
+        let _permit = RADIO.try_read().map_err(|_| AppError::invalid("Chak 업데이트 중입니다."))?;
         let exe = helper::parts().filter(|_| !a.demo);
         if held(&AIR).is_some() || helper::keep() {
             return Err(AppError::invalid("원래 Wi-Fi로 되돌린 뒤 도우미를 업데이트하세요."));
@@ -643,6 +680,15 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn update_waits_for_the_card() {
+        for state in ["", "on net", "taking", "returning", "failed: restore"] {
+            assert!(!returned(state));
+        }
+        assert!(returned("off"));
+        assert!(returned("failed: net"));
+    }
+
     #[test]
     fn reuse_the_card_even_in_standby() {
         assert!(!resume(None, false).unwrap());

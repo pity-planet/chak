@@ -404,8 +404,8 @@
               {#if phone}
                 <div class="row">
                   <Pix name="phone" size={20} />
-                  <span class="grow"><b>아이폰</b><small>{phone === "ready" ? "화면을 옆에 띄우고 조작합니다" : "처음 한 번 짝을 지으면 여기서 바로 엽니다"}</small></span>
-                  <button class="btn strong" type="button" onclick={() => (phone === "ready" ? act(async () => { await call("over.tool", { what: "phone" }); await leave(); }) : openSettings("iphone"))}>{phone === "ready" ? "연결" : "짝짓기"}</button>
+                  <span class="grow"><b>아이폰</b><small>{phone === "ready" ? "화면을 옆에 띄우고 조작합니다" : "처음 한 번 페어링하면 여기서 바로 엽니다"}</small></span>
+                  <button class="btn strong" type="button" onclick={() => (phone === "ready" ? act(async () => { await call("over.tool", { what: "phone" }); await leave(); }) : openSettings("iphone"))}>{phone === "ready" ? "연결" : "페어링"}</button>
                 </div>
               {/if}
             </section>

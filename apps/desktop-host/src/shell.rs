@@ -170,7 +170,11 @@ mod fall {
         if crate::slide::looks_only() {
             return overlay::show(w.hwnd().map_err(ui)?.0 as isize);
         }
-        let front = || w.show().and_then(|()| w.unminimize()).and_then(|()| w.set_focus()).map_err(ui);
+        let front = || {
+            w.show().and_then(|()| w.unminimize()).map_err(ui)?;
+            ol_platform_windows::raise_window(w.hwnd().map_err(ui)?.0 as isize);
+            w.set_focus().map_err(ui)
+        };
         let there = w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false);
         let Some(way) = way(app, w).filter(|_| !there && !crate::slide::reduce_motion(app)) else { return front() };
         // Opened once more while it falls: it is on its way already.
@@ -323,7 +327,7 @@ impl Tray {
 
 /// What the menu opens at once: its id and name there, the command and its arguments.
 const OPENS: [(&str, &str, &str, &str); 5] = [
-    ("panel", "옆 패널", "slide.toggle", "{}"),
+    ("panel", "옆 패널", "slide.toggle", r#"{"page":"windows"}"#),
     ("search", "검색", "palette.toggle", "{}"),
     ("dial", "다이얼", "quick.toggle", r#"{"page":"dial"}"#),
     ("files", "파일 변환", "drop.toggle", "{}"),

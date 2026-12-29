@@ -57,6 +57,8 @@ pub const PAGES: &[&str] = &[
 
 /// Setting key and its allowed values; the first one is the default.
 const SETTINGS: &[(&str, &[&str])] = &[
+    #[cfg(windows)]
+    ("autoUpdate", &["1", "0"]),
     ("theme", &["dark", "light", "system"]),
     ("motion", &["system", "reduced"]),
     ("contrast", &["system", "high"]),
@@ -474,6 +476,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
         crate::iphone::register(&mut r, handle);
         crate::pad::register(&mut r, handle);
         crate::near::register(&mut r, handle);
+        crate::update_win::register(&mut r, handle);
         crate::airdrop::register(&mut r, handle);
         crate::airdrop::begin(handle);
         crate::edges::register(&mut r, app);
@@ -591,6 +594,16 @@ mod tests {
         let mut all: Vec<_> = WINDOWS.iter().filter(|(_, c)| c.contains(command)).map(|(w, _)| *w).collect();
         all.sort_unstable();
         all
+    }
+
+    #[test]
+    fn usage_probe_is_limited_to_usage_surfaces() {
+        assert_eq!(who("spend.probe"), ["main", "meter", "slide"]);
+    }
+    #[test]
+    fn updates_are_only_offered_in_settings() {
+        assert_eq!(who("update.check"), ["main"]);
+        assert_eq!(who("update.install"), ["main"]);
     }
 
     #[test]

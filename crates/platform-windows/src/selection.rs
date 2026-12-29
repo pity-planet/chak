@@ -9,6 +9,45 @@ use windows::{
     },
 };
 
+/// Walk the z order once, before the picker creates any windows.
+pub(crate) fn capture_windows() -> Vec<(isize, ol_core::window::Rect)> {
+    use windows::core::BOOL;
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    extern "system" fn visit(h: HWND, data: LPARAM) -> BOOL {
+        // SAFETY: EnumWindows is synchronous. Only copy the handle and DWM bounds.
+        unsafe {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let mut cloak = 0u32;
+            let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+            if pid == std::process::id()
+                || !IsWindowVisible(h).as_bool()
+                || IsIconic(h).as_bool()
+                || desktop(h)
+                || ex & WS_EX_TRANSPARENT.0 != 0
+                || DwmGetWindowAttribute(h, DWMWA_CLOAKED, (&raw mut cloak).cast(), 4).is_err()
+                || cloak != 0
+            {
+                return BOOL(1);
+            }
+            let mut name = [0; 64];
+            GetClassNameW(h, &mut name);
+            if matches!(crate::displays::wide(&name).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+                return BOOL(1);
+            }
+            if let Some((_, r)) = crate::windows::frames(h) {
+                let found = &mut *(data.0 as *mut Vec<(isize, ol_core::window::Rect)>);
+                found.push((h.0 as isize, r));
+            }
+        }
+        BOOL(1)
+    }
+    let mut found = Vec::new();
+    // SAFETY: vector is uniquely borrowed during enumeration.
+    let _ = unsafe { EnumWindows(Some(visit), LPARAM((&raw mut found) as isize)) };
+    found
+}
+
 pub fn explorer(h: HWND) -> bool {
     let mut name = [0; 64];
     // SAFETY: class buffer length is provided by the slice.

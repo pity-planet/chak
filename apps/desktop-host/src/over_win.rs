@@ -224,6 +224,9 @@ fn bring_in(app: &AppHandle, slot: u32, keyboard: bool) -> AppResult<()> {
     let p = app.state::<Slide>().prefs();
     let d = slide::display_in_use(app)?;
     let service = app.state::<WindowService>();
+    if mirror::is(&i.window) {
+        mirror::set_size(crate::iphone::on_display(app, &d.id)?);
+    }
     let wanted = seat_of(&i, &p, &d);
     if mirror::is(&i.window) {
         mirror::ask(mirror::Ask::Card);
@@ -419,6 +422,9 @@ fn refit(app: &AppHandle, slot: u32) -> AppResult<()> {
     }
     let i = o.item(slot)?;
     let (p, d) = (app.state::<Slide>().prefs(), slide::display_in_use(app)?);
+    if mirror::is(&i.window) {
+        mirror::set_size(crate::iphone::on_display(app, &d.id)?);
+    }
     let home = o.app.platform.place_window(&i.window, seat_of(&i, &p, &d))?;
     let many = o.state().items.len() > 1;
     let mut at = Ok(home);

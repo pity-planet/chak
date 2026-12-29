@@ -139,10 +139,11 @@ impl Default for Prefs {
             width: 384.0,
             mode: Mode::Docked,
             pinned: false,
-            edge_trigger: false,
+            // On Windows the edges are there from the start; the Mac asks for a permission first.
+            edge_trigger: cfg!(windows),
             over_fullscreen: true,
             desktop_keys: false,
-            corner_dial: false,
+            corner_dial: cfg!(windows),
             edge_opens_slider: false,
             read_selection: false,
             monitor: Monitor::Pointer,
@@ -1326,10 +1327,20 @@ mod tests {
     fn stored_preferences_are_made_safe() {
         let p: Prefs = serde_json::from_str(r#"{"width": 9000, "edge": "left"}"#).unwrap();
         let p = p.cleaned();
-        assert_eq!((p.width, p.edge, p.pinned, p.edge_trigger), (640.0, Edge::Left, false, false));
+        assert_eq!((p.width, p.edge, p.pinned, p.edge_trigger), (640.0, Edge::Left, false, cfg!(windows)));
         let held = |text: &str| serde_json::from_str::<Prefs>(text).unwrap().cleaned().dial_holds;
         assert_eq!(held(r#"{"dialHolds":["timer","volume","timer"]}"#), [DialJob::Timer, DialJob::Volume]);
         assert_eq!(held(r#"{"dialHolds":[]}"#), Prefs::default().dial_holds);
+    }
+
+    #[test]
+    fn the_edges_listen_from_the_start_on_windows_unless_turned_off() {
+        let on = |text: &str| {
+            let p = serde_json::from_str::<Prefs>(text).unwrap();
+            (p.edge_trigger, p.corner_dial, p.edge_opens_slider)
+        };
+        assert_eq!(on("{}"), (cfg!(windows), cfg!(windows), false));
+        assert_eq!(on(r#"{"edgeTrigger": false, "cornerDial": false}"#), (false, false, false));
     }
 
     #[test]

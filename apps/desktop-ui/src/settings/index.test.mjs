@@ -89,6 +89,11 @@ describe("the search", () => {
     expect(find("  ")).toEqual([]);
     expect(find("없는말없는말")).toEqual([]);
   });
+  it("offers updates only on Windows", () => {
+    expect(names("업데이트", true)).toEqual([]);
+    expect(names("업데이트", false)).toContain("일반 > 업데이트 확인");
+    expect(names("자동 업데이트", false)).toContain("일반 > 하루에 한 번 자동으로 확인");
+  });
   it("leaves out on Windows what is only on the Mac", () => {
     expect(names("메뉴 막대")).toContain("메뉴 막대");
     expect(names("메뉴 막대", false).join()).not.toContain("메뉴 막대");

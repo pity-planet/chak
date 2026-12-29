@@ -17,11 +17,34 @@ use windows::{
 fn manager() -> Result<Manager> {
     Ok(Manager::RequestAsync()?.join()?)
 }
+/// The desktop app and the one from the store both have the name in their id.
+fn is_spotify(app: &str) -> bool {
+    app.to_ascii_lowercase().contains("spotify")
+}
+/// Which of the sessions counts: Spotify, so that a video in the browser does not take the place of the music, unless
+/// only another one plays. Each is given as its app and whether it plays; `current` is the one Windows holds up.
+fn preferred(all: &[(String, bool)], current: Option<usize>) -> Option<usize> {
+    let spotify = all.iter().position(|(app, _)| is_spotify(app));
+    let plays = |i: &usize| all[*i].1;
+    spotify.filter(plays).or_else(|| current.filter(plays)).or(spotify).or(current)
+}
+fn pick(m: &Manager) -> Result<Session> {
+    let all: Vec<Session> = m.GetSessions()?.into_iter().collect();
+    let app = |s: &Session| s.SourceAppUserModelId().map(|a| a.to_string_lossy()).unwrap_or_default();
+    let plays = |s: &Session| s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|p| p == Status::Playing);
+    let held = m.GetCurrentSession().ok();
+    let named: Vec<_> = all.iter().map(|s| (app(s), plays(s))).collect();
+    let current = held.as_ref().and_then(|h| named.iter().position(|(a, _)| *a == app(h)));
+    preferred(&named, current)
+        .map(|i| all[i].clone())
+        .or(held)
+        .ok_or_else(|| AppError::new(ErrorCode::NotFound, "재생 중인 음악이 없습니다.").into())
+}
 fn session(id: PlayerId) -> Result<Session> {
     if id != PlayerId::System {
         return Err(AppError::unsupported("Windows에서는 이 음악 앱을 따로 연결할 수 없습니다.").into());
     }
-    Ok(manager()?.GetCurrentSession().map_err(|_| AppError::new(ErrorCode::NotFound, "재생 중인 음악이 없습니다."))?)
+    pick(&manager()?)
 }
 
 fn track(s: &Session) -> Result<Track> {
@@ -72,7 +95,7 @@ macro_rules! subscribe {
 }
 
 fn bind(m: &Manager, tx: &Sender<Event>) -> Result<Option<(Session, [Subscription; 3])>> {
-    let Ok(s) = m.GetCurrentSession() else { return Ok(None) };
+    let Ok(s) = pick(m) else { return Ok(None) };
     let tokens = [
         subscribe!(s, PlaybackInfoChanged, RemovePlaybackInfoChanged, tx, Event::Update),
         subscribe!(s, MediaPropertiesChanged, RemoveMediaPropertiesChanged, tx, Event::Update),
@@ -102,7 +125,7 @@ impl Players for WinPlayers {
         let status = run(|| Ok(manager()?.GetCurrentSession().is_ok()));
         vec![PlayerInfo {
             id: PlayerId::System,
-            name: "Windows",
+            name: "Spotify와 다른 음악 앱",
             installed: status.is_ok(),
             running: matches!(status, Ok(true)),
         }]
@@ -120,8 +143,9 @@ impl Players for WinPlayers {
                     let manager = manager()?;
                     let changes =
                         subscribe!(manager, CurrentSessionChanged, RemoveCurrentSessionChanged, tx, Event::Switch);
+                    let others = subscribe!(manager, SessionsChanged, RemoveSessionsChanged, tx, Event::Switch);
                     let current = bind(&manager, &tx)?;
-                    Ok((apt, manager, changes, current))
+                    Ok((apt, manager, [changes, others], current))
                 };
                 let (_apt, manager, _changes, mut current) = match setup() {
                     Ok(value) => value,
@@ -137,7 +161,13 @@ impl Players for WinPlayers {
                     match event {
                         Event::Stop => break,
                         Event::Switch => current = bind(&manager, &tx).ok().flatten(),
-                        Event::Update => {}
+                        // Another one may count now that this one stopped.
+                        Event::Update => {
+                            let app = |s: &Session| s.SourceAppUserModelId().ok();
+                            if pick(&manager).ok().as_ref().map(app) != current.as_ref().map(|(s, _)| app(s)) {
+                                current = bind(&manager, &tx).ok().flatten();
+                            }
+                        }
                     }
                     let value = current.as_ref().and_then(|(s, _)| track(s).ok()).unwrap_or_default();
                     listener(PlayerId::System, value);
@@ -175,6 +205,26 @@ impl Players for WinPlayers {
             Ok(())
         })
     }
+    /// With nothing there to go on with, Spotify is opened behind everything else and begins.
+    fn start(&self, id: PlayerId, _last: &Wanted) -> AppResult<()> {
+        if self.now(id).is_ok() {
+            return self.control(id, PlayerAction::PlayPause);
+        }
+        let app = crate::apps::list()?.into_iter().find(|a| is_spotify(&a.id)).ok_or_else(|| {
+            AppError::new(ErrorCode::NotFound, "재생 중인 음악이 없습니다. 윈도우에서는 Spotify를 추천합니다.")
+        })?;
+        crate::apps::launch(&app.id, true)?;
+        run(|| {
+            for _ in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                let Ok(s) = pick(&manager()?) else { continue };
+                if s.TryPlayAsync()?.join()? {
+                    return Ok(());
+                }
+            }
+            Err(AppError::new(ErrorCode::Timeout, "Spotify를 열었습니다. Spotify에서 곡을 한 번 재생하세요.").into())
+        })
+    }
     fn artwork(&self, id: PlayerId) -> AppResult<Option<Vec<u8>>> {
         run(|| {
             let props = session(id)?.TryGetMediaPropertiesAsync()?.join()?;
@@ -192,5 +242,20 @@ impl Players for WinPlayers {
             reader.ReadBytes(&mut bytes)?;
             Ok(Some(bytes))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn spotify_comes_first_unless_only_another_one_plays() {
+        let all =
+            |spotify, video| [("Chrome".to_owned(), video), ("SpotifyAB.SpotifyMusic_x!Spotify".to_owned(), spotify)];
+        assert_eq!(preferred(&all(true, true), Some(0)), Some(1));
+        assert_eq!(preferred(&all(false, true), Some(0)), Some(0));
+        assert_eq!(preferred(&all(false, false), Some(0)), Some(1));
+        assert_eq!(preferred(&all(false, false)[..1], Some(0)), Some(0));
+        assert_eq!(preferred(&[], None), None);
     }
 }

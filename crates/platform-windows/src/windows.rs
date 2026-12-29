@@ -378,6 +378,20 @@ pub fn to_front(h: HWND) -> bool {
     }
 }
 
+/// Puts a window of ours above all others and gives it the keyboard. Windows refuses the second to an app that was not
+/// used just now, and the window would stay behind; going above for a moment it refuses to no one.
+pub fn raise(h: isize) {
+    use ::windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    };
+    let h = HWND(h as *mut _);
+    for place in [HWND_TOPMOST, HWND_NOTOPMOST] {
+        // SAFETY: the system checks the window; neither its place on the screen nor its size changes.
+        let _ = unsafe { SetWindowPos(h, Some(place), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW) };
+    }
+    to_front(h);
+}
+
 pub fn activate(id: &str) -> AppResult<()> {
     let h = lookup(id)?.0;
     show(h, id, false, false)?;

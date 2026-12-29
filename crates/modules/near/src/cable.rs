@@ -35,7 +35,7 @@ fn text(v: Option<plist::Value>) -> String {
 pub fn once(keys: &mut Keys, name: &str, time: Duration, step: impl Fn(Step)) -> AppResult<Phone> {
     let no = |e: String| {
         eprintln!("near: cable: {e}");
-        AppError::new(ErrorCode::Internal, "케이블로 아이폰과 짝을 짓지 못했습니다. 케이블을 뺐다가 다시 꽂으세요.")
+        AppError::new(ErrorCode::Internal, "케이블로 아이폰을 페어링하지 못했습니다. 케이블을 뺐다가 다시 꽂으세요.")
     };
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)

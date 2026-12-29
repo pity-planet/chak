@@ -64,6 +64,8 @@ pub enum News {
     Learnt(Option<Reach>),
     /// Whether the phone came after that way was gone.
     Reached(bool),
+    VideoFailed,
+    ImageFailed,
     Carried(Heard),
     /// It did not go: the phone did not open the page, or nothing was copied.
     NotCarried,

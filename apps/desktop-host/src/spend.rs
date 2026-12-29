@@ -34,7 +34,7 @@ struct Prefs {
 }
 impl Default for Prefs {
     fn default() -> Self {
-        Self { on: false, edge: Edge::Right, height: 0.5, period: 0, show: 0, budget: 0.0 }
+        Self { on: cfg!(windows), edge: Edge::Right, height: 0.5, period: 0, show: 0, budget: 0.0 }
     }
 }
 impl Prefs {
@@ -46,6 +46,10 @@ impl Prefs {
 #[derive(Default)]
 pub struct Spend {
     book: Mutex<Book>,
+    #[cfg(windows)]
+    codex: Mutex<Codex>,
+    #[cfg(windows)]
+    watching: std::sync::atomic::AtomicBool,
 }
 
 fn load(app: &App) -> Prefs {
@@ -135,6 +139,9 @@ struct Plan {
     /// The same for the page, which has a button for it. A connection that is missing is told even while there still
     /// are figures of before: there will be no new ones.
     state: Option<&'static str>,
+    #[cfg(windows)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    action: Option<&'static str>,
 }
 /// What it takes to get figures.
 struct Need {
@@ -161,6 +168,8 @@ fn plan(id: &'static str, s: [Option<Standing>; 2], need: Need, now: i64, offset
         age: s.iter().flatten().filter_map(|s| s.age).max().map(since),
         hint: none.then_some(need.hint),
         state: (none || need.state == "connect").then_some(need.state),
+        #[cfg(windows)]
+        action: None,
         windows,
     }
 }
@@ -169,19 +178,113 @@ fn plan(id: &'static str, s: [Option<Standing>; 2], need: Need, now: i64, offset
 /// well: the narrow shape would break inside a word.
 fn claude_needs(line: StatusLine) -> Need {
     match line {
-        StatusLine::None => {
-            Need { state: "connect", hint: "Claude 사용량을 보려면\n설정에서 연결하세요" }
-        }
-        StatusLine::Ours => {
-            Need { state: "wait", hint: "터미널에서 Claude Code를\n한 번 쓰면 나타납니다" }
-        }
+        StatusLine::None => Need {
+            state: "connect",
+            hint: if cfg!(windows) { "사용량을 아주 조금 씁니다" } else { "설정에서 연결하세요" },
+        },
+        StatusLine::Ours => Need {
+            state: "wait",
+            hint: if cfg!(windows) {
+                "사용량을 아주 조금 씁니다"
+            } else {
+                "Claude Code에서 한 번 대화하세요"
+            },
+        },
         StatusLine::Theirs => Need {
             state: "theirs",
             hint: "Claude Code에 다른 상태 표시줄이 있어\n숫자를 받을 수 없습니다",
         },
     }
 }
+#[cfg(any(not(windows), test))]
 const CODEX_NEEDS: Need = Need { state: "use", hint: "Codex를 쓰면 나타납니다" };
+
+#[cfg(windows)]
+#[derive(Default)]
+struct Codex {
+    limits: Limits,
+    attempted: Option<std::time::Instant>,
+    busy: bool,
+    failure: Option<crate::codex_win::Failure>,
+}
+
+#[cfg(windows)]
+fn visible(app: &AppHandle) -> bool {
+    let state = app.state::<Arc<App>>();
+    !state.demo
+        && active(load(&state).on, state.is_enabled(ModuleId::Agent), state.is_paused())
+        && ["meter", "main", "slide"].iter().any(|label| {
+            app.get_webview_window(label)
+                .is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true))
+        })
+}
+
+#[cfg(windows)]
+fn codex_plan(app: &AppHandle, records: Limits, now: i64, offset: i32, retry: bool) -> Plan {
+    use crate::codex_win::Failure;
+    let spend = app.state::<Spend>();
+    let shown = visible(app);
+    let mut cache = spend.codex.lock().unwrap_or_else(PoisonError::into_inner);
+    let limits = records.newest(cache.limits);
+    let stale = stale_codex(limits, now);
+    let due = cache.attempted.is_none_or(|t| t.elapsed().as_secs() >= 600);
+    if shown && !cache.busy && stale && (due || retry) {
+        cache.busy = true;
+        cache.attempted = Some(std::time::Instant::now());
+        let h = app.clone();
+        std::thread::spawn(move || {
+            let result = if visible(&h) { crate::codex_win::read() } else { Err(Failure::Retry) };
+            let spend = h.state::<Spend>();
+            let mut cache = spend.codex.lock().unwrap_or_else(PoisonError::into_inner);
+            cache.busy = false;
+            let state = h.state::<Arc<App>>();
+            if !active(load(&state).on, state.is_enabled(ModuleId::Agent), state.is_paused()) {
+                return;
+            }
+            cache.failure = result.err();
+            if let Ok(news) = result {
+                cache.limits = news;
+            }
+            drop(cache);
+            shape::paint(&h);
+            state.bus.publish("spend.changed", None, json!({}));
+        });
+    }
+    let hint = if cache.busy {
+        "사용량 확인 중…"
+    } else {
+        match cache.failure {
+            Some(Failure::Missing) => "Codex가 없습니다. 공식 설치 안내를 확인하세요.",
+            Some(Failure::Login) => "Codex에 로그인",
+            Some(Failure::Retry) => "사용량을 확인하지 못했습니다. 설정에서 사용량 보기를 누르세요.",
+            None => "사용량 확인 대기 중",
+        }
+    };
+    let mut result = plan("codex", limits.standing(now, None), Need { state: "use", hint }, now, offset);
+    if stale && (cache.busy || cache.failure.is_some()) {
+        result.hint = Some(hint);
+        result.state = Some("use");
+        if !cache.busy {
+            result.action = Some(if cache.failure == Some(Failure::Missing) { "install" } else { "retry" });
+        }
+    }
+    result
+}
+
+#[cfg(windows)]
+fn stale_codex(limits: Limits, now: i64) -> bool {
+    [limits.five, limits.week].into_iter().flatten().all(|w| w.at < now - 600)
+}
+
+#[cfg(windows)]
+#[test]
+fn spend_codex_freshness() {
+    let mut limits = Limits::default();
+    assert!(stale_codex(limits, 1000));
+    limits.week = Some(ol_spend::limits::Window { used: 22.0, resets_at: Some(2000), at: 400 });
+    assert!(!stale_codex(limits, 1000));
+    assert!(stale_codex(limits, 1001));
+}
 
 /// Figures from the status line of Claude Code. Kept only while the display is on.
 #[cfg(any(windows, unix))]
@@ -221,12 +324,15 @@ fn count_up(app: &AppHandle, p: &Prefs) -> AppResult<(Vec<Plan>, Vec<Line>)> {
     let mut book = spend.book.lock().unwrap_or_else(PoisonError::into_inner);
     book.refresh(&roots, now, &|| state.is_paused());
     let claude = told(&state).newest(book.claude_refused()).standing(now, book.claude_used_at());
-    let codex = book.codex_limits().standing(now, None);
-    let plans = vec![
-        plan("codex", codex, CODEX_NEEDS, now, offset),
-        plan("claude", claude, claude_needs(crate::progress::status_line(app)), now, offset),
-    ];
-    Ok((plans, lines(book.report(p.days(), now, offset), p)))
+    let records = book.codex_limits();
+    let report = book.report(p.days(), now, offset);
+    drop(book);
+    #[cfg(windows)]
+    let codex = codex_plan(app, records, now, offset, false);
+    #[cfg(not(windows))]
+    let codex = plan("codex", records.standing(now, None), CODEX_NEEDS, now, offset);
+    let plans = vec![codex, plan("claude", claude, claude_needs(crate::progress::status_line(app)), now, offset)];
+    Ok((plans, lines(report, p)))
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -260,7 +366,9 @@ mod shape {
                         reset: w.reset.clone(),
                     })
                     .collect(),
-                note: p.age.clone().or(p.hint.map(Into::into)).unwrap_or_default(),
+                #[cfg(windows)]
+                probe: p.id == "claude" && matches!(p.state, Some("wait" | "connect" | "theirs")),
+                note: p.hint.map(Into::into).or_else(|| p.age.clone()).unwrap_or_default(),
                 color: if p.id == "claude" { WARM[0] } else { COOL[1] },
             })
             .collect()
@@ -416,6 +524,8 @@ mod shape {
         let h = app.clone();
         let lit = crate::slide::coloured(app);
         on_main(move |m| meter::show(m, area, at, reduce, lit, Arc::new(move |e| on_event(&h, e))))?;
+        #[cfg(windows)]
+        watch(app);
         paint(app);
         Ok(())
     }
@@ -461,9 +571,72 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
     }
 }
 
+#[cfg(windows)]
+mod probe;
+
+#[cfg(windows)]
+fn watch(app: &AppHandle) {
+    use std::sync::atomic::Ordering;
+    if app.state::<Spend>().watching.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let h = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        if !visible(&h) {
+            h.state::<Spend>().watching.store(false, Ordering::Release);
+            break;
+        }
+        let spend = h.state::<Spend>();
+        let due = spend
+            .codex
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .attempted
+            .is_none_or(|t| t.elapsed().as_secs() >= 600);
+        if due {
+            shape::paint(&h);
+        }
+    });
+}
 pub fn register(r: &mut Router, handle: &AppHandle) {
     let on = |s: CommandSpec| CommandSpec { module: Some(ModuleId::Agent), ..s };
     let h = handle.clone();
+    #[cfg(windows)]
+    {
+        let app = handle.clone();
+        r.register(on(write("spend.probe")), move |_, args| {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Probe {
+                #[serde(default)]
+                codex: CodexAction,
+            }
+            #[derive(Default, Deserialize)]
+            #[serde(rename_all = "lowercase")]
+            enum CodexAction {
+                #[default]
+                #[serde(skip)]
+                Claude,
+                Retry,
+                Install,
+            }
+            match parse_args::<Probe>(args)?.codex {
+                CodexAction::Claude => Ok(json!(probe::start(&app)?)),
+                CodexAction::Install => {
+                    app.state::<Arc<App>>().platform.open_url("https://developers.openai.com/codex/cli/")?;
+                    Ok(json!("Codex 공식 설치 안내를 열었습니다"))
+                }
+                CodexAction::Retry => {
+                    let now = crate::focus::unix();
+                    let records =
+                        app.state::<Spend>().book.lock().unwrap_or_else(PoisonError::into_inner).codex_limits();
+                    codex_plan(&app, records, now, 0, true);
+                    Ok(json!("확인 중…"))
+                }
+            }
+        });
+    }
     r.register(on(read("spend.get")), move |_, args| {
         parse_args::<NoArgs>(args)?;
         let p = load(&h.state::<Arc<App>>());
@@ -478,6 +651,13 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         let before = load(&state);
         let p = change(&state, |p| *p = wanted)?;
         if !p.on {
+            #[cfg(windows)]
+            {
+                let spend = h.state::<Spend>();
+                let mut cache = spend.codex.lock().unwrap_or_else(PoisonError::into_inner);
+                cache.limits = Limits::default();
+                cache.failure = None;
+            }
             state.store().set_setting(CLAUDE, "")?;
         }
         if (before.on, before.edge, before.height) != (p.on, p.edge, p.height) {
@@ -533,7 +713,7 @@ mod tests {
         assert_eq!((set[0].share, set[1].share), (1.2, 0.25));
         // Seven days have seven budgets.
         assert!((lines(rows(), &Prefs { period: 1, ..p })[0].share - 6.0 / 35.0).abs() < 1e-9);
-        assert!(!Prefs::default().on);
+        assert_eq!(Prefs::default().on, cfg!(windows));
     }
     #[test]
     fn older_settings_still_load() {

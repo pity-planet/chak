@@ -115,7 +115,6 @@ pub fn live(
     let r = rt.block_on(async {
         let to = crate::link::find(keys, Duration::from_secs(10)).await.ok_or("the phone does not show itself")?;
         let mut way = Way::ready(keys, to, dir).await?;
-        let mut screen = way.screen().await?;
         let (touch, touches) = unbounded_channel();
         let (board, boards) = unbounded_channel();
         let (hid, pad) = (way.service().await?, way.service().await?);
@@ -123,9 +122,34 @@ pub fn live(
         let apps: AppServiceClient<Stream> = way.service().await?;
         let (open, opens) = unbounded_channel();
         let (found, news) = std::sync::mpsc::channel();
-        let works = [tokio::spawn(hands(hid, pad, touches)), tokio::spawn(copies(copy, boards, found))];
+        let form = look(&mut way).await;
+        if !got(Got::Open(way.model(), to.ip(), form)) {
+            return Ok(());
+        }
+        let pairing = uuid::Uuid::parse_str(&keys.file().identifier).map_err(|_| "invalid pairing identifier")?;
+        let pending = dir.join(format!("{pairing}.stream"));
+        // stopAll can affect other viewers. Only retry for an interrupted session of this pairing.
+        // Use a separate control stream: a late reply must not be mistaken for the start reply.
+        if pending.is_file() {
+            if let Ok(Ok(mut client)) = tokio::time::timeout(Duration::from_millis(400), way.service()).await {
+                if crate::link::stop_display(&mut client).await {
+                    let _ = std::fs::remove_file(&pending);
+                }
+            }
+        }
+        if from.is_closed() {
+            return Ok(());
+        }
+        let mut screen = way.screen().await?;
+        if std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&pending, [])).is_err() {
+            eprintln!("near: could not mark active screen");
+        }
+        // Closing the input channel must not detach the keyboard before the display stops.
+        let keep = touch.clone();
+        let mut hands = tokio::spawn(hands(hid, pad, touches));
+        let copies = tokio::spawn(copies(copy, boards, found));
         let beside = tokio::spawn(launch(apps, opens));
-        let sort = tokio::spawn(async move {
+        let mut sort = tokio::spawn(async move {
             while let Some(g) = from.recv().await {
                 let to: &UnboundedSender<Give> = match g {
                     Give::Put(..) | Give::Take(_) => &board,
@@ -137,12 +161,12 @@ pub fn live(
                 }
             }
         });
-        let form = look(&mut way).await;
-        if !got(Got::Open(way.model(), to.ip(), form)) {
-            return Ok(());
-        }
         let end = loop {
-            match screen.next().await {
+            let next = tokio::select! {
+                _ = &mut sort => break Ok(()),
+                p = screen.next() => p,
+            };
+            match next {
                 Ok(p) => {
                     if !got(p.as_deref().map_or(Got::Quiet, Got::Picture)) {
                         break Ok(());
@@ -155,16 +179,29 @@ pub fn live(
                     break Ok(());
                 }
             }
-            if works[0].is_finished() {
+            if hands.is_finished() {
                 break Err("the hands are gone".into());
             }
         };
-        sort.abort();
+        if !sort.is_finished() {
+            sort.abort();
+            let _ = sort.await;
+        }
+        if screen.stop().await {
+            let _ = std::fs::remove_file(pending);
+        }
+        drop(screen);
+        drop(keep);
         beside.abort();
         // The keyboard is taken away again, so that the phone shows its own.
-        let [hands, copies] = works;
         copies.abort();
-        let _ = tokio::time::timeout(Duration::from_millis(600), hands).await;
+        if tokio::time::timeout(Duration::from_millis(500), &mut hands).await.is_err() {
+            hands.abort();
+            let _ = hands.await;
+        }
+        let _ = beside.await;
+        let _ = copies.await;
+        drop(way);
         end
     });
     rt.shutdown_timeout(Duration::from_millis(300));
@@ -205,6 +242,7 @@ async fn hands(
     mut pad: IndigoHidClient<Stream>,
     mut from: UnboundedReceiver<Give>,
 ) {
+    let mut fingers = Vec::new();
     let mut keyboard: Option<MainKeyboardService> = None;
     // What was held last, and since when.
     let (mut was, mut pressed) = ([0u8; 8], Instant::now());
@@ -215,6 +253,11 @@ async fn hands(
                 let all: Vec<_> = all
                     .iter()
                     .map(|f| TouchscreenContact { identity: f.id, touching: f.down, x: share(f.x), y: share(f.y) })
+                    .collect();
+                fingers = all
+                    .iter()
+                    .filter(|f| f.touching)
+                    .map(|f| TouchscreenContact { identity: f.identity, touching: false, x: f.x, y: f.y })
                     .collect();
                 hid.send_multitouch(&all, None).await.map_err(|e| format!("touch: {e:?}"))
             }
@@ -246,10 +289,16 @@ async fn hands(
         };
         if let Err(e) = r {
             eprintln!("near: {e}");
-            return;
+            break;
         }
     }
+    if !fingers.is_empty() {
+        let _ = hid.send_multitouch(&fingers, None).await;
+    }
     if let Some(mut k) = keyboard {
+        if was != [0; 8] {
+            let _ = hid.set_main_keyboard_usages(&mut k, Vec::<KeyboardUsage>::new()).await;
+        }
         let _ = hid.remove_main_keyboard(&mut k).await;
     }
 }

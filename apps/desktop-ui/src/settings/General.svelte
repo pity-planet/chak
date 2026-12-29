@@ -4,6 +4,7 @@
   import { call, subscribe, type Status } from "../lib/api";
   import Switch from "../lib/Switch.svelte";
   import type { Act } from "./index";
+  import Update from "./Update.svelte";
   import Toggle from "./Toggle.svelte";
   let { act }: { act: Act } = $props();
   let status = $state<Status | null>(null);
@@ -33,6 +34,7 @@
     <!-- The logo is used only as the file it is, never drawn again. -->
     <div class="row brand"><img src={logo} alt="yhk.wild" /><span class="grow"></span><b>.wildchak</b></div>
     <div class="row"><span class="grow">버전</span><span class="dim">{status.version}</span></div>
+    {#if status.os === "Windows" && !status.demo && !status.perf}<Update {act} />{/if}
     <div class="row"><span class="grow">라이선스</span><span class="dim">GPL-3.0</span></div>
     <div class="row"><span class="grow">저작권</span><span class="dim">© 2026 yhk.</span></div>
     <div class="row"><span class="grow">앱 종료</span><button class="btn" type="button" onclick={() => act(() => call("app.quit", {}))}>종료</button></div>

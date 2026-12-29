@@ -26,7 +26,8 @@
   });
   const set = (id: string, enabled: boolean) => act(() => call("modules.set", { id, enabled }));
   /** What may be switched on without a second thought: it changes no key and opens no way in from the network. */
-  const first = $derived(modules.length > 0 && !modules.some((m) => m.enabled));
+  const given = mac ? [] : ["window", "system", "agent"];
+  const first = $derived(modules.length > 0 && !modules.some((m) => m.enabled && !given.includes(m.id)));
   const all = () => act(async () => { for (const m of modules) if (m.built && m.id !== "keys" && m.id !== "remote") await call("modules.set", { id: m.id, enabled: true }); });
 </script>
 

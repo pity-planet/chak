@@ -17,6 +17,17 @@ mod wlan;
 fn main() {
     let what = std::env::args().nth(1).unwrap_or_default();
     let done = match what.as_str() {
+        "check" => {
+            let card = match card::Card::find() {
+                Ok(c) => c,
+                Err(e) if e == "unsupported card" => std::process::exit(20),
+                Err(_) => std::process::exit(22),
+            };
+            if std::env::current_exe().ok().and_then(|p| card.check(p.parent()?).ok()).is_none() {
+                std::process::exit(21);
+            }
+            std::process::exit(card.trial_code());
+        }
         "setup" => setup::setup(),
         "remove" => setup::remove(),
         "run" => card::run(),

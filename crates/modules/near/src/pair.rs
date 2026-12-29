@@ -48,7 +48,7 @@ pub struct Phone {
 fn failed(what: &str) -> impl FnOnce(String) -> AppError + '_ {
     move |e| {
         eprintln!("near: {what}: {e}");
-        AppError::new(ErrorCode::Internal, "아이폰과 짝을 짓지 못했습니다. 다시 하세요.")
+        AppError::new(ErrorCode::Internal, "아이폰을 페어링하지 못했습니다. 다시 하세요.")
     }
 }
 /// Waits so long for a phone whose person chooses this computer. `show` hears the six digits.

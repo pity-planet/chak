@@ -317,6 +317,28 @@ fn command(app: &AppHandle, mark: &str) -> AppResult<String> {
 }
 
 /// Whose status line Claude Code has, which is what tells how much of its plan is used.
+pub(crate) fn connect(app: &AppHandle, wanted: bool) -> AppResult<()> {
+    let file = settings_file(app)?;
+    let before = hooks::read(&file)?;
+    let after = if wanted {
+        hooks::with(before.clone(), &command(app, hooks::MARK)?, &command(app, hooks::LINE)?)?
+    } else {
+        hooks::without(before.clone())
+    };
+    if after != before {
+        hooks::write(&file, &after)?;
+    }
+    // The page says what is missing for the figures of Claude.
+    app.state::<Arc<App>>().bus.publish("spend.changed", None, json!({}));
+
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn usage_line(app: &AppHandle) -> AppResult<String> {
+    command(app, hooks::LINE)
+}
+
 pub fn status_line(app: &AppHandle) -> hooks::StatusLine {
     let settings = settings_file(app).and_then(|f| hooks::read(&f)).unwrap_or_default();
     working_line(&settings, &command(app, hooks::LINE).unwrap_or_default())
@@ -545,18 +567,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             connected: bool,
         }
         let wanted = parse_args::<Args>(args)?.connected;
-        let file = settings_file(&h)?;
-        let before = hooks::read(&file)?;
-        let after = if wanted {
-            hooks::with(before.clone(), &command(&h, hooks::MARK)?, &command(&h, hooks::LINE)?)?
-        } else {
-            hooks::without(before.clone())
-        };
-        if after != before {
-            hooks::write(&file, &after)?;
-        }
-        // The page says what is missing for the figures of Claude.
-        h.state::<Arc<App>>().bus.publish("spend.changed", None, json!({}));
+        connect(&h, wanted)?;
         agent_view(&h)
     });
     let h = handle.clone();

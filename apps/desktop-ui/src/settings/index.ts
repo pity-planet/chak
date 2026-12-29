@@ -41,10 +41,10 @@ export const GROUPS = [
     { id: "songs", name: "음악 보관함", pic: "recall", line: "날짜마다 들은 음악과 즐겨찾기를 모아 둡니다", module: "media", words: "들은 음악 기록 재생 내역 히스토리 일기 아카이브 즐겨찾기 좋아요 달력" },
   ]],
   ["조작", [
-    { id: "pad", name: "트랙패드", pic: "move", line: "트랙패드를 쓸어 앱을 열고 음량을 바꿉니다", module: "window", words: "제스처 손가락 쓸기 모서리 밀기 터치패드 알림 센터" },
-    { id: "edges", name: "화면 가장자리", pic: "beside", line: "마우스를 화면 끝으로 밀면 열립니다", module: "window", words: "모서리 핫코너 마우스 끝 가장자리 슬라이더 모든 화면" },
+    { id: "pad", name: "트랙패드", pic: "move", line: "트랙패드를 쓸어 앱을 열고 음량을 바꿉니다", module: "window", own: true, words: "제스처 손가락 쓸기 모서리 밀기 터치패드 알림 센터" },
+    { id: "edges", name: "화면 가장자리", pic: "beside", line: "마우스를 화면 끝으로 밀면 열립니다", module: "window", own: true, words: "모서리 핫코너 마우스 끝 가장자리 슬라이더 모든 화면" },
     { id: "dial", name: "다이얼", pic: "volume", line: "음량, 밝기, 타이머를 돌려서 조절합니다", module: "system", keys: ["dial", "slider"], words: "음량 밝기 볼륨 소리 노브 슬라이더 최소 밝기 음소거" },
-    { id: "ring", name: "링 메뉴", pic: "ring", line: "오른쪽 버튼을 길게 눌러 할 일을 고릅니다", module: "system", keys: ["ring_open", "help"], words: "원형 메뉴 바로 실행 둥근" },
+    { id: "ring", name: "링 메뉴", pic: "ring", line: "오른쪽 버튼을 길게 눌러 할 일을 고릅니다", module: "system", own: true, keys: ["ring_open", "help"], words: "원형 메뉴 바로 실행 둥근" },
     { id: "hotkeys", name: "단축키", pic: "calc", line: "", words: "키보드 핫키 키 조합 바로 가기 키" },
     { id: "keys", name: "Backspace로 삭제", pic: "left", line: `${FILES}에서 선택한 파일을 휴지통으로 옮깁니다`, module: "keys", words: "백스페이스 지우기 휴지통 딜리트 파일 삭제" },
   ]],
@@ -91,14 +91,14 @@ export const TILES: readonly [module: string, name: string, page: PageId][] = [
 ];
 
 /** Single settings: page, name as it stands there, and other words for it. */
-export const SETTINGS: readonly (readonly [page: PageId, name: string, words?: string])[] = [
+export const SETTINGS: readonly (readonly [page: PageId, name: string, words?: string, windows?: true])[] = [
   ["dock", "macOS Dock", "원래 독 숨기기"], ["dock", "모양", "투명 위젯"], ["dock", "전체 화면에서도 사용", "풀스크린"], ["dock", "Dock 구성", "순서 위젯 추가"], ["dock", "자동으로 숨기기", "독 숨김"],
   ["menubar", "투명도", "메뉴바 배경"], ["menubar", "아이콘과 글자를 한 색으로 표시"], ["menubar", "아이콘 폴더", "숨기기 정리"],
   ["taskbar", "위치", "왼쪽 위 오른쪽 아래"], ["taskbar", "얇게", "작업 표시줄 폭 줄이기 좁게 시계 날짜 세로"], ["taskbar", "자동으로 숨기기", "작업 표시줄 숨김"],
   ["panel", "패널 위치", "왼쪽 오른쪽"], ["panel", "패널 너비", "크기 폭"], ["panel", "패널을 열 화면", "모니터"], ["panel", "전체 화면 앱 위에도 표시", "풀스크린"], ["panel", "고정"], ["panel", "별도 창으로 분리"],
   ["windows", "창을 화면 끝으로 끌어 크기 맞추기", "스냅 드래그 절반"], ["windows", "데스크톱 전환", "스페이스 가상 데스크톱"], ["windows", "모두 원래 위치로", "slide over 정리 되돌리기"],
   ["music", "음악 배경화면", "월페이퍼"], ["music", "앨범 이미지 크기", "커버 표지"], ["music", "노래 이름", "제목 앨범 발매 연도 크게 가사 리모컨 버튼 숨기기"], ["music", "바탕", "흰색 검정 하얀 배경 밝게 색만"], ["music", "앨범 픽셀", "촘촘하게 굵게 해상도 칸"], ["music", "계절 효과", "눈 벚꽃"], ["music", "배경에 넣을 사진"], ["music", "재생 중에만 표시"], ["music", "음악 소리에 맞춰 움직이기", "비트 반응 이퀄라이저"], ["songs", "들은 음악 기록", "재생 내역 히스토리"],
-  ["pad", "트랙패드 바깥에서 안으로 쓸기", "slide over 제스처"], ["pad", "세 손가락으로 쓸어내리기", "알림 센터"], ["pad", "트랙패드 가장자리 따라 밀기", "밝기 음량"],
+  ["pad", "트랙패드 사용", "터치패드 끄기 켜기"], ["pad", "트랙패드 바깥에서 안으로 쓸기", "slide over 제스처"], ["pad", "세 손가락으로 쓸어내리기", "알림 센터"], ["pad", "트랙패드 가장자리 따라 밀기", "밝기 음량"],
   ["edges", "여는 방법", "한 번 더 밀기 클릭 실수"], ["edges", "옆쪽 가장자리", "슬라이더 패널"], ["edges", "위쪽 모서리에서 다이얼"], ["edges", "위쪽 가운데", "노치 알림 센터 검색"], ["edges", "다른 곳을 누르면 Slide Over 넣기", "닫기"], ["edges", "연결된 모든 화면에서 사용", "모니터 듀얼"],
   ["ring", "오른쪽 버튼을 길게 누르면 링 열기", "우클릭 에어드롭 airdrop 원형"],
   ["dial", "처음에 표시", "음량 밝기 타이머 곡 넘기기 데스크톱"], ["dial", "모양", "빛 눈금"], ["dial", "키보드로 조절할 때 이 앱의 표시 사용", "볼륨 키 hud"], ["dial", "한 칸에 조절할 양", "음량 밝기 단계"], ["dial", "돌리는 방향 반대로"], ["dial", "가장 어두울 때", "화면 어둡게"],
@@ -115,7 +115,7 @@ export const SETTINGS: readonly (readonly [page: PageId, name: string, words?: s
   ["remote", "휴대폰 연결 허용"], ["remote", "새 휴대폰 연결", "qr 코드"],
   ["keys", "연습하기"],
   ["look", "화면 모드", "다크 라이트 어둡게 밝게 테마"], ["look", "색", "흑백 주황 파랑 픽셀 팔레트"], ["look", "글자 크기", "폰트 크게"], ["look", "동작 줄이기", "애니메이션 모션"], ["look", "대비 증가", "고대비"], ["look", "기본 설정으로 되돌리기", "초기화"],
-  ["general", "로그인 시 자동으로 열기", "시작 프로그램 부팅"], ["general", "모든 기능 일시 정지", "멈춤"], ["general", "데이터 내보내기", "백업"], ["general", "모든 데이터 삭제 후 종료", "초기화 탈퇴"], ["general", "버전", "업데이트"], ["general", "앱 종료", "끄기"],
+  ["general", "로그인 시 자동으로 열기", "시작 프로그램 부팅"], ["general", "모든 기능 일시 정지", "멈춤"], ["general", "데이터 내보내기", "백업"], ["general", "모든 데이터 삭제 후 종료", "초기화 탈퇴"], ["general", "버전"], ["general", "업데이트 확인", "새 버전 설치", true], ["general", "하루에 한 번 자동으로 확인", "자동 업데이트", true], ["general", "앱 종료", "끄기"],
 ];
 
 export interface Hit { page: PageId; name: string; /** The page a single setting is on. */ of?: string }
@@ -124,7 +124,7 @@ export function find(query: string, mac = true, most = 12): Hit[] {
   if (!query.trim()) return [];
   const here = PAGES.filter((p) => (mac ? !p.windows : !p.mac));
   const pages = here.map((p) => ({ hit: { page: p.id, name: p.name } as Hit, words: p.words }));
-  const settings = SETTINGS.flatMap(([id, name, words = ""]) => { const p = here.find((x) => x.id === id); return p ? [{ hit: { page: id, name, of: p.name } as Hit, words }] : []; });
+  const settings = SETTINGS.flatMap(([id, name, words = "", windows]) => { const p = mac && windows ? undefined : here.find((x) => x.id === id); return p ? [{ hit: { page: id, name, of: p.name } as Hit, words }] : []; });
   const all = [...filterBy(pages, query, (e) => e.hit.name), ...filterBy(settings, query, (e) => e.hit.name), ...filterBy([...pages, ...settings], query, (e) => e.words)];
   return [...new Set(all.map((e) => e.hit))].slice(0, most);
 }

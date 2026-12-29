@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tauri::{AppHandle, Manager};
 
 const PREFS: &str = "iphone";
+/// So many seconds out of sight, and the phone is let go. Before that it is there again at once.
+const PUT_ASIDE: u32 = 600;
 const MOST: usize = 60;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -26,6 +28,7 @@ struct Prefs {
     /// Whether this computer waits for the screen of the phone.
     screen: bool,
     /// How large it is here for how large it is in the hand.
+    sizes: Option<BTreeMap<String, f64>>,
     size: f64,
     /// Which one it is and how far its pointer goes, as it was last.
     model: String,
@@ -50,6 +53,7 @@ impl Default for Prefs {
         Self {
             on: true,
             screen: true,
+            sizes: None,
             size: 1.0,
             model: String::new(),
             pace: 1.0,
@@ -69,24 +73,35 @@ impl Default for Prefs {
 struct Known {
     model: String,
     speed: f64,
+    sizes: Option<BTreeMap<String, f64>>,
     size: f64,
     reach: Option<String>,
     asked: bool,
 }
 impl Default for Known {
     fn default() -> Self {
-        Self { model: String::new(), speed: 1.0, size: 1.0, reach: None, asked: false }
+        Self { model: String::new(), speed: 1.0, sizes: None, size: 1.0, reach: None, asked: false }
     }
 }
 impl Prefs {
+    fn migrate(&mut self, primary: &str) {
+        if self.sizes.is_none() {
+            self.sizes = Some(BTreeMap::from([(primary.to_owned(), self.size)]));
+        }
+    }
+    fn size_for(&self, id: &str) -> f64 {
+        self.sizes.as_ref().and_then(|m| m.get(id)).copied().unwrap_or(1.0)
+    }
     /// Puts away what is known of the one before, and takes out what is known of this one.
     fn turn_to(&mut self, id: &str, model: &str) {
         // The first choice may only give its name to the one that was used all along.
-        let same = self.device.as_deref() == Some(id) || self.device.is_none() && self.model == model;
+        let same = self.device.as_deref() == Some(id)
+            || self.device.is_none() && (self.model.is_empty() || self.model == model);
         if !same {
             let old = Known {
                 model: std::mem::take(&mut self.model),
                 speed: self.pace,
+                sizes: self.sizes.take(),
                 size: self.size,
                 reach: self.reach.take(),
                 asked: self.asked,
@@ -96,6 +111,7 @@ impl Prefs {
             let nameless = self.known.get("").is_some_and(|k| k.model == model);
             let new = self.known.remove(id).or_else(|| if nameless { self.known.remove("") } else { None });
             let new = new.unwrap_or_default();
+            self.sizes = new.sizes;
             (self.model, self.pace, self.size) = (model.to_owned(), new.speed, new.size);
             (self.reach, self.asked) = (new.reach, new.asked);
         }
@@ -130,6 +146,24 @@ impl Phone {
 fn prefs(app: &App) -> Prefs {
     app.store().setting(PREFS).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
+fn selected(app: &AppHandle) -> AppResult<String> {
+    if let Some(id) = mirror::monitor_id() {
+        return Ok(id);
+    }
+    Ok(crate::slide::display_in_use(app)?.id)
+}
+pub fn on_display(app: &AppHandle, id: &str) -> AppResult<f64> {
+    let a = app.state::<Arc<App>>();
+    let mut p = prefs(&a);
+    if p.sizes.is_none() {
+        let screens = a.platform.list_displays()?;
+        let primary =
+            screens.iter().find(|d| d.primary).ok_or_else(|| AppError::invalid("주 모니터를 찾지 못했습니다."))?;
+        p.migrate(&primary.id);
+        a.store().set_setting(PREFS, &json!(p).to_string())?;
+    }
+    Ok(p.size_for(id))
+}
 fn view(app: &AppHandle) -> Value {
     let p = prefs(app.state::<Arc<App>>().inner());
     let phone = app.state::<Phone>();
@@ -148,10 +182,32 @@ fn spoken(p: &Prefs) -> bool {
 }
 /// For which device the helper runs now.
 static RUNS: Mutex<Option<(Option<String>, bool)>> = Mutex::new(None);
+
+// The helper reports "hands 0" after live() returns. WM_CLOSE hides the window sooner.
+static ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+// The helper quits immediately on EOF. Send WM_CLOSE while it can still answer.
+fn release_screen(a: &App) {
+    if let Some(id) = mirror::id() {
+        let _ = a.platform.close_window(&id);
+    }
+    for _ in 0..50 {
+        if !ACTIVE.load(std::sync::atomic::Ordering::SeqCst) && mirror::window().is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn direct_screen() -> bool {
+    let runs = RUNS.lock().unwrap_or_else(PoisonError::into_inner);
+    runs.as_ref().is_some_and(|(d, _)| d.as_deref() == Some(mirror::NEAR))
+}
 /// Waits for the screen of the phone as long as it is wanted. A demo has one that is made up, and only when it is given.
 fn refresh_screen(app: &AppHandle, a: &App) {
     let p = prefs(a);
-    let (p_size, model, pace) = (p.size, p.model.clone(), p.pace);
+    let (p_size, model, pace) =
+        (selected(app).and_then(|id| on_display(app, &id)).unwrap_or(1.0), p.model.clone(), p.pace);
     let caps = a.store().setting("caps_hangul").ok().flatten().as_deref() == Some("1");
     let real = !a.demo || std::env::var_os("OL_PHONE_STAND_IN").is_some();
     // A phone that has agreed is spoken to directly; a demo never does that.
@@ -162,7 +218,11 @@ fn refresh_screen(app: &AppHandle, a: &App) {
     if *runs == wanted {
         return;
     }
+    if runs.as_ref().is_some_and(|(d, _)| d.as_deref() == Some(mirror::NEAR)) {
+        release_screen(a);
+    }
     mirror::stop();
+    ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
     came(app, mirror::Said::Gone);
     if let Some((device, caps)) = &wanted {
         mirror::set_size(p_size);
@@ -175,6 +235,28 @@ fn came(app: &AppHandle, said: mirror::Said) {
     match said {
         mirror::Said::Shown(_) => {
             app.state::<Phone>().state().window = mirror::id();
+            if direct_screen() {
+                let a = app.state::<Arc<App>>().inner().clone();
+                let id = mirror::id();
+                std::thread::spawn(move || {
+                    let mut hidden = 0;
+                    while let Some(id) = id.as_deref() {
+                        std::thread::sleep(std::time::Duration::from_secs(1));
+                        if !mirror::is(id) {
+                            break;
+                        }
+                        if a.platform.window(id).is_ok_and(|w| !w.minimized) {
+                            hidden = 0;
+                        } else {
+                            hidden += 1;
+                            if hidden >= PUT_ASIDE {
+                                let _ = a.platform.close_window(id);
+                                break;
+                            }
+                        }
+                    }
+                });
+            }
             if let Err(e) = crate::over::phone_came(app) {
                 // It still can be used where it is.
                 eprintln!("phone: {}", e.message);
@@ -190,7 +272,18 @@ fn came(app: &AppHandle, said: mirror::Said) {
         mirror::Said::Turned => return crate::over::phone_turned(app),
         mirror::Said::Model(m) => return keep(app, |p| p.model = m),
         mirror::Said::Pace(n) => return keep(app, |p| p.pace = n),
-        mirror::Said::Sized(size) => return keep_size(app, size),
+        mirror::Said::Moved => {
+            if let Ok(size) = selected(app).and_then(|id| on_display(app, &id)) {
+                mirror::set_size(size);
+            }
+            return;
+        }
+        mirror::Said::Sized(size) => {
+            if let Err(e) = keep_size(app, size) {
+                eprintln!("phone: {}", e.message);
+            }
+            return;
+        }
         mirror::Said::Carried(load) => {
             use mirror::Load;
             let (title, text) = match &load {
@@ -203,12 +296,30 @@ fn came(app: &AppHandle, said: mirror::Said) {
             };
             return say(app, About::Phone, title, text, 4.0);
         }
+        mirror::Said::VideoFailed => {
+            return say(
+                app,
+                About::Phone,
+                "아이폰 영상을 재생하지 못했습니다",
+                "설정 › 아이폰에서 HEVC 디코더와 그래픽 장치를 다시 검사하세요.",
+                12.0,
+            );
+        }
+        mirror::Said::ImageFailed => {
+            return say(
+                app,
+                About::Phone,
+                "아이폰 개발용 이미지 설치 실패",
+                "인터넷 연결과 아이폰 개발자 모드를 확인한 뒤 다시 여세요.",
+                12.0,
+            );
+        }
         mirror::Said::Reached(there) => {
             if !there {
                 let note = Note {
                     about: About::Phone,
                     title: "연결하지 못했습니다".into(),
-                    text: "잠금을 풀고 다시 누르세요".into(),
+                    text: "아이폰 잠금과 같은 네트워크 연결을 확인하세요. 설정 › 아이폰에서 연결 준비 상태를 볼 수 있습니다.".into(),
                     buttons: vec![("다시", "iphone.open", json!({}))],
                     hold: Some(12.0),
                     page: "today",
@@ -227,6 +338,7 @@ fn came(app: &AppHandle, said: mirror::Said) {
             return say(app, About::Phone, title, text, 6.0);
         }
         mirror::Said::Hands(on) => {
+            ACTIVE.store(on, std::sync::atomic::Ordering::SeqCst);
             app.state::<Phone>().state().hands = on;
             let p = prefs(&app.state::<Arc<App>>());
             if on && p.reach.is_none() && !p.asked && !spoken(&p) {
@@ -279,22 +391,28 @@ fn keep(app: &AppHandle, f: impl FnOnce(&mut Prefs)) {
         eprintln!("phone: {}", e.message);
     }
 }
-fn keep_size(app: &AppHandle, size: f64) {
+fn keep_size(app: &AppHandle, size: f64) -> AppResult<()> {
     let size = size.clamp(mirror::SIZES.0, mirror::SIZES.1);
+    let id = selected(app)?;
+    on_display(app, &id)?;
+    let state = app.state::<Arc<App>>();
+    let mut p = prefs(&state);
+    p.sizes.get_or_insert_with(BTreeMap::new).insert(id, size);
+    state.store().set_setting(PREFS, &json!(p).to_string())?;
     mirror::set_size(size);
-    keep(app, |p| p.size = size);
+    Ok(())
 }
 /// One step smaller or larger. Its own size is always one of them.
 pub fn resize(app: &AppHandle, larger: bool) -> AppResult<()> {
     const STEPS: [f64; 8] = [0.6, 0.7, 0.85, 1.0, 1.15, 1.3, 1.5, 1.75];
-    let now = prefs(&app.state::<Arc<App>>()).size;
+    let now = on_display(app, &selected(app)?)?;
     let next = if larger {
         STEPS.iter().copied().find(|s| *s > now + 0.02)
     } else {
         STEPS.iter().rev().copied().find(|s| *s < now - 0.02)
     };
     if let Some(size) = next {
-        keep_size(app, size);
+        keep_size(app, size)?;
         crate::over::phone_turned(app);
     }
     Ok(())
@@ -541,6 +659,25 @@ fn heard(app: &AppHandle, news: News) {
 }
 
 pub fn register(r: &mut Router, handle: &AppHandle) {
+    let a = handle.state::<Arc<App>>().inner().clone();
+    let weak = Arc::downgrade(&a);
+    a.bus.subscribe(move |event| {
+        if event.kind == "update.progress" && direct_screen() {
+            if let Some(a) = weak.upgrade() {
+                release_screen(&a);
+            }
+        }
+    });
+    let phone = tauri::plugin::Builder::<tauri::Wry>::new("phone-screen")
+        .on_event(move |_, event| {
+            if matches!(event, tauri::RunEvent::ExitRequested { code: Some(_), .. }) && direct_screen() {
+                release_screen(&a);
+            }
+        })
+        .build();
+    if handle.plugin(phone).is_err() {
+        eprintln!("phone: could not register exit handler");
+    }
     let h = handle.clone();
     r.register(read("iphone.get"), move |_, args| parse_args::<NoArgs>(args).map(|_| view(&h)));
     let h = handle.clone();
@@ -551,8 +688,13 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             on: Option<bool>,
             screen: Option<bool>,
             words: Option<bool>,
+            actual: Option<bool>,
         }
-        let Args { on, screen, words } = parse_args(args)?;
+        let Args { on, screen, words, actual } = parse_args(args)?;
+        if actual == Some(true) {
+            keep_size(&h, 1.0)?;
+            crate::over::phone_turned(&h);
+        }
         let a = h.state::<Arc<App>>().inner().clone();
         let was = prefs(&a);
         let now = Prefs {
@@ -803,6 +945,19 @@ mod fake {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sizes_follow_phone_and_monitor() {
+        let mut p: Prefs = serde_json::from_str(r#"{"size":1.3}"#).unwrap();
+        p.migrate("primary");
+        p.migrate("other");
+        assert_eq!(p.size_for("other"), 1.0);
+        assert_eq!(p.size_for("primary"), 1.3);
+        p.turn_to("a", "iPhone");
+        p.turn_to("b", "iPad");
+        assert_eq!(p.size_for("primary"), 1.0);
+        p.turn_to("a", "iPhone");
+        assert_eq!(p.size_for("primary"), 1.3);
+    }
 
     #[test]
     fn only_a_number_that_is_a_code_is_offered() {

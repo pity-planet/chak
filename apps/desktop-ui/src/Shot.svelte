@@ -329,7 +329,7 @@
     <button aria-label="다시 실행" title="다시 실행" disabled={!ahead} onclick={() => step(true)}><Pix name="redo" size={15}/></button>
     <!-- On the Mac this is on the card that comes first. -->
     {#if !mac}<button aria-label="글자 복사" title="그림에 있는 글자 복사" onclick={letters}><Pix name="copy" size={15}/></button>{/if}
-    <button class="btn strong" onclick={() => run("done")}>완료</button>
+    <button class="btn strong" title={mac ? "완료" : "스크린샷 편집 끝내기"} onclick={() => run("done")}>완료</button>
   </div>
   <div class="stage" bind:clientWidth={width} bind:clientHeight={height}>
     <div class="paper" role="application" aria-label="스크린샷 편집" style:width={crop.w*zoom+"px"} style:height={crop.h*zoom+"px"} style:visibility={ready ? "visible" : "hidden"}>

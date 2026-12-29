@@ -13,7 +13,7 @@ export interface Capability {
 export interface NubState { turn: number; side: "left" | "right" | "top"; share: number | null; reduce: boolean }
 /** Windows only. The form a Slide Over card hangs in; `card` is where the window lies in it, all in points. */
 /** Figures of the usage shape at the edge of the screen, worked out by the host. */
-export interface MeterPlan { name: string; bars: { name: string; share: number; value: string; reset: string }[]; note: string; color: [number, number, number] }
+export interface MeterPlan { name: string; probe?: boolean; bars: { name: string; share: number; value: string; reset: string }[]; note: string; color: [number, number, number] }
 export interface MeterRing { name: string; share: number; label: string; second: [number, string] | null; says: { figures: [string, string][] } | { plan: MeterPlan }; color: [number, number, number]; app: string | null }
 export interface MeterView {
   turn: number;
@@ -91,6 +91,7 @@ export interface Hotkey {
   reason: string | null;
 }
 export interface Settings {
+  autoUpdate?: "1" | "0";
   theme: "dark" | "light" | "system";
   motion: "system" | "reduced";
   contrast: "system" | "high";
@@ -215,7 +216,14 @@ export interface DayEvent { uid: string; title: string; location: string | null;
 /** How things stand with a list of the Mac; null where there is none. */
 export interface AppleDevice { id: string; name: string; model: string; phone: boolean; near: boolean }
 /** The iPhone spoken to directly, without anything pressed there. Windows only. */
-export interface NearState { paired: boolean; waits: boolean; pin: string | null }
+export interface PhoneSetup {
+  winget: boolean;
+  apple: "missing" | "closed" | "running" | "starting" | "broken" | "unknown";
+  video: "ready" | "missing" | "failed" | "unknown";
+  receiver: boolean;
+  cached: boolean;
+}
+export interface NearState { issue?: string | null; paired: boolean; waits: boolean; pin: string | null }
 /** The network this computer makes for phones and tablets. Windows only. */
 export interface DirectState { on: boolean; guests: number; name: string; svg: string }
 /** Windows only. `air`: the Wi-Fi card lent to it, which takes the network away meanwhile; `left`: seconds until that ends by itself. */
@@ -763,6 +771,7 @@ interface Commands {
   "timer.pause": [Record<string, never>, TimerView];
   "timer.resume": [Record<string, never>, TimerView];
   "timer.reset": [Record<string, never>, TimerView];
+  "spend.probe": [{ codex?: "install" | "retry" }, string];
   "spend.get": [Record<string, never>, Spend];
   "spend.set": [Spend["prefs"], Spend["prefs"]];
   "agent.status": [Record<string, never>, AgentState];
@@ -827,9 +836,11 @@ interface Commands {
   "slide.pin": [Record<string, never>, SlidePrefs];
   "slide.hide": [Record<string, never>, null];
   "iphone.get": [Record<string, never>, Iphone];
-  "iphone.set": [{ on?: boolean; screen?: boolean; words?: boolean }, Iphone];
+  "iphone.set": [{ actual?: boolean; on?: boolean; screen?: boolean; words?: boolean }, Iphone];
   "iphone.open": [Record<string, never>, null];
   "iphone.learn": [Record<string, never>, null];
+  "near.check": [Record<string, never>, PhoneSetup];
+  "near.setup": [{ action: "apple" | "hevc" | "launch" | "receiver" | "image" | "installer" | "features" }, null];
   "near.get": [Record<string, never>, NearState];
   "near.pair": [Record<string, never>, NearState];
   "airdrop.get": [Record<string, never>, AirDrop];
@@ -892,6 +903,8 @@ interface Commands {
   "surface.grow": [Record<string, never>, null];
   "settings.get": [Record<string, never>, Settings];
   "settings.set": [{ key: keyof Settings; value: string }, Settings];
+  "update.check": [Record<string, never>, { current: string; version: string | null; notes: string | null }];
+  "update.install": [Record<string, never>, null];
   "login.get": [Record<string, never>, { enabled: boolean }];
   "login.set": [{ enabled: boolean }, { enabled: boolean }];
   "modules.list": [Record<string, never>, Module[]];
@@ -957,6 +970,6 @@ export interface RingView {
   /** Other computers of the user that files could go to. */
   peers: { id: string; name: string; linked: boolean }[];
 }
-export interface Gestures { outside: boolean; down: boolean; sides: boolean; aside: boolean }
+export interface Gestures { on: boolean; outside: boolean; down: boolean; sides: boolean; aside: boolean }
 
 export interface TabReview { token: string; tabs: ProjectRef[]; warnings: string[] }

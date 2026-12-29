@@ -82,7 +82,7 @@ impl Way {
         if way.has(SCREEN) {
             return Ok(way);
         }
-        crate::image::put(&mut way, dir).await?;
+        crate::image::put(&mut way, dir).await.map_err(|e| format!("developer-image: {e}"))?;
         // It takes a moment until all of it is offered.
         for _ in 0..20 {
             drop(way);
@@ -154,7 +154,7 @@ impl Way {
             peer: port,
             ssrc,
             hevc: show::HevcDepacketizer::new(),
-            _client: client,
+            client,
             from: None,
             high: 0,
             lost: 0,
@@ -167,6 +167,14 @@ impl Way {
             count: Count::default(),
         })
     }
+}
+pub(crate) async fn stop_display(client: &mut show::DisplayServiceClient<Box<dyn idevice::ReadWrite>>) -> bool {
+    match tokio::time::timeout(Duration::from_millis(400), client.stop_media_stream()).await {
+        Ok(Ok(_)) => return true,
+        Ok(Err(_)) => eprintln!("near: screen stop failed"),
+        Err(_) => eprintln!("near: screen stop timed out"),
+    }
+    false
 }
 fn rand() -> u32 {
     use std::hash::{BuildHasher, Hasher};
@@ -200,7 +208,7 @@ pub struct Screen {
     peer: Option<u16>,
     ssrc: u32,
     hevc: show::HevcDepacketizer,
-    _client: show::DisplayServiceClient<Box<dyn idevice::ReadWrite>>,
+    client: show::DisplayServiceClient<Box<dyn idevice::ReadWrite>>,
     from: Option<u32>,
     high: u32,
     lost: u32,
@@ -214,6 +222,10 @@ pub struct Screen {
     pub count: Count,
 }
 impl Screen {
+    /// Keep the control stream and tunnel alive until the reply.
+    pub(crate) async fn stop(&mut self) -> bool {
+        stop_display(&mut self.client).await
+    }
     /// The next picture, whole, as HEVC with its marks. Nothing when none has come for a moment.
     pub async fn next(&mut self) -> Result<Option<Vec<u8>>, Fault> {
         loop {
@@ -352,6 +364,7 @@ pub fn probe(keys: &Keys, to: Option<SocketAddr>, dir: &std::path::Path) -> Resu
                         Err(_) => eprintln!("near: nothing comes, {:?}", s.count),
                     }
                 }
+                s.stop().await;
                 eprintln!("near: first after {first:?} ms, in 8 s {:?}", s.count);
             }
         }

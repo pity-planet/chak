@@ -242,6 +242,13 @@ impl Shares {
         self.sign("air", u32::try_from(paths.len()).ok());
         Ok(())
     }
+    #[cfg(windows)]
+    pub fn transferring(&self) -> bool {
+        lock(&self.share)
+            .as_ref()
+            .is_some_and(|s| s.status().transfers.iter().any(|t| matches!(t.state, "waiting" | "moving")))
+    }
+
     fn view(&self) -> Value {
         let share = lock(&self.share).clone();
         let status = share.as_ref().map(|s| s.status());

@@ -18,6 +18,7 @@ mod bar;
 #[path = "bar_win.rs"]
 mod bar;
 mod bureau;
+mod codex_win;
 mod commands;
 mod context;
 #[cfg(any(windows, target_os = "macos"))]
@@ -92,6 +93,8 @@ mod spend;
 mod system_commands;
 #[cfg(windows)]
 mod taskbar;
+#[cfg(windows)]
+mod update_win;
 mod window_commands;
 
 use app::App;
@@ -458,6 +461,9 @@ fn main() {
     // own listeners of no key: those for the sound, for Hangul and for the Copilot key.
     #[cfg(windows)]
     {
+        if !demo && !perf {
+            builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+        }
         builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
     }
     // Demo and test runs have their own data, so they may run beside the copy the user works with.
@@ -485,6 +491,10 @@ fn main() {
                 #[cfg(target_os = "macos")]
                 ol_platform_macos::alert("Operating Layer를 켤 수 없습니다", &why);
                 std::process::exit(1);
+            }
+            #[cfg(windows)]
+            if !demo && !perf {
+                update_win::watch(app.handle());
             }
             // Started by hand there is something to see at once; at login it stays quietly in the menu bar.
             // A test that runs beside the copy the person works with has no keys to open anything with.

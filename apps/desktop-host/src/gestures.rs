@@ -21,6 +21,8 @@ const KEY: &str = "gestures";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Prefs {
+    /// The trackpad as a whole. The panel, the edges and Slide Over go on without it.
+    on: bool,
     /// In from outside: Slide Over.
     #[serde(alias = "across")]
     outside: bool,
@@ -36,7 +38,7 @@ struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         // Windows has three fingers down for itself: they put all windows away.
-        Self { outside: true, down: !cfg!(windows), sides: false, aside: cfg!(windows) }
+        Self { on: true, outside: true, down: !cfg!(windows), sides: false, aside: cfg!(windows) }
     }
 }
 
@@ -133,7 +135,7 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
     let on = state.is_enabled(ModuleId::Window) && !state.is_paused();
     #[cfg(feature = "selftest")]
     let on = on && !crate::selftest::hands_off();
-    let wanted = if on {
+    let wanted = if on && p.on {
         let (corners, rests) = crate::corners::enabled(&state);
         Wanted { outside: p.outside, down: p.down, corners, rests, sides: p.sides, ..Wanted::default() }
     } else {
@@ -143,6 +145,7 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
         // Paused or switched off, nothing of ours goes on in secret.
         let _ = crate::native::actions::keep_awake(false);
     }
+    let on = on && p.on;
     let mut now = NOW.lock().unwrap_or_else(PoisonError::into_inner);
     let aside = on && p.aside && cfg!(windows);
     if *now == Some((wanted, aside)) {
@@ -268,9 +271,12 @@ mod tests {
     fn both_are_on_until_switched_off() {
         assert_eq!(
             serde_json::from_str::<Prefs>("{}").unwrap(),
-            Prefs { outside: true, down: !cfg!(windows), sides: false, aside: cfg!(windows) }
+            Prefs { on: true, outside: true, down: !cfg!(windows), sides: false, aside: cfg!(windows) }
         );
         let off: Prefs = serde_json::from_str(r#"{"outside":false}"#).unwrap();
         assert_eq!(off, Prefs { outside: false, ..Prefs::default() });
+        // The whole of it goes off without losing what was chosen.
+        let off: Prefs = serde_json::from_str(r#"{"on":false}"#).unwrap();
+        assert_eq!(off, Prefs { on: false, ..Prefs::default() });
     }
 }

@@ -39,6 +39,17 @@ pub struct Screen {
     decoder: Option<Decoder>,
     window: Window,
     side: u32,
+    _media: Media,
+}
+// Released after the last Media Foundation object, including on early returns.
+struct Media;
+impl Drop for Media {
+    fn drop(&mut self) {
+        // SAFETY: one guard per successful startup.
+        unsafe {
+            let _ = MFShutdown();
+        }
+    }
 }
 struct Decoder {
     mft: IMFTransform,
@@ -151,12 +162,63 @@ impl Decoder {
     }
 }
 
+fn graphics() -> Result<(ID3D11Device, ID3D11DeviceContext, IMFDXGIDeviceManager)> {
+    // SAFETY: every output lives for the call. The manager keeps a reference to the device.
+    unsafe {
+        let (mut device, mut context) = (None, None);
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )?;
+        let (device, context) = (device.ok_or(E_FAIL)?, context.ok_or(E_FAIL)?);
+        // The decoder uses it from threads of its own.
+        let _ = device.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
+        let (mut token, mut manager) = (0, None);
+        MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
+        let manager: IMFDXGIDeviceManager = manager.ok_or(E_FAIL)?;
+        manager.ResetDevice(&device, token)?;
+        Ok((device, context, manager))
+    }
+}
+
+/// Check the same transform and graphics path that will receive the first picture.
+pub fn video_status() -> &'static str {
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+    // SAFETY: this worker owns the apartment and drops the decoder before leaving it.
+    unsafe {
+        if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
+            return "unknown";
+        }
+        let (width, height) = super::kind::now().pixels;
+        let result = (|| -> Result<()> {
+            MFStartup(MF_VERSION, MFSTARTUP_LITE)?;
+            let _media = Media;
+            let (_device, _context, manager) = graphics()?;
+            Decoder::new(true, &[], (width as u32, height as u32), &manager).map(drop)
+        })();
+        CoUninitialize();
+        match result {
+            Ok(()) => "ready",
+            Err(e) if e.code() == MF_E_TOPO_CODEC_NOT_FOUND => "missing",
+            Err(_) => "failed",
+        }
+    }
+}
+
 impl Screen {
     /// Its thread has to look after its messages from time to time: `breathe`.
     pub fn new(side: u32) -> Result<Self> {
         // SAFETY: windows and devices of this thread; every structure lives for its call.
         unsafe {
             MFStartup(MF_VERSION, MFSTARTUP_LITE)?;
+            let media = Media;
             let module = GetModuleHandleW(None)?;
             let name = w!("ChakPhoneCable");
             let c = WNDCLASSW {
@@ -184,21 +246,7 @@ impl Screen {
                 None,
                 None,
             )?);
-            let (mut device, mut context) = (None, None);
-            D3D11CreateDevice(
-                None,
-                D3D_DRIVER_TYPE_HARDWARE,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                None,
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                Some(&mut context),
-            )?;
-            let (device, context) = (device.ok_or(E_FAIL)?, context.ok_or(E_FAIL)?);
-            // The decoder uses it from threads of its own.
-            let _ = device.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
+            let (device, context, manager) = graphics()?;
             let factory: IDXGIFactory2 = device.cast::<IDXGIDevice>()?.GetAdapter()?.GetParent()?;
             let form = DXGI_SWAP_CHAIN_DESC1 {
                 Width: side,
@@ -211,12 +259,8 @@ impl Screen {
                 ..Default::default()
             };
             let chain = factory.CreateSwapChainForHwnd(&device, window.0, &form, None, None)?;
-            let (mut token, mut manager) = (0, None);
-            MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
-            let manager: IMFDXGIDeviceManager = manager.ok_or(E_FAIL)?;
-            manager.ResetDevice(&device, token)?;
             let (video, paint) = (device.cast()?, context.cast()?);
-            Ok(Self { device, context, video, paint, chain, manager, decoder: None, window, side })
+            Ok(Self { device, context, video, paint, chain, manager, decoder: None, window, side, _media: media })
         }
     }
     #[cfg(test)]

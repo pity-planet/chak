@@ -46,7 +46,8 @@
 ## 다음에 할 일
 1. 앱에서 준비하기, 켜기, 아이폰에서 받기, 아이폰으로 보내기, 끄기를 눌러 확인한다. 되돌아오는 시간을 잰다.
 2. 부품(`airdrop` 폴더: `chak-air.exe`, `winawdl_radio.exe`, `awdld.exe`, `wintun.dll`, `driver`, `firmware`, `tap`)은 아직 저장소와 설치 파일에 없다. nekodrop v3.8.5의 `scripts/build-radio.ps1`, `build-awdl.ps1`, `package-driver.ps1`로 만든다. 설치 파일에 넣으려면 소스 위치와 라이선스를 함께 적는다.
-3. 지금은 BE201(`8086:A840`)만 받는다. 다른 카드는 `apps/air-helper/src/card.rs`의 `CARDS`에 더한다.
+3. 0.6.1은 Intel AX200(8086:2723, 시험 중)과 BE201(A840, SUBSYS 00E0/00E4/00E8/00EC)을 구별한다. 009x는 지원하지 않는다. AX200은 기본 149 --width 80만 쓴다. 이 조합의 동시 연결은 실기 확인 전이다.
+- 공식 파일은 [linux-firmware의 Intel 무선 폴더](https://gitlab.com/kernel-firmware/linux-firmware/-/tree/main/intel/iwlwifi)에서 찾는다. 빌드 때 -Parts로 지정한 부품 폴더의 firmware에 iwlwifi-cc-a0-68.ucode, iwlwifi-bz-b0-fm-c0-c107.ucode, LICENCE.iwlwifi_firmware를 둔다. 설치 전과 빌리기 전에 확인한다. AX201/210/211은 시작 옵션 확인 전까지 제외한다. 시험할 때 인터넷과 프로필 목록을 먼저 확인하고, 복원까지 비교한다.
 
 ## 알아 둘 것
 - 카드를 앱이 쓰는 동안 Windows의 인터넷과 직접 연결이 느려지거나 끊길 수 있다.

@@ -220,7 +220,7 @@ pub fn run(h: &AppHandle, id: &Action) -> AppResult<()> {
             sign(if on { "awake" } else { "awake_off" }, Option::None);
             Ok(())
         }
-        Panel => call("slide.toggle", json!({})).map(drop),
+        Panel => call("slide.toggle", json!({ "page": "windows" })).map(drop),
         Palette => call("palette.toggle", json!({})).map(drop),
         Drop => call("drop.toggle", json!({})).map(drop),
         Dial => call("quick.toggle", json!({"page":"dial"})).map(drop),

@@ -1,10 +1,25 @@
-param([string]$Parts, [string]$Target = 'target')
+param([string]$Parts, [string]$Target = 'target', [string]$Mirror)
 $ErrorActionPreference = 'Stop'
+
+function New-WindowsUpdate([string]$version, [string]$notes, [string]$name, [string]$sig) {
+    if (!$sig) { throw 'Missing updater signature' }
+    [ordered]@{
+        version = $version
+        notes = $notes
+        pub_date = [DateTime]::UtcNow.ToString('o')
+        platforms = @{ 'windows-x86_64' = @{
+            signature = $sig
+            url = "https://github.com/pity-planet/chak/releases/download/v$version-windows.1/$name"
+        } }
+    }
+}
+
 $root = (Get-Item "$PSScriptRoot\..").FullName
 $Target = (New-Item -ItemType Directory -Force -Path $Target).FullName
 if ($Parts) { $Parts = (Get-Item $Parts).FullName }
+if ($Mirror) { $Mirror = (Get-Item -LiteralPath $Mirror).FullName }
 $previous = @{}
-foreach ($key in 'CARGO_TARGET_DIR','CARGO_NET_OFFLINE','npm_config_offline','CI','RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS') {
+foreach ($key in 'CARGO_TARGET_DIR','CARGO_NET_OFFLINE','npm_config_offline','CI','RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','TAURI_SIGNING_PRIVATE_KEY') {
     $previous[$key] = [Environment]::GetEnvironmentVariable($key)
 }
 $env:CARGO_TARGET_DIR = $Target
@@ -24,7 +39,10 @@ $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]31
 $stage = $null
 Push-Location $root
 try {
+    # The helper brings its C runtime along; a new computer may have none.
+    $env:CARGO_ENCODED_RUSTFLAGS = (@($flags) + '-Ctarget-feature=+crt-static') -join [char]31
     cargo build --release -p chak-air
+    $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]31
     if ($LASTEXITCODE) { throw 'Helper build failed' }
     $hostDir = "$root\apps\desktop-host"
     $version = (Get-Content "$hostDir\tauri.conf.json" -Raw | ConvertFrom-Json).version
@@ -32,7 +50,31 @@ try {
     $stage = (New-Item -ItemType Directory "$Target\chak-stage").FullName
     $air = "$stage\airdrop"
     $options = @()
+    $resources = @{}
+    if ($Mirror) {
+        # Only a separately reviewed portable distribution with its notices and corresponding source.
+        $receiver = "$stage\mirror"
+        foreach ($file in 'uxplay-windows.exe','LICENSE','NOTICE','SOURCE.zip') {
+            if (!(Test-Path -LiteralPath "$Mirror\$file" -PathType Leaf)) { throw "Missing mirror/$file" }
+        }
+        $files = Get-ChildItem -LiteralPath $Mirror -Recurse -Force
+        foreach ($item in $files) {
+            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                $item.Name -match '(?i)AppleDevices|HEVCVideoExtension|\.(appx|msix)(bundle)?$') {
+                throw "Unexpected mirror resource: $($item.Name)"
+            }
+        }
+        Copy-Item -LiteralPath $Mirror -Destination $receiver -Recurse
+        $resources["$receiver/"] = "mirror/"
+    }
     if ($Parts) {
+        $cards = Get-Content -Raw -Encoding UTF8 "$root/apps/air-helper/src/card.rs"
+        $files = [regex]::Matches($cards, 'firmware:\s*"([^"]+\.ucode)"')
+        if (!$files.Count) { throw "Missing card table" }
+        foreach ($entry in $files) {
+            $file = Join-Path "$Parts/firmware" $entry.Groups[1].Value
+            if (!(Test-Path -LiteralPath $file -PathType Leaf) -or !(Get-Item -LiteralPath $file).Length) { throw "Missing $file" }
+        }
         New-Item -ItemType Directory $air | Out-Null
         foreach ($item in 'winawdl_radio.exe','awdld.exe','wintun.dll','driver','firmware','tap','licenses') {
             Copy-Item -LiteralPath "$Parts\$item" -Destination $air -Recurse
@@ -45,7 +87,17 @@ try {
         }
         Copy-Item "$Target\release\chak-air.exe" $air
         Copy-Item "$PSScriptRoot\NOTICE.txt","$PSScriptRoot\OWL-COPYING.txt" "$air\licenses"
-        $config = @{ bundle = @{ resources = @{ "$air/" = "airdrop/" } } }
+        $resources["$air/"] = "airdrop/"
+    }
+    $signed = [bool]$env:TAURI_SIGNING_PRIVATE_KEY_PATH
+    if ($resources.Count -or $signed) {
+        $config = @{ bundle = @{} }
+        if ($resources.Count) { $config.bundle.resources = $resources }
+        if ($signed) {
+            $config.bundle.createUpdaterArtifacts = $true
+            # The CLI accepts a file path. Never expand the key into arguments or JSON.
+            $env:TAURI_SIGNING_PRIVATE_KEY = $env:TAURI_SIGNING_PRIVATE_KEY_PATH
+        }
         [IO.File]::WriteAllText("$stage\bundle.json", ($config | ConvertTo-Json -Depth 5))
         $options = @('--config', "$stage\bundle.json")
     }
@@ -53,11 +105,11 @@ try {
     & "$root\apps\desktop-ui\node_modules\.bin\tauri.cmd" build --bundles nsis @options
     if ($LASTEXITCODE) { throw 'Tauri build failed' }
 
-    if ($Parts) {
+    if ($resources.Count -or $signed) {
         # The transient config contains local build paths and is never shipped.
         Remove-Item -LiteralPath "$stage\bundle.json"
         $manifest = [IO.File]::ReadAllText("$Target\release\nsis\x64\installer.nsi")
-        foreach ($file in Get-ChildItem -LiteralPath $air -Recurse -File) {
+        foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File) {
             $dest = $file.FullName.Substring($stage.Length + 1)
             if (!$manifest.Contains('/oname=' + $dest + '"')) { throw "Missing NSIS resource: $dest" }
         }
@@ -73,6 +125,12 @@ try {
     Copy-Item "$stage\RELEASE.md" $out -Force
     $hash = (Get-FileHash "$out\$name" -Algorithm SHA256).Hash
     "$hash  $name" | Set-Content "$out\$name.sha256" -Encoding ascii
+    if ($signed) {
+        $sig = [IO.File]::ReadAllText($setup.FullName + '.sig').Trim()
+        $update = New-WindowsUpdate $version $notes $name $sig
+        [IO.File]::WriteAllText("$out\$name.sig", $sig)
+        [IO.File]::WriteAllText("$PSScriptRoot\update-windows.json", ($update | ConvertTo-Json -Depth 5))
+    }
     Write-Output "$name $hash"
 } finally {
     Pop-Location

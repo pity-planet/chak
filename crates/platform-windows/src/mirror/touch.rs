@@ -131,6 +131,8 @@ fn give(g: Give) -> bool {
 /// Its window was closed: the phone is let go.
 pub fn enough() {
     WANTED.store(false, SeqCst);
+    // Wake the reader even when the phone has stopped sending pictures.
+    LINE.lock().unwrap_or_else(PoisonError::into_inner).take();
 }
 
 /// Brings the phone each time it is asked for, and draws until it is gone. `shown` hears of the window with its pictures,
@@ -144,12 +146,20 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
     while asked.recv().is_ok() {
         WANTED.store(true, SeqCst);
         let mut tries = 0;
+        let mut failure = None;
         while WANTED.load(SeqCst) && tries < 3 {
             tries += 1;
             let Some(keys) = keys().ok().flatten().filter(Keys::paired) else { break };
             let (to, from) = tokio::sync::mpsc::unbounded_channel();
-            *LINE.lock().unwrap_or_else(PoisonError::into_inner) = Some(to);
+            {
+                let mut line = LINE.lock().unwrap_or_else(PoisonError::into_inner);
+                if !WANTED.load(SeqCst) {
+                    break;
+                }
+                *line = Some(to);
+            }
             let (began, mut screen, mut seen) = (Instant::now(), None::<Screen>, false);
+            failure = None;
             let end = live(&keys, &image(), from, |got| {
                 match got {
                     Got::Open(model, at, glass) => {
@@ -165,7 +175,10 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
                         if screen.is_none() {
                             screen = Screen::new(side).map_err(|e| eprintln!("phone: screen: {e}")).ok();
                         }
-                        let Some(s) = screen.as_mut() else { return false };
+                        let Some(s) = screen.as_mut() else {
+                            failure = Some(News::VideoFailed);
+                            return false;
+                        };
                         match s.bare(p, began.elapsed().as_secs_f64()) {
                             Ok(n) if n > 0 && !seen => {
                                 seen = true;
@@ -174,7 +187,11 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
                                 shown(Some(s.handle().0 as isize));
                             }
                             Ok(_) => {}
-                            Err(e) => eprintln!("phone: picture: {e}"),
+                            Err(e) => {
+                                eprintln!("phone: picture: {e}");
+                                failure = Some(News::VideoFailed);
+                                return false;
+                            }
                         }
                         s.breathe();
                     }
@@ -194,6 +211,10 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
             std::thread::sleep(Duration::from_millis(60));
             drop(screen);
             if let Err(e) = end {
+                if e.starts_with("developer-image:") {
+                    failure = Some(News::ImageFailed);
+                    break;
+                }
                 eprintln!("phone: {e}");
             }
             if seen {
@@ -202,7 +223,7 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
             }
         }
         if WANTED.swap(false, SeqCst) {
-            tell(News::Reached(false));
+            tell(failure.unwrap_or(News::Reached(false)));
         }
         while asked.try_recv().is_ok() {}
     }

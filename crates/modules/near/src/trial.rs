@@ -79,8 +79,15 @@ pub fn run(keys: &Keys, dir: &Path, steps: &[String]) {
                     let mut screen = way.screen_of(if w.len() > 2 { n(2) as i64 } else { 1 }).await?;
                     let (began, mut many) = (Instant::now(), 0);
                     while began.elapsed() < Duration::from_millis(n(1) as u64) {
-                        many += i32::from(screen.next().await?.is_some());
+                        match screen.next().await {
+                            Ok(p) => many += i32::from(p.is_some()),
+                            Err(e) => {
+                                screen.stop().await;
+                                return Err(e);
+                            }
+                        }
                     }
+                    screen.stop().await;
                     println!("{many} pictures");
                 }
                 _ => println!("? {s}"),

@@ -28,6 +28,7 @@
   const SEASONS: [AmbientState["prefs"]["season"], string][] = [["none", "없음"], ["spring", "봄"], ["summer", "여름"], ["autumn", "가을"], ["winter", "겨울"], ["auto", "자동"]];
   /** The picker shows the scenes as they are now, each with the user's own cover and photo, but without words. */
   const shown = (scene: AmbientState["prefs"]["scene"]): AmbientState | null => (s ? { ...s, prefs: { ...s.prefs, scene, framing: "medium" } } : null);
+  const mac = navigator.userAgent.includes("Mac");
   const any = $derived(!!s?.players.some((p) => p.installed));
   const stateText = { playing: "재생 중", paused: "일시 정지", stopped: "정지" } as const;
 </script>
@@ -38,7 +39,7 @@
   <div class="group">
     {#each s.players as p (p.id)}
       <div class="row">
-        <span class="grow">{p.name}{#if !p.installed}<span class="note">설치되어 있지 않습니다</span>{:else if !p.running && !s.prefs.connected.includes(p.id)}<span class="note">앱을 먼저 여세요</span>{/if}</span>
+        <span class="grow">{p.name}{#if !mac}<span class="note">윈도우에서는 Spotify를 추천합니다. 여러 앱이 함께 재생되면 Spotify를 먼저 보여 줍니다</span>{/if}{#if !p.installed}<span class="note">설치되어 있지 않습니다</span>{:else if !p.running && !s.prefs.connected.includes(p.id)}<span class="note">앱을 먼저 여세요</span>{/if}</span>
         {#if p.installed}
           <button class="btn" type="button" disabled={!s.prefs.connected.includes(p.id) && !p.running}
             onclick={() => act(async () => { await call("media.connect", { player: p.id, connected: !s?.prefs.connected.includes(p.id) }); })}>{s.prefs.connected.includes(p.id) ? "연결 해제" : "연결"}</button>

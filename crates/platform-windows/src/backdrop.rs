@@ -1,6 +1,9 @@
 //! A bottom-level window. Explorer owns the desktop and its icons.
 use ol_core::{window::Rect, AppError, AppResult};
-use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
+use windows::Win32::{
+    Foundation::{HANDLE, HWND},
+    UI::WindowsAndMessaging::*,
+};
 
 pub fn show(hwnd: isize, area: Rect) -> AppResult<()> {
     let window = HWND(hwnd as _);
@@ -14,6 +17,9 @@ pub fn show(hwnd: isize, area: Rect) -> AppResult<()> {
         if GetWindowLongW(window, GWL_EXSTYLE) as u32 & wanted != wanted {
             return Err(failed());
         }
+        // It fills the screen, and Windows would take it for an app in full screen and keep a hidden taskbar away. This is
+        // the mark the system has for windows that are none.
+        SetPropW(window, windows::core::w!("NonRudeHWND"), Some(HANDLE(1 as _))).map_err(|_| failed())?;
         SetLayeredWindowAttributes(window, Default::default(), 255, LWA_ALPHA).map_err(|_| failed())?;
         let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED;
         SetWindowPos(window, Some(HWND_BOTTOM), 0, 0, 0, 0, how).map_err(|_| failed())?;

@@ -25,7 +25,19 @@ pub fn program() -> Option<(PathBuf, Vec<String>)> {
         return Some((std::env::current_exe().ok()?, vec![super::glass::STAND_IN.into()]));
     }
     let exe = std::env::current_exe().ok()?.with_file_name("mirror").join("uxplay-windows.exe");
-    exe.is_file().then_some((exe, Vec::new()))
+    if exe.is_file() {
+        return Some((exe, Vec::new()));
+    }
+    // A separate interactive installation may be in Program Files. Never search PATH or Downloads.
+    ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .flat_map(|root| {
+            ["uxplay-windows", "UxPlay", "UxPlay for Windows"]
+                .map(|name| PathBuf::from(&root).join(name).join("uxplay-windows.exe"))
+        })
+        .find(|path| path.is_file())
+        .map(|path| (path, Vec::new()))
 }
 /// The phone knows a receiver by this. The same for one computer every time, another one for each computer.
 fn address() -> String {

@@ -294,6 +294,12 @@ impl Store {
         }
         Ok(out)
     }
+    /// Whether it was ever turned on or off by hand.
+    pub fn module_decided(&self, module: ModuleId) -> AppResult<bool> {
+        self.conn
+            .query_row("SELECT EXISTS(SELECT 1 FROM modules WHERE id=?1)", [module.as_str()], |r| r.get(0))
+            .map_err(db)
+    }
     pub fn set_module(&self, module: ModuleId, enabled: bool) -> AppResult<()> {
         self.conn
             .execute(
@@ -639,6 +645,9 @@ mod tests {
         let s = Store::open(d.path()).unwrap();
         assert_eq!(s.setting("theme").unwrap().as_deref(), Some("light"));
         assert_eq!(s.enabled_modules().unwrap(), BTreeSet::from([ModuleId::File]));
+        // What was turned off stays decided; what was never touched is not.
+        let decided = |m| s.module_decided(m).unwrap();
+        assert!(decided(ModuleId::File) && decided(ModuleId::Flow) && !decided(ModuleId::Window));
     }
 
     #[test]
