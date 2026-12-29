@@ -1223,7 +1223,7 @@ mod tests {
         let (mut old, mut many) = (look(), 0);
         let began = Instant::now();
         while began.elapsed() < Duration::from_millis(2000) {
-            hid.mouse(0, if began.elapsed().as_millis() / 400 % 2 == 0 { 4 } else { -4 }, 0, 0);
+            hid.mouse(0, if (began.elapsed().as_millis() / 400).is_multiple_of(2) { 4 } else { -4 }, 0, 0);
             let now = look();
             if !super::super::find::differs(&old, &now, &all(&now)).is_empty() {
                 many += 1;

@@ -90,7 +90,7 @@ fn number() -> u64 {
 }
 fn screen(which: usize) -> Option<Rect> {
     let all = crate::displays::list().ok()?;
-    all.get(which % all.len().max(1)).map(|d| d.frame.clone())
+    all.get(which % all.len().max(1)).map(|d| d.frame)
 }
 fn answer(me: &Inner, c: TcpStream) {
     let _ = c.set_read_timeout(Some(Duration::from_secs(60)));
@@ -198,10 +198,8 @@ fn see(me: &Inner, mut out: TcpStream) {
     (me.told)();
 }
 fn sum(px: &[u8]) -> u64 {
-    px.chunks_exact(8).fold(0u64, |a, c| {
-        (a.rotate_left(5) ^ u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
-            .wrapping_mul(0x517c_c1b7_2722_0a95)
-    })
+    let all = px.as_chunks::<8>().0;
+    all.iter().fold(0, |a: u64, c| (a.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(0x517c_c1b7_2722_0a95))
 }
 /// The screen with the pointer, blue first, smaller by a whole number.
 fn picture(r: &Rect) -> Option<(u32, u32, Vec<u8>)> {
