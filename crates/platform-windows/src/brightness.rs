@@ -246,8 +246,7 @@ pub fn watch(tell: impl Fn(&str, f64, Option<bool>) + Send + 'static) -> Arc<Ato
 /// A key of Windows goes a tenth at once. The light glides there instead, as with a slider, to the very level that Windows
 /// has chosen, so that the two never disagree.
 const TENTH: u32 = 10;
-/// A hundredth each time, so that quick presses run into each other without a stop.
-const BEAT: Duration = Duration::from_millis(11);
+const BEAT: Duration = Duration::from_millis(8);
 /// So long after a glide a level that Windows writes once more is put right.
 const GUARD: Duration = Duration::from_millis(300);
 
@@ -255,9 +254,9 @@ const GUARD: Duration = Duration::from_millis(300);
 fn by_key(goal: u32, now: u32) -> bool {
     now.abs_diff(goal) == TENTH || (now == 0 || now == 100) && (1..TENTH).contains(&now.abs_diff(goal))
 }
-/// One beat on the way there: evenly, and faster only when it is far behind.
+/// One beat on the way there: the screen takes a new level sixty times a second, and three of them have to be enough.
 fn glide(level: u32, goal: u32) -> u32 {
-    let by = level.abs_diff(goal).div_ceil(12);
+    let by = level.abs_diff(goal).div_ceil(2);
     if goal > level {
         level + by
     } else {
@@ -298,13 +297,12 @@ fn listen(on: &AtomicBool, tell: &impl Fn(&str, f64, Option<bool>)) -> Option<()
             } else if put == Some(now) {
                 // The own step.
             } else if goal.is_some_and(|g| by_key(g, now)) {
-                // The light first: until then it stands where Windows has put it at once.
                 level = if gliding { level } else { before.unwrap_or(level) };
                 (goal, until) = (Some(now), Some(Instant::now() + GUARD));
                 level = glide(level, now);
                 put = Some(level);
-                panel::put(level);
                 tell(id, f64::from(now) / 100.0, Some(now == 0 || now == 100));
+                panel::put(level);
             } else if let Some(g) = goal.filter(|_| until.is_some_and(|u| Instant::now() < u)) {
                 level = if gliding { level } else { g };
                 put = Some(level);
@@ -375,7 +373,7 @@ mod tests {
                 l = glide(l, to);
                 n += 1;
             }
-            assert!((4..=12).contains(&n), "{from} to {to} in {n}");
+            assert!((2..=5).contains(&n), "{from} to {to} in {n}");
         }
         assert!(by_key(50, 60) && by_key(50, 40) && by_key(6, 0) && !by_key(50, 53) && !by_key(50, 50));
     }

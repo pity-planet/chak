@@ -24,7 +24,7 @@ const COME: (f64, f64) = (3200.0, 106.0);
 const PUSH: (f64, f64) = (900.0, 60.0);
 const GO: (f64, f64) = (260.0, 31.0);
 /// The bar covers most of its way in this time.
-const FOLLOW: f64 = 0.022;
+const FOLLOW: f64 = 0.009;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Show {
@@ -265,11 +265,12 @@ fn run(from: &Receiver<Do>) {
 fn play(page: &Sheet, first: Show, from: &Receiver<Do>) -> Option<Show> {
     let mid = ROOM.1 / 2.0;
     let mut now = first;
-    let mut deep = Swing { at: 0.0, speed: 0.0, to: DEEP };
-    let mut half = Swing { at: 16.0, speed: 0.0, to: HALF };
+    // Most of it stands there in the very first picture: the hand has pressed already.
+    let mut deep = Swing { at: DEEP * 0.7, speed: 0.0, to: DEEP };
+    let mut half = Swing { at: HALF * 0.8, speed: 0.0, to: HALF };
     // How far it gives when the key can do no more.
     let mut give = Swing::default();
-    let (mut level, mut seen) = (now.level, 0.0f64);
+    let (mut level, mut seen) = (now.level, 0.7f64);
     let (mut last, mut heard) = (Instant::now(), Instant::now());
     let mut going = false;
     // Something of it at once, in the very first picture.

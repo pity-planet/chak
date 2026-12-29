@@ -379,8 +379,12 @@ fn follow_light(app: &AppHandle, wanted: bool) {
                 show(&h, Some(id), Edge::Left, level, end);
             }
             crate::dark::level(&h, id, level);
-            let state = h.state::<Arc<App>>();
-            state.bus.publish("control.changed", None, json!({ "displayId": id, "level": level }));
+            // The pages hear of it later; the light does not wait for them.
+            let (h, id) = (h.clone(), id.to_owned());
+            std::thread::spawn(move || {
+                let state = h.state::<Arc<App>>();
+                state.bus.publish("control.changed", None, json!({ "displayId": id, "level": level }));
+            });
         }));
     }
 }
