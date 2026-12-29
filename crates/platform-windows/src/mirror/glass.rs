@@ -24,8 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[cfg(feature = "probe")]
 pub const STAND_IN: &str = "--phone-stand-in";
-/// In points: how large the phone is by itself, how thick its edge, and how near its corners it is made larger.
-const TALL: f64 = 844.0;
+/// In points: how thick its edge is, and how near its corners it is made larger.
 const EDGE: f64 = 9.0;
 const GRIP: f64 = 40.0;
 /// How large it is on the phone, in its own points.
@@ -114,7 +113,7 @@ fn move_to(h: HWND, r: Rect, how: SET_WINDOW_POS_FLAGS) {
 // ---- the picture
 
 /// The part of the square window of the receiver that the phone fills.
-fn part(wide: f64, tall: f64, ratio: f64) -> RECT {
+pub fn part(wide: f64, tall: f64, ratio: f64) -> RECT {
     let (w, h) = if wide / tall > ratio { (tall * ratio, tall) } else { (wide, wide / ratio) };
     let (x, y) = ((wide - w) / 2.0, (tall - h) / 2.0);
     // A hair less, so that nothing of the black beside it is seen.
@@ -223,7 +222,7 @@ fn lose() {
     }
     if shown {
         free();
-        give(Do::On(false));
+        give(Do::On(None));
         say("gone");
         by_itself(false);
         // SAFETY: our own window.
@@ -242,7 +241,7 @@ fn home(me: HWND) -> Rect {
     // SAFETY: a live output of the size that is told.
     let _ = unsafe { GetMonitorInfoW(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), &mut m) };
     let a = crate::displays::rect(m.rcWork);
-    let long = (TALL * k).min(a.h - 60.0 * k);
+    let long = super::long_side(a.x, a.y, k, a.h - 60.0 * k);
     let (w, h) = if ratio() < 1.0 { (long * ratio(), long) } else { (long, long / ratio()) };
     let (w, h) = (w.round(), h.round());
     Rect::new((a.x + a.w - w - 48.0 * k).round(), (a.y + (a.h - h) / 2.0).round(), w, h)
@@ -255,7 +254,7 @@ fn settle(me: HWND) {
         g.shown.set(true);
         g.card.set(false);
     });
-    give(Do::On(true));
+    give(Do::On(Some(video.0 as isize)));
     screen();
     move_to(me, home(me), SWP_NOSENDCHANGING);
     lay();
@@ -464,7 +463,7 @@ unsafe extern "system" fn on_edge(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             WM_SIZING => {
                 let r = &mut *(l.0 as *mut RECT);
                 let e = 2.0 * (EDGE * scale(h)).round();
-                let wide = f64::from(r.right - r.left).max(200.0 * scale(h) + e) - e;
+                let wide = f64::from(r.right - r.left).max(150.0 * scale(h) + e) - e;
                 let (nw, nh) = ((wide + e) as i32, ((wide / ratio()).round() + e) as i32);
                 if matches!(w.0 as u32, WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT) {
                     r.left = r.right - nw;
@@ -477,6 +476,12 @@ unsafe extern "system" fn on_edge(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                     r.bottom = r.top + nh;
                 }
                 return LRESULT(1);
+            }
+            WM_EXITSIZEMOVE => {
+                let r = frame_of(me);
+                let size = r.w.max(r.h) / super::real(r.x + r.w / 2.0, r.y + r.h / 2.0, scale(me)) * 100.0;
+                super::SIZE.store(size.round() as u32, SeqCst);
+                say(&format!("sized {size:.0}"));
             }
             WM_WINDOWPOSCHANGED => {
                 let p = &*(l.0 as *const WINDOWPOS);
@@ -767,6 +772,10 @@ pub fn run(device: Option<String>, caps: bool) {
         // Nobody speaks any more: the app is gone, however it went.
         std::thread::spawn(move || {
             for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                if let Some(n) = line.strip_prefix("size ").and_then(|n| n.parse().ok()) {
+                    super::SIZE.store(n, SeqCst);
+                    continue;
+                }
                 let all = ["card", "free", "home", "apps", "search"];
                 if let Some(i) = all.iter().position(|w| *w == line) {
                     post(ASKED, i);

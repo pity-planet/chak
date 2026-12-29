@@ -22,7 +22,7 @@ const END: f64 = 31.0;
 const HANDLE: f64 = 150.0;
 /// The handle at rest and with its buttons: half its height and how far it reaches.
 const REST: (f64, f64) = (26.0, 16.0);
-const OPEN: (f64, f64) = (92.0, 124.0);
+const OPEN: (f64, f64) = (110.0, 124.0);
 /// The drop says itself when it covers the place. A page that sleeps must not keep the window away for good.
 const COVERS: Duration = Duration::from_millis(1100);
 /// Until the way through it is clear, and until it is back in the edge.

@@ -25,6 +25,8 @@ struct Prefs {
     on: bool,
     /// Whether this computer waits for the screen of the phone.
     screen: bool,
+    /// How large it is here for how large it is in the hand.
+    size: f64,
     /// Whether the drop shows the words, or only the app they are from.
     words: bool,
     /// The device that was chosen, where there are several.
@@ -34,7 +36,7 @@ struct Prefs {
 }
 impl Default for Prefs {
     fn default() -> Self {
-        Self { on: true, screen: true, words: true, device: None, quiet: BTreeMap::new() }
+        Self { on: true, screen: true, size: 1.0, words: true, device: None, quiet: BTreeMap::new() }
     }
 }
 #[derive(Default)]
@@ -78,6 +80,7 @@ fn changed(app: &AppHandle) {
 fn refresh_screen(app: &AppHandle, a: &App) {
     static RUNS: Mutex<Option<(Option<String>, bool)>> = Mutex::new(None);
     let p = prefs(a);
+    let p_size = p.size;
     let caps = a.store().setting("caps_hangul").ok().flatten().as_deref() == Some("1");
     let real = !a.demo || std::env::var_os("OL_PHONE_STAND_IN").is_some();
     let wanted = (p.screen && real && !a.is_paused() && mirror::receiver_there()).then_some((p.device, caps));
@@ -88,6 +91,7 @@ fn refresh_screen(app: &AppHandle, a: &App) {
     mirror::stop();
     came(app, mirror::Said::Gone);
     if let Some((device, caps)) = &wanted {
+        mirror::set_size(p_size);
         let h = app.clone();
         mirror::start(device.as_deref(), *caps, Arc::new(move |s| came(&h, s)));
     }
@@ -104,6 +108,7 @@ fn came(app: &AppHandle, said: mirror::Said) {
             }
         }
         mirror::Said::Turned => return crate::over::phone_turned(app),
+        mirror::Said::Sized(size) => return keep_size(app, size),
         mirror::Said::Hands(on) => app.state::<Phone>().state().hands = on,
         mirror::Said::Gone => {
             let was = {
@@ -117,6 +122,30 @@ fn came(app: &AppHandle, said: mirror::Said) {
         }
     }
     changed(app);
+}
+fn keep_size(app: &AppHandle, size: f64) {
+    let a = app.state::<Arc<App>>().inner().clone();
+    let p = Prefs { size: size.clamp(mirror::SIZES.0, mirror::SIZES.1), ..prefs(&a) };
+    mirror::set_size(p.size);
+    let saved = a.store().set_setting(PREFS, &json!(p).to_string());
+    if let Err(e) = saved {
+        eprintln!("phone: {}", e.message);
+    }
+}
+/// One step smaller or larger. Its own size is always one of them.
+pub fn resize(app: &AppHandle, larger: bool) -> AppResult<()> {
+    const STEPS: [f64; 8] = [0.6, 0.7, 0.85, 1.0, 1.15, 1.3, 1.5, 1.75];
+    let now = prefs(&app.state::<Arc<App>>()).size;
+    let next = if larger {
+        STEPS.iter().copied().find(|s| *s > now + 0.02)
+    } else {
+        STEPS.iter().rev().copied().find(|s| *s < now - 0.02)
+    };
+    if let Some(size) = next {
+        keep_size(app, size);
+        crate::over::phone_turned(app);
+    }
+    Ok(())
 }
 /// Brings the screen of the phone. While there is none, it says what is to be done at the phone, which alone can begin.
 fn open(app: &AppHandle) -> AppResult<()> {

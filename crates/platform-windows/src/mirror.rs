@@ -5,14 +5,17 @@
 //! That window belongs to a helper, this same program started with a word: it is then a window like that of any other app
 //! for everything that handles windows, and whatever happens to the receiver happens there.
 
+mod find;
 mod glass;
 mod hands;
 mod receiver;
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -34,6 +37,8 @@ pub enum Said {
     Gone,
     /// The mouse and the keyboard have reached the phone, or have not.
     Hands(bool),
+    /// Somebody has pulled at a corner: how large it is now, for how large it is in the hand.
+    Sized(f64),
 }
 struct Running {
     child: Child,
@@ -57,6 +62,7 @@ pub fn start(device: Option<&str>, caps: bool, heard: Arc<dyn Fn(Said) + Send + 
     let made = std::env::current_exe().and_then(|exe| {
         Command::new(exe)
             .args([HELPER, device.unwrap_or("-"), if caps { "1" } else { "0" }])
+            .arg(SIZE.load(Ordering::SeqCst).to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -89,6 +95,7 @@ pub fn start(device: Option<&str>, caps: bool, heard: Arc<dyn Fn(Said) + Send + 
                     n.window = 0;
                     Said::Gone
                 }
+                ["sized", n] => Said::Sized(n.parse().unwrap_or(100.0) / 100.0),
                 ["hands", on] => Said::Hands(on == "1"),
                 _ => continue,
             };
@@ -138,6 +145,42 @@ pub fn form() -> (f64, f64) {
         FORM
     }
 }
+/// The screen of the phone is so long, in millimetres.
+const LONG: f64 = 139.8;
+/// How large it is here for how large it is in the hand, in hundredths.
+static SIZE: AtomicU32 = AtomicU32::new(100);
+pub const SIZES: (f64, f64) = (0.6, 2.0);
+pub fn set_size(size: f64) {
+    SIZE.store((size.clamp(SIZES.0, SIZES.1) * 100.0).round() as u32, Ordering::SeqCst);
+    say(&format!("size {}", SIZE.load(Ordering::SeqCst)));
+}
+/// So many pixels of the screen at this place are as long as the phone. A screen that does not say how large it is, or
+/// says nonsense, counts as one on which a point is as large as on the phone.
+pub fn real(x: f64, y: f64, scale: f64) -> f64 {
+    let at = POINT { x: x as i32, y: y as i32 };
+    let mut m = MONITORINFOEXW::default();
+    m.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    // SAFETY: a live output of the size that is told, and a drawing place that is given back.
+    let per = unsafe {
+        let screen = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+        let _ = GetMonitorInfoW(screen, (&raw mut m).cast());
+        let dc = CreateDCW(None, PCWSTR(m.szDevice.as_ptr()), None, None);
+        let (px, mm) = (GetDeviceCaps(Some(dc), DESKTOPVERTRES), GetDeviceCaps(Some(dc), VERTSIZE));
+        let _ = DeleteDC(dc);
+        f64::from(px) / f64::from(mm.max(1))
+    };
+    // Between 60 and 500 to an inch.
+    if (2.4..=19.7).contains(&per) {
+        LONG * per
+    } else {
+        844.0 * scale
+    }
+}
+/// How long it is to be on the screen at this place, where there is so much room.
+pub fn long_side(x: f64, y: f64, scale: f64, room: f64) -> f64 {
+    (real(x, y, scale) * f64::from(SIZE.load(Ordering::SeqCst)) / 100.0).min(room).round()
+}
+
 /// The round corners of the phone, for a window that is so wide and so high.
 pub fn radius(w: f64, h: f64) -> f64 {
     w.min(h) * 47.0 / 390.0
@@ -160,21 +203,25 @@ pub fn ask(what: Ask) -> bool {
         Ask::Apps => "apps",
         Ask::Search => "search",
     };
+    say(word)
+}
+fn say(word: &str) -> bool {
     let mut n = now();
     n.running.as_mut().is_some_and(|r| writeln!(r.to, "{word}").and_then(|()| r.to.flush()).is_ok())
 }
 /// The helper itself, which never becomes an app.
 pub fn serve() -> bool {
-    let args: Vec<String> = std::env::args().skip(1).take(3).collect();
+    let args: Vec<String> = std::env::args().skip(1).take(4).collect();
     #[cfg(feature = "probe")]
     if args.first().is_some_and(|a| a == glass::STAND_IN) {
         glass::stand_in();
         return true;
     }
-    let [word, device, caps] = &args[..] else { return false };
+    let [word, device, caps, size] = &args[..] else { return false };
     if word != HELPER {
         return false;
     }
+    SIZE.store(size.parse().unwrap_or(100), Ordering::SeqCst);
     glass::run(Some(device.clone()).filter(|d| d != "-"), caps == "1");
     true
 }
@@ -244,74 +291,15 @@ fn lies(l: &Look) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
+    use super::find::{differs, spots, Part};
     use super::*;
     use crate::iphone::hid::Hid;
     use std::time::Duration;
 
-    /// How many points at once, how often, and how many times.
-    const STEPS: [(i32, u64, i32); 14] = [
-        (1, 8, 200),
-        (2, 8, 100),
-        (3, 8, 66),
-        (4, 8, 50),
-        (6, 8, 33),
-        (8, 8, 25),
-        (10, 8, 20),
-        (10, 24, 20),
-        (14, 8, 12),
-        (20, 8, 8),
-        (20, 24, 8),
-        (30, 8, 5),
-        (40, 8, 3),
-        (60, 8, 2),
-    ];
     fn nap(ms: u64) {
         std::thread::sleep(Duration::from_millis(ms));
     }
-    /// Blocks of eight that differ, in points of a phone 844 high.
-    fn differs(a: &Look, b: &Look) -> Vec<(f64, f64)> {
-        let k = 844.0 / f64::from(a.tall);
-        let left = (f64::from(a.wide) - f64::from(a.tall) * 1170.0 / 2532.0) / 2.0;
-        let mut all = Vec::new();
-        for y in 0..a.tall / 8 {
-            for x in 0..a.wide / 8 {
-                let mut d = 0i32;
-                for j in 0..8 {
-                    for i in 0..8 {
-                        let at = (((y * 8 + j) * a.wide + x * 8 + i) * 4) as usize;
-                        d += (0..3).map(|c| (i32::from(a.px[at + c]) - i32::from(b.px[at + c])).abs()).sum::<i32>();
-                    }
-                }
-                if d > 64 * 3 * 5 {
-                    all.push(((f64::from(x * 8 + 4) - left) * k, f64::from(y * 8 + 4) * k));
-                }
-            }
-        }
-        all
-    }
-    /// The pointer went down along the diagonal: where it is there now, and how large it seems.
-    fn found(moved: &[(f64, f64)], still: &[(f64, f64)]) -> String {
-        let new: Vec<_> = moved
-            .iter()
-            .filter(|p| {
-                p.0 > 30.0
-                    && (p.0 - p.1).abs() < 26.0
-                    && !still.iter().any(|s| (s.0 - p.0).abs() + (s.1 - p.1).abs() < 9.0)
-            })
-            .collect();
-        if new.is_empty() {
-            return "nothing".into();
-        }
-        let of = |f: fn(&(f64, f64)) -> f64| {
-            let mut v: Vec<f64> = new.iter().map(|p| f(p)).collect();
-            v.sort_by(f64::total_cmp);
-            (v[0], v[v.len() / 2], v[v.len() - 1])
-        };
-        let (x, y) = (of(|p| p.0), of(|p| p.1));
-        format!("{} blocks x {:.0}..{:.0} mid {:.0}  y {:.0}..{:.0} mid {:.0}", new.len(), x.0, x.2, x.1, y.0, y.2, y.1)
-    }
-
-    /// Moves the pointer of the phone by known steps and finds it in the picture. Presses nothing.
+    /// Moves the pointer of the phone by known steps, across, down and both, and finds it in the picture. Presses nothing.
     #[test]
     #[ignore = "needs an iPhone that shows its screen here"]
     fn how_far_a_step_goes() {
@@ -333,31 +321,57 @@ mod tests {
             nap(50);
         }
         println!("{} mouse taken {}", device.model, hid.heard_by().0 > 0);
-        nap(600);
-        let still = look(h).unwrap();
-        nap(300);
-        let lit = still.px.as_chunks::<4>().0.iter().filter(|p| p[..3].iter().any(|c| *c > 12)).count();
-        println!("lit {} of {}", lit, still.px.len() / 4);
-        let mut noise = differs(&still, &look(h).unwrap());
-        println!("{}x{}, by itself: {}", still.wide, still.tall, noise.len());
-        for (step, wait, n) in STEPS {
-            for _ in 0..6 {
+        nap(500);
+        let ways = [
+            (2, 0, 100),
+            (4, 0, 60),
+            (6, 0, 40),
+            (10, 0, 20),
+            (14, 0, 14),
+            (20, 0, 9),
+            (28, 0, 6),
+            (40, 0, 4),
+            (0, 4, 100),
+            (0, 10, 40),
+            (0, 20, 20),
+            (0, 28, 12),
+            (0, 40, 8),
+            (3, 3, 70),
+            (10, 10, 16),
+            (14, 14, 12),
+            (20, 20, 8),
+            (28, 28, 5),
+            (5, 15, 25),
+            (10, 30, 12),
+        ];
+        for (dx, dy, n) in ways {
+            for _ in 0..3 {
                 hid.mouse(0, -400, -400, 0);
                 nap(16);
             }
-            nap(450);
+            nap(330);
             let a = look(h).unwrap();
-            nap(200);
-            noise.extend(differs(&a, &look(h).unwrap()));
-            let t = std::time::Instant::now();
             for _ in 0..n {
-                hid.mouse(0, step, step, 0);
-                nap(wait);
+                hid.mouse(0, dx, dy, 0);
+                nap(8);
             }
-            let took = t.elapsed();
-            nap(450);
-            let there = found(&differs(&a, &look(h).unwrap()), &noise);
-            println!("{n} x {step} = {} every {wait} ms ({took:.0?}): {there}", n * step);
+            nap(380);
+            let b = look(h).unwrap();
+            let all = Part { left: 0, top: 0, right: b.wide, bottom: b.tall };
+            let still = differs(&b, &look(h).unwrap(), &all);
+            let moved = differs(&a, &b, &all).difference(&still).copied().collect();
+            let k = 844.0 / f64::from(b.tall);
+            let left = (f64::from(b.wide) - f64::from(b.tall) * 1170.0 / 2532.0) / 2.0;
+            let at: Vec<String> = spots(moved, 14.0 / k..=40.0 / k)
+                .into_iter()
+                .map(|p| ((p.0 - left) * k, p.1 * k))
+                .filter(|p| p.0 + p.1 > 34.0)
+                .map(|p| {
+                    let g = p.0.hypot(p.1) / f64::from(n) / f64::from(dx).hypot(f64::from(dy));
+                    format!("{:.0},{:.0} (by {g:.3})", p.0, p.1)
+                })
+                .collect();
+            println!("{n} x ({dx},{dy}): {}", at.join("  "));
         }
     }
 }

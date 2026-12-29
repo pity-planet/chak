@@ -81,7 +81,7 @@ fn seat(p: &slide::Prefs, d: &Display) -> Rect {
     let x = if p.edge == Edge::Left { d.frame.x } else { d.frame.x + d.frame.w - width };
     Rect::new(x, area.y + GAP * k, width, area.h - 2.0 * GAP * k)
 }
-/// The phone keeps its form: as high as there is room, up to its own size, in the middle of the side.
+/// The phone keeps its form, as large as in the hand or as large as the person made it, in the middle of the side.
 fn seat_of(i: &Item, p: &slide::Prefs, d: &Display) -> Rect {
     if !mirror::is(&i.window) {
         return seat(p, d);
@@ -89,7 +89,8 @@ fn seat_of(i: &Item, p: &slide::Prefs, d: &Display) -> Rect {
     let (area, k) = (&d.work_area, d.scale);
     let (w, h) = mirror::form();
     let room = (area.w * 0.62, area.h - 2.0 * GAP * k);
-    let by = (room.0 / w).min(room.1 / h).min(844.0 * k / w.max(h));
+    let long = mirror::long_side(area.x + area.w / 2.0, area.y + area.h / 2.0, k, f64::MAX);
+    let by = (room.0 / w).min(room.1 / h).min(long / w.max(h));
     let (w, h) = ((w * by).round(), (h * by).round());
     let x = if p.edge == Edge::Left { d.frame.x } else { d.frame.x + d.frame.w - w };
     Rect::new(x, (area.y + (area.h - h) / 2.0).round(), w, h)
@@ -354,19 +355,33 @@ fn phone(app: &AppHandle) -> Option<u32> {
     let id = mirror::id()?;
     of(app).state().items.iter().find(|i| i.window == id).map(|i| i.slot)
 }
-/// It was turned, and has another form now.
+/// It was turned, or is to have another size.
 pub fn phone_turned(app: &AppHandle) {
     let Some(slot) = phone(app) else { return };
-    let out = {
-        let o = of(app);
+    log(refit(app, slot));
+}
+fn refit(app: &AppHandle, slot: u32) -> AppResult<()> {
+    let o = of(app);
+    let _lock = o.moving.lock().unwrap_or_else(PoisonError::into_inner);
+    {
         let s = o.state();
-        s.shown && s.current == Some(slot)
-    };
-    if out {
-        crate::rim::drop_it(app);
-        of(app).state().shown = false;
-        log(bring_in(app, slot, false));
+        if !s.shown || s.current != Some(slot) {
+            // It gets its new form when it comes.
+            return Ok(());
+        }
     }
+    let i = o.item(slot)?;
+    let (p, d) = (app.state::<Slide>().prefs(), slide::display_in_use(app)?);
+    let home = o.app.platform.place_window(&i.window, seat_of(&i, &p, &d))?;
+    let many = o.state().items.len() > 1;
+    let mut at = Ok(home);
+    crate::rim::come(app, home, p.edge, d.scale, how(&i, many, &p), true, |rim| {
+        at = native::seat(&i.window, home, rim);
+    });
+    let at = at?;
+    app.state::<WindowService>().note_place(slot, at)?;
+    mind(app, slot, at);
+    Ok(())
 }
 /// `id` is what its window was.
 pub fn phone_went(app: &AppHandle, id: &str) {
@@ -653,6 +668,8 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             ("out", Some(slot)) => remove(&h, slot)?,
             ("home", Some(_)) => drop(mirror::ask(mirror::Ask::Home)),
             ("apps", Some(_)) => drop(mirror::ask(mirror::Ask::Apps)),
+            ("smaller", Some(_)) => crate::iphone::resize(&h, false)?,
+            ("larger", Some(_)) => crate::iphone::resize(&h, true)?,
             _ => return Err(AppError::invalid("없는 단추입니다.")),
         }
         Ok(of(&h).view())

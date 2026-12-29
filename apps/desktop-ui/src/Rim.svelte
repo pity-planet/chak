@@ -27,7 +27,7 @@
   const place = (along: number, far: number) => [right ? v!.w - far : far, along] as const;
   const rows = $derived<[string, Pic, string][]>(!v ? [] : [
     ["in", right ? "right" : "left", "넣기"], ...(v.many ? [["next", "stack", "다음 앱"] as [string, Pic, string]] : []),
-    ...(v.phone ? [["home", "phone", "홈 화면"], ["apps", "windows", "앱 전환"]] as [string, Pic, string][] : [["width", v.wide ? "minus" : "plus", v.wide ? "좁게" : "넓게"] as [string, Pic, string]]), ["out", "out", "창으로 꺼내기"],
+    ...(v.phone ? [["home", "phone", "홈 화면"], ["apps", "windows", "앱 전환"], ["size", "phone", "크기"]] as [string, Pic, string][] : [["width", v.wide ? "minus" : "plus", v.wide ? "좁게" : "넓게"] as [string, Pic, string]]), ["out", "out", "창으로 꺼내기"],
   ]);
   /** The way through to the window, a hair smaller than that, so that nothing shines through between the two. */
   function hole(): string {
@@ -88,6 +88,8 @@
     clearTimeout(leaving);
     leaving = window.setTimeout(() => { if (!open) return; open = false; over = -1; shine(-1); void call("rim.open", { on: false }); if (settled) bend(26, 16, CALM); }, 300);
   }
+  /** Several steps may follow each other, so the handle stays open. */
+  const size = (what: string) => void call("over.tool", { what }).catch(() => {});
   function pick(what: string) { open = false; over = -1; shine(-1); void call("rim.open", { on: false }); if (settled) bend(26, 16, CALM); void call("over.tool", { what }).catch(() => {}); }
   onMount(() => {
     const paint = follow(["motion", "contrast"]);
@@ -108,7 +110,11 @@
       <span class={["sign", { gone: open }]}><Pix name={right ? "right" : "left"} size={11} /></span>
       <div class={["rows", { open }]} style:height={`${rows.length * ROW}px`}>
         {#each rows as [id, pic, name], i (id)}
-          <button type="button" tabindex={open ? 0 : -1} onpointerenter={() => point(i)} onclick={() => (open ? pick(id) : unfold())}><Pix name={pic} size={11} /><span>{name}</span></button>
+          {#if id === "size"}
+            <div class="two" role="group" aria-label={name} onpointerenter={() => point(i)}>{#each [["smaller", "minus", "작게"], ["larger", "plus", "크게"]] as const as [to, sign, say] (to)}<button type="button" tabindex={open ? 0 : -1} aria-label={say} title={say} onclick={() => (open ? size(to) : unfold())}><Pix name={sign} size={11} /></button>{/each}</div>
+          {:else}
+            <button type="button" tabindex={open ? 0 : -1} onpointerenter={() => point(i)} onclick={() => (open ? pick(id) : unfold())}><Pix name={pic} size={11} /><span>{name}</span></button>
+          {/if}
         {/each}
       </div>
     </div>
@@ -123,5 +129,6 @@
   .sign { position: absolute; top: 50%; left: 8px; translate: -50% -50%; transition: opacity 200ms 120ms; } .right .sign { left: auto; right: 8px; translate: 50% -50%; } .gone { opacity: 0; transition: opacity 80ms; }
   .rows { position: absolute; top: 50%; left: 8px; right: 8px; translate: 0 -50%; opacity: 0; pointer-events: none; transition: opacity 80ms; } .rows.open { opacity: 1; pointer-events: auto; transition: opacity 200ms 80ms; }
   .light { position: absolute; top: calc(50% - 100px); width: 150px; height: 200px; pointer-events: none; } .light :global(.glow) { display: block; width: 100%; height: 100%; }
+  .two { display: flex; gap: 4px; } .two button { justify-content: center; padding: 0; background: #ffffff1f; }
   button { position: relative; display: flex; align-items: center; gap: 7.5px; width: 100%; height: 30px; margin: 2px 0; padding: 0 0 0 10.5px; border: 0; border-radius: 15px; background: none; color: #fff; font-size: 12px; font-weight: 500; text-align: left; white-space: nowrap; } button:hover { background: #ffffff33; }
 </style>

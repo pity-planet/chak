@@ -23,29 +23,36 @@ pub enum Do {
     Screen(f64, f64),
     /// Nothing is held any more.
     Free,
-    /// Its screen is here, or is gone. A phone with a keyboard hides its own, so it only has this one meanwhile.
-    On(bool),
+    /// Its screen is here, in this window of the receiver, or is gone. A phone with a keyboard hides its own, so it only
+    /// has this one meanwhile.
+    On(Option<isize>),
 }
 /// How often the phone is told of a movement.
 const BEAT: Duration = Duration::from_millis(8);
-/// How far the pointer goes for one, by how much is told at once. A phone makes large movements larger; how quickly they
-/// follow each other changes nothing. Found on an iPhone 14 with the speed it comes with, along the diagonal.
-const GAIN: [(f64, f64); 10] = [
-    (0.0, 0.90),
-    (2.0, 0.90),
-    (3.0, 1.10),
-    (4.0, 1.18),
-    (6.0, 1.29),
-    (8.0, 1.37),
-    (10.0, 1.39),
-    (14.0, 1.40),
-    (20.0, 1.59),
-    (40.0, 2.14),
+/// What follows the way into the corner too closely is lost in it.
+const ARRIVE: Duration = Duration::from_millis(45);
+/// So long the phone keeps its pointer where it was left. Later somebody may have touched the phone itself.
+const KEEPS: Duration = Duration::from_secs(6);
+/// How far the pointer goes for one, by how much is told at once, whichever way it goes. A phone makes large movements
+/// larger; how quickly they follow each other changes nothing. Found on an iPhone 14 with the speed it comes with.
+const GAIN: [(f64, f64); 9] = [
+    (0.0, 0.84),
+    (2.0, 0.84),
+    (4.0, 0.99),
+    (6.0, 1.10),
+    (10.0, 1.22),
+    (14.0, 1.28),
+    (20.0, 1.30),
+    (28.0, 1.38),
+    (40.0, 1.68),
 ];
 /// The most that is told at once.
-const MOST: f64 = 24.0;
-fn gain(x: f64, y: f64) -> f64 {
-    let m = x.hypot(y) / std::f64::consts::SQRT_2;
+const MOST: f64 = 30.0;
+/// The first after a rest goes further by itself once.
+const REST: Duration = Duration::from_millis(90);
+/// The pointer is a disc that always is seen whole: its middle stays so far from every edge.
+const DISC: (f64, f64) = (15.0, 16.0);
+fn gain(m: f64) -> f64 {
     let at = GAIN.iter().position(|g| g.0 >= m).unwrap_or(GAIN.len() - 1).max(1);
     let ((a, low), (b, high)) = (GAIN[at - 1], GAIN[at]);
     low + (high - low) * ((m - a) / (b - a)).clamp(0.0, 1.0)
@@ -65,21 +72,29 @@ impl Way {
     pub fn lose(&mut self) {
         self.at = None;
     }
-    /// The next report on the way there. Nothing once it is there.
-    pub fn next(&mut self, to: (f64, f64)) -> Option<(i32, i32)> {
+    fn known(&self) -> bool {
+        self.at.is_some()
+    }
+    /// Where it can be, next to where it should be.
+    fn within(&self, p: (f64, f64)) -> (f64, f64) {
+        (p.0.clamp(DISC.0, self.screen.0 - DISC.0), p.1.clamp(DISC.1, self.screen.1 - DISC.1))
+    }
+    /// The next report on the way there, after a rest or in the middle of a movement. Nothing once it is there.
+    pub fn next(&mut self, to: (f64, f64), rested: bool) -> Option<(i32, i32)> {
         let Some(at) = self.at else {
             // Further than any screen is large: it stops at the corner.
-            self.at = Some((0.0, 0.0));
+            self.at = Some(DISC);
             return Some((-4000, -4000));
         };
-        let to = (to.0.clamp(0.0, self.screen.0 - 1.0), to.1.clamp(0.0, self.screen.1 - 1.0));
+        let to = self.within(to);
         let (dx, dy) = (to.0 - at.0, to.1 - at.1);
+        let by = |m: f64| gain(m) + f64::from(u8::from(rested));
         // The largest that does not go past it.
         let far = dx.hypot(dy);
-        let (mut low, mut high) = (0.0, MOST * std::f64::consts::SQRT_2);
+        let (mut low, mut high) = (0.0, MOST);
         for _ in 0..12 {
             let m = (low + high) / 2.0;
-            if m * gain(m, 0.0) > far {
+            if m * by(m) > far {
                 high = m;
             } else {
                 low = m;
@@ -90,10 +105,49 @@ impl Way {
         if (x, y) == (0.0, 0.0) {
             return None;
         }
-        let g = gain(x, y);
-        let edge = |v: f64, most: f64| v.clamp(0.0, most - 1.0);
-        self.at = Some((edge(at.0 + x * g, self.screen.0), edge(at.1 + y * g, self.screen.1)));
+        let g = by(x.hypot(y));
+        self.at = Some(self.within((at.0 + x * g, at.1 + y * g)));
         Some((x as i32, y as i32))
+    }
+}
+
+/// Looks where the pointer really is once it has come to rest, and what of the picture is the phone.
+struct Eye {
+    video: isize,
+    /// As it was at the last rest, and where the pointer was then.
+    before: Option<super::Look>,
+    was: Option<(f64, f64)>,
+}
+/// The picture is a moment behind.
+const LOOK: Duration = Duration::from_millis(230);
+impl Eye {
+    /// Where it is, if something of its size has moved to near there.
+    fn look(&mut self, near: (f64, f64), screen: (f64, f64)) -> Option<(f64, f64)> {
+        let now = super::look(windows::Win32::Foundation::HWND(self.video as _))?;
+        let old = self.before.take();
+        let r = super::glass::part(f64::from(now.wide), f64::from(now.tall), screen.0 / screen.1);
+        let k = f64::from(r.right - r.left) / screen.0;
+        let at = |p: (f64, f64)| (f64::from(r.left) + p.0 * k, f64::from(r.top) + p.1 * k);
+        let found = old.and_then(|old| {
+            let (x, y) = at(near);
+            let reach = 95.0 * k;
+            let part = super::find::Part {
+                left: (x - reach) as i32,
+                top: (y - reach) as i32,
+                right: (x + reach) as i32,
+                bottom: (y + reach) as i32,
+            };
+            let all = super::find::spots(super::find::differs(&old, &now, &part), 15.0 * k..=42.0 * k);
+            // It has gone from one place and come to another; the one it has gone from is known.
+            let all = all.into_iter().map(|p| ((p.0 - f64::from(r.left)) / k, (p.1 - f64::from(r.top)) / k));
+            let was = self.was;
+            let new: Vec<_> = all.filter(|p| was.is_none_or(|w| (w.0 - p.0).hypot(w.1 - p.1) > 16.0)).collect();
+            let [one] = new[..] else { return None };
+            Some(one)
+        });
+        self.was = Some(found.unwrap_or(near));
+        self.before = Some(now);
+        found
     }
 }
 
@@ -145,6 +199,11 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, screen: (f64, f64), there:
     let mut tried = Instant::now();
     let mut way = Way::new(screen);
     let mut buttons = 0u8;
+    // When the pointer was moved last.
+    let mut left = Instant::now();
+    let mut eye: Option<Eye> = None;
+    // Where it is to be, and how often that was made sure of since.
+    let (mut goal, mut sure) = ((0.0, 0.0), 2);
     let mut waiting: Option<Do> = None;
     loop {
         let heard = line.as_ref().is_some_and(Line::there);
@@ -161,19 +220,21 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, screen: (f64, f64), there:
         }
         let next = match waiting.take() {
             Some(d) => Some(d),
-            None => match from.recv_timeout(Duration::from_millis(match (wanted, heard) {
-                (false, _) => 3_600_000,
-                (_, true) => 1000,
-                _ => 300,
-            })) {
+            None => match from.recv_timeout(match (wanted, heard) {
+                (false, _) => Duration::from_secs(3600),
+                (_, true) if sure < 2 && buttons == 0 => LOOK,
+                (_, true) => Duration::from_secs(1),
+                _ => Duration::from_millis(300),
+            }) {
                 Ok(d) => Some(d),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return,
             },
         };
         if let Some(Do::On(on)) = next {
-            wanted = on;
-            line = if on { Line::new(device) } else { None };
+            wanted = on.is_some();
+            eye = on.map(|video| Eye { video, before: None, was: None });
+            line = if wanted { Line::new(device) } else { None };
             tried = Instant::now();
             continue;
         }
@@ -182,17 +243,42 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, screen: (f64, f64), there:
             way.screen = (w, h);
             continue;
         }
+        let next = match (next, eye.as_mut().filter(|_| sure < 2 && buttons == 0 && heard)) {
+            (None, Some(eye)) => {
+                sure += 1;
+                let Some(at) = way.at else { continue };
+                let Some(real) = eye.look(at, way.screen) else { continue };
+                if (real.0 - at.0).hypot(real.1 - at.1) < 2.5 {
+                    continue;
+                }
+                way.at = Some(real);
+                // A small way that is not looked at again by itself.
+                Some(Do::Aim { x: goal.0, y: goal.1, buttons })
+            }
+            (next, _) => {
+                if matches!(next, Some(Do::Aim { .. })) {
+                    sure = 0;
+                }
+                next
+            }
+        };
         let (Some(what), Some(hid)) = (next, line.as_ref().filter(|_| heard)) else { continue };
         match what {
-            Do::Enter => way.lose(),
+            Do::Enter if left.elapsed() > KEEPS => way.lose(),
+            Do::Enter => {}
             Do::Screen(..) | Do::On(_) => {}
             Do::Aim { x, y, buttons: b } => {
                 let mut to = (x, y);
+                let mut rested = left.elapsed() > REST;
                 // All the way there first: a press belongs to its place.
-                while let Some((dx, dy)) = way.next(to) {
+                loop {
+                    let way_was_known = way.known();
+                    let wait = if way_was_known { BEAT } else { ARRIVE };
+                    let Some((dx, dy)) = way.next(to, rested) else { break };
+                    rested = !way_was_known;
                     let at = Instant::now();
                     hid.mouse(buttons, dx, dy, 0);
-                    std::thread::sleep(BEAT.saturating_sub(at.elapsed()));
+                    std::thread::sleep(wait.saturating_sub(at.elapsed()));
                     // Only the last of several places counts, as long as nothing else has happened.
                     while waiting.is_none() {
                         match from.try_recv() {
@@ -202,6 +288,7 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, screen: (f64, f64), there:
                         }
                     }
                 }
+                (left, goal) = (Instant::now(), to);
                 if b != buttons {
                     buttons = b;
                     hid.mouse(b, 0, 0, 0);
@@ -225,12 +312,12 @@ mod tests {
 
     #[test]
     fn it_comes_from_the_corner_to_its_place() {
-        for to in [(100.0, 300.0), (389.0, 5.0), (12.0, 840.0), (3.0, 2.0)] {
+        for to in [(100.0, 300.0), (370.0, 25.0), (22.0, 820.0), (17.0, 19.0)] {
             let mut w = Way::new((390.0, 844.0));
-            assert_eq!(w.next(to), Some((-4000, -4000)));
-            let (mut at, mut n) = ((0.0, 0.0), 0);
-            while let Some((x, y)) = w.next(to) {
-                let g = gain(f64::from(x), f64::from(y));
+            assert_eq!(w.next(to, true), Some((-4000, -4000)));
+            let (mut at, mut n) = (DISC, 0);
+            while let Some((x, y)) = w.next(to, n == 0) {
+                let g = gain(f64::from(x).hypot(f64::from(y))) + if n == 0 { 1.0 } else { 0.0 };
                 at = (at.0 + f64::from(x) * g, at.1 + f64::from(y) * g);
                 n += 1;
                 assert!(n < 60, "{to:?} takes too long");
@@ -239,7 +326,7 @@ mod tests {
         }
         // Beyond the screen it stays at its edge.
         let mut w = Way::new((390.0, 844.0));
-        while w.next((9999.0, -5.0)).is_some() {}
-        assert!(w.at.is_some_and(|p| (p.0 - 389.0).abs() < 1.0 && p.1 < 1.0));
+        while w.next((9999.0, -5.0), false).is_some() {}
+        assert!(w.at.is_some_and(|p| (p.0 - 375.0).abs() < 1.0 && (p.1 - 16.0).abs() < 1.0));
     }
 }

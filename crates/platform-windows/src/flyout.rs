@@ -54,7 +54,8 @@ fn is_sign(w: &Rect, screen: &Rect, k: f64) -> bool {
     let below = screen.y + screen.h - w.y - w.h;
     (60.0..=420.0).contains(&(w.w / k))
         && (24.0..=110.0).contains(&(w.h / k))
-        && middle.abs() < 16.0 * k
+        // A taskbar at a side that hides moves it aside, though the screen says that all of it is free.
+        && middle.abs() < 60.0 * k
         && below < 200.0 * k
         && below > -w.h
 }
@@ -172,7 +173,7 @@ mod tests {
         assert!(sign(1271.0, 1676.0, 338.0, 122.0) && sign(1206.0, 1676.0, 468.0, 124.0));
         // With the taskbar at the left it is the middle of the rest.
         let beside = Rect::new(96.0, 0.0, 2784.0, 1800.0);
-        assert!(is_sign(&Rect::new(1320.0, 1678.0, 338.0, 122.0), &beside, 2.0) && !sign(1320.0, 1678.0, 338.0, 122.0));
+        assert!(is_sign(&Rect::new(1320.0, 1678.0, 338.0, 122.0), &beside, 2.0) && sign(1319.0, 1678.0, 338.0, 122.0));
         // Switching windows, something in the corner, and one in the middle of the screen.
         assert!(
             !sign(0.0, 0.0, 2880.0, 1800.0)
