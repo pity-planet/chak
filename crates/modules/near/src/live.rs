@@ -133,6 +133,27 @@ fn held(k: [u8; 8]) -> Vec<u16> {
     let with = (0..8u16).filter(|b| k[0] & (1 << b) != 0).map(|b| 0xE0 + b);
     with.chain(k[2..].iter().filter(|u| **u > 3).map(|u| u16::from(*u))).collect()
 }
+/// The way from what was held to what is held now, each step with how long the one before it lasts at least. The phone does
+/// not see that a key goes with another one when both come at once: Control and Space would only be a space.
+fn steps(was: [u8; 8], now: [u8; 8]) -> Vec<(u64, [u8; 8])> {
+    const SHORT: u64 = 16;
+    if was == now {
+        return Vec::new();
+    }
+    let with = |with: u8, k: [u8; 8]| {
+        let mut k = k;
+        k[0] = with;
+        k
+    };
+    let more = now[2..].iter().any(|k| *k != 0 && !was[2..].contains(k));
+    let less = was[2..].iter().any(|k| *k != 0 && !now[2..].contains(k));
+    let wait = if less || was[0] & !now[0] != 0 { SHORT } else { 0 };
+    match was[0] == now[0] {
+        false if more => vec![(wait, with(now[0], was)), (SHORT, now)],
+        false if less => vec![(wait, with(was[0], now)), (SHORT, now)],
+        _ => vec![(wait, now)],
+    }
+}
 fn share(v: f64) -> u16 {
     (v.clamp(0.0, 1.0) * 65535.0).round() as u16
 }
@@ -142,6 +163,8 @@ async fn hands(
     mut from: UnboundedReceiver<Give>,
 ) {
     let mut keyboard: Option<MainKeyboardService> = None;
+    // What was held last, and since when.
+    let (mut was, mut pressed) = ([0u8; 8], Instant::now());
     while let Some(g) = from.recv().await {
         GIVEN.store(clock(), Relaxed);
         let r = match g {
@@ -160,8 +183,17 @@ async fn hands(
                     }
                 }
                 let Some(board) = keyboard.as_mut() else { continue };
-                let all: Vec<_> = held(k).into_iter().filter_map(|u| KeyboardUsage::new(u).ok()).collect();
-                hid.set_main_keyboard_usages(board, all).await.map_err(|e| format!("keys: {e:?}"))
+                let mut r = Ok(());
+                for (wait, now) in steps(was, k) {
+                    // A key that is let go at once was down too short for the phone.
+                    let rest = Duration::from_millis(wait).saturating_sub(pressed.elapsed());
+                    tokio::time::sleep(rest).await;
+                    let all: Vec<_> = held(now).into_iter().filter_map(|u| KeyboardUsage::new(u).ok()).collect();
+                    r = hid.set_main_keyboard_usages(board, all).await.map_err(|e| format!("keys: {e:?}"));
+                    pressed = Instant::now();
+                }
+                was = k;
+                r
             }
             Give::Button(page, code, down) => {
                 let state = if down { ButtonState::Down } else { ButtonState::Up };
@@ -319,6 +351,16 @@ async fn copies(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_goes_with_a_key_comes_before_it_and_leaves_after_it() {
+        let none = [0; 8];
+        let (ctrl, both) = ([1, 0, 0, 0, 0, 0, 0, 0], [1, 0, 0x2C, 0, 0, 0, 0, 0]);
+        let only = |w, n| steps(w, n).into_iter().map(|s| s.1).collect::<Vec<_>>();
+        assert_eq!((only(none, both), only(both, none)), (vec![ctrl, both], vec![ctrl, none]));
+        // Writing fast waits for nothing.
+        let a = [0, 0, 4, 0, 0, 0, 0, 0];
+        assert_eq!((steps(none, a), steps(a, a)), (vec![(0, a)], vec![]));
+    }
     #[test]
     fn a_report_becomes_the_keys_that_are_held() {
         // Command and V, and Shift at the right side alone.

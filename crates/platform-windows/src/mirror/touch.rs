@@ -79,6 +79,8 @@ pub fn felt() -> bool {
 pub fn rolls() -> bool {
     since(&ROLLED, 250)
 }
+/// So long fingers may be missing and still be there.
+const GAP: Duration = Duration::from_millis(20);
 /// So long nothing comes once the fingers are off it.
 const LIFT: Duration = Duration::from_millis(60);
 const BROWSER: &str = "com.apple.mobilesafari";
@@ -192,10 +194,22 @@ struct Hand {
     ids: (usize, usize),
     /// They have asked for the home screen.
     home: bool,
+    /// How many moments they were told in, and how often one of them was missing in between.
+    frames: u32,
+    gaps: u32,
 }
 impl Hand {
     fn new(out: impl Fn(Vec<Finger>) + 'static) -> Self {
-        Self { size: (390.0, 844.0), on: Vec::new(), out: Box::new(out), pair: Pair::Off, ids: (0, 0), home: false }
+        Self {
+            size: (390.0, 844.0),
+            on: Vec::new(),
+            out: Box::new(out),
+            pair: Pair::Off,
+            ids: (0, 0),
+            home: false,
+            frames: 0,
+            gaps: 0,
+        }
     }
     fn tell(&self, gone: &[(u8, Spot)]) {
         let one =
@@ -239,21 +253,39 @@ impl Hand {
         self.put(&[end, next]);
         self.put(&[next]);
     }
+    /// The fingers have left the trackpad.
+    fn off(&mut self) {
+        let was = std::mem::replace(&mut self.pair, Pair::Off);
+        if !matches!(was, Pair::Off | Pair::Landed(..)) {
+            self.lift();
+        }
+        if was != Pair::Off {
+            let how = match was {
+                Pair::Pan(_) => "moved",
+                Pair::Zoom(..) => "zoomed",
+                Pair::Bar(..) => "home",
+                _ => "rested",
+            };
+            hands::note(&format!("two fingers {how}, {} moments, {} gaps", self.frames, self.gaps));
+        }
+        (self.frames, self.gaps) = (0, 0);
+    }
     /// Where the fingers are on the trackpad now, in millimetres, and where the pointer is. Says whether they are two
     /// that belong to the phone.
     fn pad(&mut self, f: &[(usize, f64, f64)], pointer: Spot) -> bool {
         let [a, b] = f else {
-            if !matches!(std::mem::replace(&mut self.pair, Pair::Off), Pair::Off | Pair::Landed(..)) {
-                self.lift();
-            }
+            self.off();
             return false;
         };
+        self.frames += 1;
         let (a, b) = if a.0 <= b.0 { (a, b) } else { (b, a) };
         let ids = (a.0, b.0);
         let (a, b) = ((a.1, a.2), (b.1, b.2));
         let now = mid(a, b);
         if self.pair == Pair::Off || self.ids != ids {
-            self.lift();
+            if self.pair != Pair::Off {
+                self.off();
+            }
             (self.pair, self.ids) = (Pair::Landed(a, b), ids);
             return true;
         }
@@ -268,8 +300,11 @@ impl Hand {
                     self.pair = Pair::Bar(mid(c, d), false);
                     return true;
                 }
-                if gone > MEANT && parted < PARTED {
-                    self.put(&[(0, self.within(pointer))]);
+                if gone > MEANT && parted <= gone * 1.5 {
+                    // What the system made of the same fingers may have begun already.
+                    if self.on.is_empty() {
+                        self.put(&[(0, self.within(pointer))]);
+                    }
                     self.pair = Pair::Pan(mid(c, d));
                     return self.pad(f, pointer);
                 }
@@ -321,12 +356,14 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
     // What the wheel still has to go.
     let (mut wheel, mut rested) = (0.0f64, 0u8);
     let mut held = 0u16;
+    // Until when the fingers may still come back to the trackpad.
+    let mut gone: Option<Instant> = None;
     // The bar at the lower edge is pressed.
     let mut bar = false;
     // Whether the finger has rested where it landed, as it does to take something up.
     let (mut landed, mut lifted) = ((0.0, 0.0), false);
     loop {
-        let wait = match until {
+        let wait = match until.into_iter().chain(gone).min() {
             _ if wheel != 0.0 || rested > 0 => BEAT,
             Some(t) => t.saturating_duration_since(Instant::now()),
             None => Duration::from_secs(3600),
@@ -336,11 +373,13 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        if until.is_some_and(|t| t <= Instant::now())
-            || until.is_some() && matches!(&next, Some(Do::Pad(f)) if f.len() == 2) && !rolls()
-        {
+        if until.is_some_and(|t| t <= Instant::now()) {
             until = None;
             hand.lift();
+        }
+        if gone.is_some_and(|t| t <= Instant::now()) {
+            gone = None;
+            hand.off();
         }
         if next.is_none() && (wheel != 0.0 || rested > 0) {
             if hand.on.is_empty() {
@@ -369,7 +408,8 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
                         home();
                     }
                 } else if b != 0 && buttons == 0 {
-                    (until, wheel, rested) = (None, 0.0, 0);
+                    (until, gone, wheel, rested) = (None, None, 0.0, 0);
+                    hand.pair = Pair::Off;
                     hand.lift();
                     hand.put(&[(0, hand.within(pointer))]);
                     since = Instant::now();
@@ -393,10 +433,20 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
                 }
                 buttons = b;
             }
+            // One moment without them is no end yet: a trackpad may leave one out.
+            Some(Do::Pad(f)) if buttons == 0 && f.len() != 2 => {
+                if hand.pair != Pair::Off && gone.is_none() {
+                    gone = Some(Instant::now() + GAP);
+                }
+            }
             Some(Do::Pad(f)) if buttons == 0 => {
+                if gone.take().is_some() {
+                    hand.gaps += 1;
+                }
                 if hand.pad(&f, pointer) {
                     (wheel, rested) = (0.0, 0);
                     if !matches!(hand.pair, Pair::Landed(..)) {
+                        until = None;
                         mark(&FELT);
                     }
                 }
