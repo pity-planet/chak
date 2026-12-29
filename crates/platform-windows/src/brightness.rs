@@ -282,12 +282,11 @@ fn listen(on: &AtomicBool, tell: &impl Fn(&str, f64, Option<bool>)) -> Option<()
                 Err(_) => {}
             }
         }
-        let acts = match next {
+        let act = match next {
             Ok(Heard::Sign(at)) => steps.sign(at),
             Ok(Heard::Level(_, now, _))
                 if MINE.compare_exchange(now, u32::MAX, Ordering::SeqCst, Ordering::SeqCst).is_ok() || is_ours() =>
             {
-                steps.forget();
                 continue;
             }
             Ok(Heard::Level(Some(before), now, at)) => steps.level(before, now, at),
@@ -295,13 +294,12 @@ fn listen(on: &AtomicBool, tell: &impl Fn(&str, f64, Option<bool>)) -> Option<()
             Err(_) => steps.late(Instant::now()),
         };
         let Some(id) = inner.as_deref() else { continue };
-        for a in acts {
+        if let Some(a) = act {
             if let Some(began) = log {
                 eprintln!("light {} {a:?}", began.elapsed().as_millis());
             }
             match a {
-                Act::Set(l) => panel::put(l),
-                Act::Show { level, end } => tell(id, f64::from(level) / 100.0, Some(end)),
+                Act::Show(l) => tell(id, f64::from(l) / 100.0, Some(l == 0 || l == 100)),
                 Act::Other(l) => tell(id, f64::from(l) / 100.0, None),
             }
         }

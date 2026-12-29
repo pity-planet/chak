@@ -83,10 +83,6 @@ fn screen<T>(f: impl FnOnce(HANDLE) -> Option<T>) -> Option<T> {
         r
     }
 }
-/// Sends it there without waiting for anything.
-pub fn put(level: u32) {
-    let _ = send(level);
-}
 fn send(level: u32) -> Option<()> {
     let to = level.min(100) as u8;
     screen(|h| {
