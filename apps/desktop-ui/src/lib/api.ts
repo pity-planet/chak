@@ -23,7 +23,7 @@ export interface MeterView {
 }
 export type MeterTell = { what: "opened" } | { what: "period" | "show" | "budget"; value: number } | { what: "moved"; value: "left" | "right" };
 /** A level, or a picture with perhaps a number, at a side of the screen. */
-export interface HudSign { turn: number; side: "left" | "right"; reduce: boolean; level?: number; end?: boolean; icon?: string; number?: number | null }
+export interface HudSign { turn: number; side: "left" | "right"; reduce: boolean; icon: string; number: number | null }
 /** A line of a menu; one without an id is a rule. */
 export interface MenuLine { id: string; text: string; checked?: boolean; off: boolean; sub: MenuLine[] }
 export interface MenuFlow { turn: number; way: "lay" | "open" | "gone"; lines: MenuLine[]; main?: [number, number]; sub?: [number, number] | null; reduce: boolean }

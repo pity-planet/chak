@@ -167,6 +167,7 @@ pub fn set(alt: bool, hangul: bool) -> AppResult<()> {
     }
     let (ready, started) = std::sync::mpsc::channel();
     let thread = std::thread::spawn(move || {
+        crate::level::urgent();
         // SAFETY: a static function; the hook lives as long as the loop of this thread and is taken away after it.
         unsafe {
             let module = GetModuleHandleW(None).unwrap_or_default();

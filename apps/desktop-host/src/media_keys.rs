@@ -216,18 +216,82 @@ fn volume(
     }
 }
 
+/// What is seen follows the key at once; the sound follows behind, for all keys that came meanwhile together. After a while
+/// without sound its device takes a fifth of a second to answer. Says no where it is not known how loud it is.
+#[cfg(windows)]
+fn louder(app: &AppHandle, p: Press) -> bool {
+    static STEPS: Mutex<Option<Sender<Press>>> = Mutex::new(None);
+    let up = p.key == Key::VolumeUp;
+    let (to, end) = {
+        let mut sound = SOUND.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some((level, false)) = *sound else { return false };
+        let (to, end) = next(f64::from(level) / 100.0, up, p.fine, 0.0);
+        *sound = Some(((to * 100.0).round() as i32, false));
+        (to, end)
+    };
+    show(app, None, Edge::Right, to, end);
+    let mut steps = STEPS.lock().unwrap_or_else(PoisonError::into_inner);
+    let send = steps.get_or_insert_with(|| {
+        let (send, all) = channel::<Press>();
+        let h = app.clone();
+        std::thread::spawn(move || {
+            while let Ok(first) = all.recv() {
+                let state = h.state::<Arc<App>>().inner().clone();
+                let go = || -> AppResult<()> {
+                    let now = state.platform.audio()?;
+                    let begun = now.level.ok_or_else(|| AppError::unsupported("음량을 조절할 수 없습니다."))?;
+                    let step = |level, p: Press| next(level, p.key == Key::VolumeUp, p.fine, 0.0).0;
+                    let mut to = step(begun, first);
+                    for p in all.try_iter() {
+                        to = step(to, p);
+                    }
+                    let after = state.platform.set_volume(to)?;
+                    // Somebody else had changed it since: then what is seen was wrong.
+                    let is = (after.level.unwrap_or(to), after.muted == Some(true));
+                    let known = *SOUND.lock().unwrap_or_else(PoisonError::into_inner);
+                    if known.is_some_and(|k| (f64::from(k.0) / 100.0 - is.0).abs() > 0.02) {
+                        let mut late = all.try_iter().peekable();
+                        if late.peek().is_none() {
+                            heard(&after);
+                            show(&h, None, Edge::Right, if is.1 { 0.0 } else { is.0 }, false);
+                        } else {
+                            let to = late.fold(is.0, step);
+                            heard(&state.platform.set_volume(to)?);
+                            show(&h, None, Edge::Right, to, false);
+                        }
+                    }
+                    state.bus.publish("control.changed", None, json!({ "audio": after }));
+                    Ok(())
+                };
+                if let Err(e) = go() {
+                    // The next key asks before it shows anything.
+                    *SOUND.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                    eprintln!("sound failed: {}: {}", e.code.as_str(), e.message);
+                    keys_media::pass_on(first.key);
+                }
+            }
+        });
+        send
+    });
+    send.send(p).is_ok()
+}
+
 fn press(app: &AppHandle, p: Press, pending: &mut Option<(Audio, f64)>) -> AppResult<()> {
     let state = app.state::<Arc<App>>().inner().clone();
     match p.key {
+        #[cfg(windows)]
+        Key::VolumeUp | Key::VolumeDown if louder(app, p) => {}
         Key::VolumeUp | Key::VolumeDown => {
-            let now = state.platform.audio()?;
             let up = p.key == Key::VolumeUp;
+            let now = state.platform.audio()?;
 
             // Louder means audible again; softer leaves the silence alone.
             if up && now.muted == Some(true) {
                 state.platform.set_muted(false)?;
             }
             let (after, to, end) = volume(pending, &now, up, p.fine, |to| state.platform.set_volume(to))?;
+            #[cfg(windows)]
+            heard(&after);
             // Without sound the bar is empty.
             show(app, None, Edge::Right, if after.muted == Some(true) { 0.0 } else { after.level.unwrap_or(to) }, end);
             state.bus.publish("control.changed", None, json!({ "audio": after }));
@@ -344,27 +408,34 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
     let (send, presses) = channel::<Press>();
     let h = app.clone();
     let mut pending = None;
-    std::thread::spawn(move || loop {
-        use std::sync::mpsc::RecvTimeoutError;
-        let p = match presses.recv_timeout(std::time::Duration::from_secs(30)) {
-            Ok(p) => p,
-            Err(RecvTimeoutError::Disconnected) => break,
-            Err(RecvTimeoutError::Timeout) => {
-                pending = None;
+    std::thread::spawn(move || {
+        #[cfg(windows)]
+        crate::native::level::urgent();
+        loop {
+            use std::sync::mpsc::RecvTimeoutError;
+            let p = match presses.recv_timeout(std::time::Duration::from_secs(30)) {
+                Ok(p) => p,
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {
+                    pending = None;
+                    look(&h.state::<Arc<App>>());
+                    continue;
+                }
+            };
+            if let Err(e) = press(&h, p, &mut pending) {
+                if matches!(p.key, Key::BrightnessUp | Key::BrightnessDown) {
+                    let _ = brightness::system_key(p.key == Key::BrightnessUp, p.fine);
+                } else {
+                    #[cfg(windows)]
+                    keys_media::pass_on(p.key);
+                }
+                eprintln!("key failed: {}: {}", e.code.as_str(), e.message);
+            }
+            // On Windows whoever changes the sound tells it by itself.
+            if !cfg!(windows) || matches!(p.key, Key::Mute) {
                 look(&h.state::<Arc<App>>());
-                continue;
             }
-        };
-        if let Err(e) = press(&h, p, &mut pending) {
-            if matches!(p.key, Key::BrightnessUp | Key::BrightnessDown) {
-                let _ = brightness::system_key(p.key == Key::BrightnessUp, p.fine);
-            } else {
-                #[cfg(windows)]
-                keys_media::pass_on(p.key);
-            }
-            eprintln!("key failed: {}: {}", e.code.as_str(), e.message);
         }
-        look(&h.state::<Arc<App>>());
     });
     *WORK.lock().unwrap_or_else(PoisonError::into_inner) = Some(send);
     keys_media::watch(

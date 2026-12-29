@@ -234,6 +234,7 @@ pub fn watch(tell: impl Fn(String, f64) + Send + 'static) -> Arc<AtomicBool> {
     let on = Arc::new(AtomicBool::new(true));
     let still = on.clone();
     std::thread::spawn(move || {
+        crate::level::urgent();
         // SAFETY: a thread of its own, whose interfaces all end before it does.
         unsafe {
             if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {

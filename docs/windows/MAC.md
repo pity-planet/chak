@@ -29,13 +29,14 @@
 | 파일 | 바뀐 것 | 맥에서 볼 것 |
 |---|---|---|
 | `media_keys.rs` | 트랙패드 옆을 문지를 때 표시를 먼저 띄우고 그다음 음량·밝기를 바꿉니다. 소리 장치가 대답하지 않으면 전에 알던 값을 그대로 씁니다. | 옆 문지르기의 표시와 실제 값이 같은지, 소리 장치를 바꾼 뒤 음량 키 |
+| `media_keys.rs`(음량) | 윈도우에서는 막대가 먼저 움직이고 음량은 뒤에서 모아 맞춥니다(`louder`). 맥은 전과 같은 길입니다. | 음량 키를 연달아 누를 때 막대가 밀리는지. 밀리면 같은 방법을 쓸 수 있습니다 |
 | `alarm.rs`, `progress.rs`, `share.rs` | 알림에 "누르면 여는 명령" 자리(`open`)가 생겼습니다. 윈도우에서만 컴파일됩니다. | 알람과 알림이 전과 같은지 |
 | `Note.svelte`, `Hud.svelte`, `Rim.svelte`, `Nub.svelte`, `Air.svelte`, `Meter.svelte` | 윈도우에서만 여는 화면입니다. 맥은 `platform-macos`가 직접 그립니다. | 없음 |
 | `look/drop.ts`, `look/lamp.ts`, `look/meter.ts` | 맥의 물방울과 빛을 웹에서 그린 것입니다. 맥은 쓰지 않습니다. 맥의 모양을 바꾸면 여기도 같이 바꿔야 두 앱이 같아집니다. | 없음 |
 | `look/Pix.svelte` | 종 아이콘(`bell`)을 더했습니다. | 없음 |
 | `settings/General.svelte` | 로고, 이름, 저작권 줄이 생겼습니다. | 설정 › 일반 |
 | `settings/Iphone.svelte`, `Taskbar.svelte`, `look/Frame.svelte` | 윈도우에만 있는 화면과 창 단추입니다. | 설정 목록과 검색에 "아이폰"과 "작업 표시줄"이 없는지 |
-| `Palette.svelte` | "아이폰 열기"가 윈도우에서만 나옵니다. | 검색에 나오지 않는지 |
+| `Palette.svelte` | 검색에 아이폰 연결과 알림이 나오고, 보기 방식에 "아이폰"이 생겼습니다. 윈도우에서만 나옵니다. | 보기 방식이 전처럼 넷인지, 검색에 아이폰이 나오지 않는지 |
 | `hotkeys.rs`, `deeds.ts`, `api.ts`, `commands.rs` | 새 명령의 이름과 형식입니다. | 단축키 목록 |
 | `ambient_commands.rs` | 배경 화면 창에 그림자와 크기 조절을 끕니다. | 음악 배경화면 |
 | `crates/modules/remote/src/host.rs` | 데모는 이 컴퓨터 안에서만 통신합니다(`start_for`). | 휴대폰 리모컨 연결 |

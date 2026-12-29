@@ -432,6 +432,12 @@ fn main() {
     let (demo, perf) = (has("--demo"), has("--perf"));
 
     let mut builder = tauri::Builder::default();
+    // Otherwise every window of ours takes the raw signals of the keyboard while it is in front, and then Windows tells our
+    // own listeners of no key: those for the sound, for Hangul and for the Copilot key.
+    #[cfg(windows)]
+    {
+        builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
+    }
     // Demo and test runs have their own data, so they may run beside the copy the user works with.
     if !perf && !demo {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {

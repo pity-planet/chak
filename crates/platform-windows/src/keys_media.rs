@@ -114,6 +114,7 @@ pub fn watch(wants: Wants, tell: Listener) -> AppResult<()> {
     stop();
     let (ready, started) = std::sync::mpsc::channel();
     let thread = std::thread::spawn(move || {
+        crate::level::urgent();
         STATE.set(Some(State { wants, tell, down: None }));
         // SAFETY: a static function; the hook lives as long as the loop of this thread and is taken away after it.
         unsafe {

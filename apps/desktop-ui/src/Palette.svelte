@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { call, CommandError, subscribe, type AppInfo, type Found, type Link, type Preset, type SelectionContext, type SharePeer, type WindowInfo } from "./lib/api";
+  import { call, CommandError, subscribe, type AppInfo, type Found, type Iphone, type Link, type Preset, type SelectionContext, type SharePeer, type WindowInfo } from "./lib/api";
   import AppIcon from "./lib/AppIcon.svelte";
   import { picOf, way, when } from "./lib/places";
   import { score } from "./lib/search";
@@ -43,9 +43,12 @@
   let fileModule = $state(false);
   let mediaModule = $state(false);
   /** How it opens: a list, favourites and recent apps as orbs, or every app. Typing always goes to the list. */
-  type Look = "list" | "ring" | "grid" | "files";
-  const LOOKS: [Look, string, Pic][] = [["list", "목록", "list"], ["ring", "원형", "ring"], ["grid", "모든 앱", "grid"], ["files", "파일", "notes"]];
-  const saved = (): Look => LOOKS.find(([l]) => l === localStorage.getItem("palette.look"))?.[0] ?? "list";
+  type Look = "list" | "ring" | "grid" | "files" | "phone";
+  /** The iPhone beside this computer. Windows only; the Mac has all of this in the system. */
+  let phone = $state.raw<Iphone | null>(null);
+  const LOOKS = $derived<[Look, string, Pic][]>([["list", "목록", "list"], ["ring", "원형", "ring"], ["grid", "모든 앱", "grid"], ["files", "파일", "notes"], ...(phone ? [["phone", "아이폰", "phone"] as [Look, string, Pic]] : [])]);
+  const KEPT: readonly string[] = ["list", "ring", "grid", "files", "phone"];
+  const saved = (): Look => { const l = localStorage.getItem("palette.look"); return KEPT.includes(l ?? "") ? (l as Look) : "list"; };
   let look = $state<Look>(saved());
   let favourites = $state<string[]>([]);
   let peers = $state<SharePeer[]>([]);
@@ -67,6 +70,8 @@
       quiet(call("apps.recent", {}), []),
       quiet(call("links.list", {}), []),
     ]);
+    if (!MAC) phone = await call("iphone.get", {}).catch(() => null);
+    if (!phone && look === "phone") look = "list";
     peers = modules.some((m) => m.id === "share" && m.enabled) ? (await call("share.status", {}).then((s) => s.peers.filter((p) => p.linked), () => [])) : [];
     canFloat = windowModule && (await call("over.list", {}).then(() => true, () => false));
     if (windowModule) {
@@ -77,6 +82,7 @@
     void load();
     const stop = subscribe(({ type, payload }) => {
       if (type === "find.changed") again++;
+      if (type === "iphone.changed") phone = payload as Iphone;
       if (type === "slide.visibility") { if ((payload as { visible: boolean }).visible) void load(); else query = ""; }
     }, () => {});
     return () => void stop.then((f) => f());
@@ -181,7 +187,6 @@
         { id: `share-clip-${p.id}`, group: "시스템", label: `${p.name}에 복사한 내용 보내기`, pic: "copy", run: async () => { await call("share.send", { id: p.id, what: "clipboard" }); } },
       ]),
       { id: "storage", group: "시스템", label: "저장 공간 보기", run: async () => { await call("surface.show", { page: "storage" }); } },
-      ...(navigator.userAgent.includes("Windows") ? [{ id: "iphone", group: "시스템", label: "아이폰 열기", run: async () => { await call("iphone.open", {}); } }] : []),
       { id: "pause", group: "시스템", label: "모든 기능 일시 정지", run: async () => { await call("app.pause", { paused: true }); return ""; } },
     );
     out.push(...links.map((l): Item => ({ id: l.id, group: "바로가기", label: l.label, detail: l.path ? "파일" : new URL(l.url).host, run: async () => { await call("links.open", { id: l.id }); } })));
@@ -189,16 +194,28 @@
     return out;
   });
 
+  /** The way to its screen, and what it has told. A press on a notice opens the phone, as at the phone itself. */
+  const open = async () => { await call("iphone.open", {}); };
+  const calls = $derived.by((): Item[] => {
+    if (!phone) return [];
+    const state = phone.seen ? "화면 보기" : phone.status === "on" ? `연결됨${phone.battery === null ? "" : `, 배터리 ${phone.battery}%`}` : phone.on ? "기다리는 중" : "꺼짐";
+    return [{ id: "iphone", group: "아이폰", label: phone.seen ? "아이폰 화면 열기" : "아이폰에 연결", detail: state, pic: "phone", run: open }];
+  });
+  const at_ = (d: string) => (/^\d{8}T\d{4}/.test(d) ? `${d.slice(9, 11)}:${d.slice(11, 13)}` : "");
+  const told = $derived((phone?.notices ?? []).map((n): Item => ({
+    id: `told-${n.uid}`, group: "아이폰 알림", label: [n.title, n.text.replace(/\s+/g, " ")].filter(Boolean).join(" · ") || n.name, detail: [n.name, at_(n.date)].filter(Boolean).join(" "), pic: n.rings ? "phone" : "bell", run: open,
+  })));
   const shown = $derived.by(() => {
     if (look === "files") return files;
-    if (!query.trim()) return items;
-    return items
+    if (look === "phone" && !query.trim()) return [...calls, ...told];
+    if (!query.trim()) return [...calls, ...told.slice(0, 3), ...items];
+    return [...(look === "phone" ? [] : items), ...calls, ...told]
       .map((item, i) => ({ item, i, s: score(query, `${item.label} ${item.detail ?? ""}`) }))
       .filter((x): x is { item: Item; i: number; s: number } => x.s !== null)
       .sort((a, b) => a.s - b.s || a.i - b.i)
       .slice(0, 60)
       .map((x) => x.item)
-      .concat(files, memories);
+      .concat(look === "phone" ? [] : files, look === "phone" ? [] : memories);
   });
   const launch = (a: AppInfo): Item => ({
     id: `app-${a.id}`, group: "", label: a.name, appId: a.id, ...(a.running ? { detail: "실행 중" } : {}),
@@ -258,7 +275,7 @@
 <Ground hue="sky" x={spot.x} y={spot.y} rx={0.72} ry={0.7} rest={0.42} root={["top"]} />
 <!-- The field keeps the keyboard, whatever is pressed. -->
 <div class="palette" role="presentation" onmousedown={(e) => { if (e.target !== input) e.preventDefault(); }}>
-  <div class="head"><input bind:this={input} bind:value={query} onkeydown={onKey} type="text" placeholder={look === "files" ? "파일 이름" : "검색"} spellcheck="false" autocomplete="off"
+  <div class="head"><input bind:this={input} bind:value={query} onkeydown={onKey} type="text" placeholder={look === "files" ? "파일 이름" : look === "phone" ? "아이폰 알림 검색" : "검색"} spellcheck="false" autocomplete="off"
     role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={active.length ? `${round.length ? "orb" : "opt"}-${at}` : undefined} aria-label="검색" />
     <div class="seg" role="radiogroup" aria-label="보기 방식">{#each LOOKS as [id, name, pic] (id)}<button type="button" role="radio" aria-checked={look === id} aria-label={name} title={name} onclick={() => setLook(id)}><Pix name={pic} size={16} /></button>{/each}</div></div>
   {#if round.length}
@@ -275,7 +292,7 @@
   {:else}
   <div class="list" id="palette-list" role="listbox" aria-label="결과" bind:this={list}>
     {#each shown as item, i (item.id)}
-      {#if !query && look === "list" && item.group !== shown[i - 1]?.group}<div class="heading" role="presentation">{item.group}</div>{/if}
+      {#if !query && (look === "list" || look === "phone") && item.group !== shown[i - 1]?.group}<div class="heading" role="presentation">{item.group}</div>{/if}
       <!-- Keyboard use goes through the search field, which keeps the focus. -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <div class="item plate" role="option" tabindex="-1" id={`opt-${i}`} aria-selected={i === at} onpointermove={() => (at = i)} onclick={(e) => run(item, e.altKey, e.metaKey || e.ctrlKey)}>
@@ -285,7 +302,7 @@
         {#if item.facts && look === "files"}<small class="size">{item.facts[0]}</small><small class="date">{item.facts[1]}</small>{/if}
       </div>
     {:else}
-      <p class="dim">{look === "files" && !query.trim() ? "이름의 일부나 초성을 입력하세요. 폴더 이름을 함께 쓰면 좁혀집니다." : found?.failed ?? (found?.reading ? "파일 이름을 읽고 있습니다" : "검색 결과가 없습니다")}</p>
+      <p class="dim">{look === "files" && !query.trim() ? "이름의 일부나 초성을 입력하세요. 폴더 이름을 함께 쓰면 좁혀집니다." : look === "phone" ? "이 말이 들어 있는 알림이 없습니다" : found?.failed ?? (found?.reading ? "파일 이름을 읽고 있습니다" : "검색 결과가 없습니다")}</p>
     {/each}
   </div>
   {/if}

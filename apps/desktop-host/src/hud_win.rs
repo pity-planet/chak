@@ -7,7 +7,8 @@ use ol_core::window::{Edge, Rect};
 use ol_core::{parse_args, CommandSpec, ModuleId, Router};
 use ol_platform_windows::hud::{self, Sign};
 use ol_platform_windows::keys_media::Key;
-use ol_platform_windows::overlay::{self, Spot};
+use ol_platform_windows::level;
+use ol_platform_windows::overlay;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -23,11 +24,6 @@ const GONE: Duration = Duration::from_millis(2000);
 static TURN: AtomicU64 = AtomicU64::new(0);
 static NOW: Mutex<Value> = Mutex::new(Value::Null);
 
-/// A page that is hidden sleeps, and takes a tenth of a second to wake up. So this one is never hidden: while nothing is
-/// said, no part of its window is there, and nothing of it is drawn.
-fn clear(h: isize) {
-    overlay::cut(h, &[Spot::Box(Rect::new(-9.0, -9.0, 1.0, 1.0))]);
-}
 fn handle(app: &AppHandle) -> Option<isize> {
     app.get_webview_window(LABEL)?.hwnd().ok().map(|h| h.0 as isize)
 }
@@ -52,15 +48,21 @@ pub fn prepare(app: &AppHandle) {
     if let Ok(w) = made {
         let _ = w.set_ignore_cursor_events(true);
         if let Some(h) = handle(app) {
-            let _ = app.run_on_main_thread(move || {
-                overlay::bare(h);
-                clear(h);
-                let _ = overlay::show(h);
-            });
+            let _ = app.run_on_main_thread(move || overlay::bare(h));
         }
     }
 }
 fn show(app: &AppHandle, screen: Rect, edge: Edge, sign: Sign, reduce: bool) {
+    let (icon, number) = match sign {
+        // The app draws that one itself.
+        Sign::Level(level, end) => {
+            let all = app.state::<Arc<App>>().platform.list_displays().unwrap_or_default();
+            let scale = all.iter().find(|d| d.frame == screen).map_or(1.0, |d| d.scale);
+            return level::show(level::Show { screen, scale, edge, level, end, reduce });
+        }
+        Sign::Picture(icon, number) => (icon, number),
+    };
+    level::hide();
     prepare(app);
     let Some(h) = handle(app) else { return };
     let displays = app.state::<Arc<App>>().platform.list_displays().unwrap_or_default();
@@ -68,13 +70,8 @@ fn show(app: &AppHandle, screen: Rect, edge: Edge, sign: Sign, reduce: bool) {
     let (w, tall) = (SIZE.0 * k, SIZE.1 * k);
     let x = if edge == Edge::Left { screen.x } else { screen.x + screen.w - w };
     let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
-    let mut v = json!({ "turn": turn, "side": edge, "reduce": reduce });
-    match sign {
-        Sign::Level(level, end) => (v["level"], v["end"]) = (json!(level), json!(end)),
-        Sign::Picture(icon, number) => (v["icon"], v["number"]) = (json!(icon), json!(number)),
-    }
+    let v = json!({ "turn": turn, "side": edge, "reduce": reduce, "icon": icon, "number": number });
     let _ = overlay::put(h, Rect::new(x, screen.y + (screen.h - tall) / 2.0, w, tall));
-    overlay::whole(h);
     let _ = overlay::show(h);
     *NOW.lock().unwrap_or_else(PoisonError::into_inner) = v.clone();
     app.state::<Arc<App>>().bus.publish("hud.show", None, v);
@@ -82,11 +79,12 @@ fn show(app: &AppHandle, screen: Rect, edge: Edge, sign: Sign, reduce: bool) {
     std::thread::spawn(move || {
         std::thread::sleep(GONE);
         if TURN.load(Ordering::SeqCst) == turn && handle(&app).is_some() {
-            clear(h);
+            overlay::hide(h);
         }
     });
 }
 pub fn listen(app: &AppHandle) {
+    level::prepare();
     let h = app.clone();
     hud::listen(Arc::new(move |screen, edge, sign, reduce| show(&h, screen, edge, sign, reduce)));
 }

@@ -76,6 +76,8 @@ pub mod keys_media;
 #[cfg(windows)]
 mod later;
 #[cfg(windows)]
+pub mod level;
+#[cfg(windows)]
 mod load;
 #[cfg(windows)]
 pub mod meter;

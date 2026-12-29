@@ -6,7 +6,7 @@
 
 use ol_core::window::Rect;
 use std::cell::Cell;
-use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering::SeqCst};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -30,6 +30,7 @@ fn ask() {
     }
     let ours = EXPLAIN.lock().unwrap_or_else(PoisonError::into_inner).as_ref().is_none_or(|f| f());
     if !ours {
+        GIVEN.store(true, SeqCst);
         // SAFETY: only asks; it goes by itself after its time.
         let _ = unsafe { ShowWindowAsync(HWND(WINDOW.load(SeqCst) as _), SW_SHOWNOACTIVATE) };
     }
@@ -43,6 +44,7 @@ fn now() -> u64 {
 static LIGHT: AtomicU64 = AtomicU64::new(0);
 static CAME: AtomicU64 = AtomicU64::new(0);
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
+static GIVEN: AtomicBool = AtomicBool::new(false);
 thread_local! {
     static SHELL: Cell<u32> = const { Cell::new(0) };
     static WAIT: Cell<usize> = const { Cell::new(0) };
@@ -95,8 +97,9 @@ extern "system" fn shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32,
     }
     let t = now();
     WINDOW.store(h.0 as isize, SeqCst);
-    // Given back just now.
-    if t - CAME.swap(t, SeqCst) < u64::from(LATE) + 80 && t - LIGHT.load(SeqCst) >= NEAR {
+    CAME.store(t, SeqCst);
+    // Given back just now. It comes up several times for one key, so when it came last says nothing.
+    if GIVEN.swap(false, SeqCst) {
         return;
     }
     put_away(h.0 as isize);
