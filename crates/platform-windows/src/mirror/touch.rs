@@ -73,6 +73,8 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
     // SAFETY: this thread is ours and ends with its work.
     let _ =
         unsafe { windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED) };
+    // What came through here the last time. Whoever wanted it has it.
+    let _ = std::fs::remove_dir_all(std::env::temp_dir().join("chak-phone"));
     while asked.recv().is_ok() {
         WANTED.store(true, SeqCst);
         let mut tries = 0;
@@ -323,7 +325,7 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
                 } else if b != 0 {
                     lifted = lifted || far(landed, pointer) > 9.0 && since.elapsed() > HOLDS;
                     let (w, h) = hand.size;
-                    let out = !(-14.0..=w + 14.0).contains(&x) || !(-14.0..=h + 14.0).contains(&y);
+                    let out = !(-36.0..=w + 36.0).contains(&x) || !(-36.0..=h + 36.0).contains(&y);
                     if lifted && far(landed, pointer) > 9.0 && out && b & 1 != 0 {
                         let at = hand.within(pointer);
                         hand.on.clear();
@@ -452,7 +454,7 @@ fn carry(order: Order, size: Spot, tell: &(impl Fn(News) + Clone + Send + 'stati
             }
         }
         Order::Choose => {
-            if let Some(page) = page(What::Choose) {
+            if let Some(page) = page(What::Choose, hands::downloads()) {
                 // The person goes on there. What comes is told as it comes.
                 let tell = tell.clone();
                 std::thread::spawn(move || {
@@ -470,9 +472,9 @@ fn carry(order: Order, size: Spot, tell: &(impl Fn(News) + Clone + Send + 'stati
     }
 }
 /// A page of ours in the browser of the phone, once it is there.
-fn page(what: What) -> Option<Page> {
+fn page(what: What, into: PathBuf) -> Option<Page> {
     let at = (*AT.lock().unwrap_or_else(PoisonError::into_inner))?;
-    let page = Page::new(what, at, hands::downloads()).map_err(|e| eprintln!("phone: page: {:?}", e.kind())).ok()?;
+    let page = Page::new(what, at, into).map_err(|e| eprintln!("phone: page: {:?}", e.kind())).ok()?;
     let began = Instant::now();
     give(Give::Open(BROWSER.into(), Some(format!("http://{}", page.address()))));
     let there = page.heard.recv_timeout(Duration::from_secs(9)) == Ok(Heard::Ready);
@@ -483,25 +485,75 @@ fn touch(all: &[(f64, f64, bool)]) {
     let one = |(i, f): (usize, &(f64, f64, bool))| Finger { id: i as u8, x: f.0, y: f.1, down: f.2 };
     give(Give::Touch(all.iter().enumerate().map(one).collect()));
 }
+/// The finger that is on the glass goes there.
+fn glide(from: Spot, to: Spot) {
+    for i in 1..=12 {
+        let k = f64::from(i) / 12.0;
+        touch(&[(from.0 + (to.0 - from.0) * k, from.1 + (to.1 - from.1) * k, true)]);
+        std::thread::sleep(Duration::from_millis(14));
+    }
+}
 fn tap(x: f64, y: f64) {
     touch(&[(x, y, true)]);
     std::thread::sleep(TAP);
     touch(&[(x, y, false)]);
 }
-/// Closes our page and goes to what the person had before it.
-fn back() {
-    stroke(8, 0x1A);
-    std::thread::sleep(Duration::from_millis(250));
-    for i in 0..=10 {
-        touch(&[(0.2 + 0.06 * f64::from(i), 0.995, true)]);
-        std::thread::sleep(Duration::from_millis(9));
+type Seen = Option<super::Look>;
+fn seen() -> Seen {
+    super::look(windows::Win32::Foundation::HWND(VIDEO.load(SeqCst) as _))
+}
+/// Whether both show about the same. Only the middle counts: beside the picture there is nothing.
+fn same(a: &Seen, b: &Seen) -> bool {
+    let (Some(a), Some(b)) = (a, b) else { return false };
+    if (a.wide, a.tall) != (b.wide, b.tall) {
+        return false;
     }
-    touch(&[(0.8, 0.995, false)]);
+    let (mut n, mut other) = (0, 0);
+    for y in (a.tall / 5..a.tall * 4 / 5).step_by(9) {
+        for x in (a.wide * 2 / 5..a.wide * 3 / 5).step_by(9) {
+            let at = ((y * a.wide + x) * 4) as usize;
+            n += 1;
+            other += i32::from((0..3).any(|c| a.px[at + c].abs_diff(b.px[at + c]) > 28));
+        }
+    }
+    other * 8 < n
+}
+/// Closes our page and goes to what the person had before it.
+fn back(was: &Seen) {
+    stroke(8, 0x1A);
+    std::thread::sleep(Duration::from_millis(500));
+    let now = seen();
+    if same(was, &now) {
+        // It was the browser itself.
+        return;
+    }
+    // The way back that the phone shows at its upper left corner.
+    tap(0.075, 0.044);
+    std::thread::sleep(Duration::from_millis(700));
+    if same(&now, &seen()) {
+        // There is none: it was the home screen.
+        button(0x0223, true);
+        std::thread::sleep(TAP);
+        button(0x0223, false);
+    }
+}
+/// Under a name that is free. Says which.
+pub fn into_downloads(p: &std::path::Path) -> Option<String> {
+    let name = p.file_name()?.to_string_lossy().into_owned();
+    let (stem, end) = name.rsplit_once('.').map_or((name.as_str(), String::new()), |(a, b)| (a, format!(".{b}")));
+    let folder = hands::downloads();
+    let mut all = (1..1000).map(|n| if n == 1 { name.clone() } else { format!("{stem} ({n}){end}") });
+    let free = all.find(|n| !folder.join(n).exists())?;
+    // Perhaps on another disk.
+    let to = folder.join(&free);
+    std::fs::rename(p, &to).or_else(|_| std::fs::copy(p, &to).map(|_| ())).ok()?;
+    Some(free)
 }
 /// Files go over with their names, to where the phone keeps what it has loaded.
 fn files(all: Vec<PathBuf>, size: Spot, tell: &(impl Fn(News) + Clone + Send + 'static)) -> bool {
     let many = all.len();
-    let Some(page) = page(What::Files(all)) else { return false };
+    let was = seen();
+    let Some(page) = page(What::Files(all), hands::downloads()) else { return false };
     std::thread::sleep(Duration::from_millis(150));
     for n in 0..many {
         tap(0.5, 0.42);
@@ -517,33 +569,35 @@ fn files(all: Vec<PathBuf>, size: Spot, tell: &(impl Fn(News) + Clone + Send + '
         tell(if gone(Duration::from_secs(1800)) { News::Carried(Heard::Gone) } else { News::NotCarried });
     });
     std::thread::sleep(Duration::from_millis(500));
-    back();
+    back(&was);
     true
 }
 /// A finger holds something and has left the glass: it lets it go over a page of ours, which sends it here.
 fn pull(from: Spot, tell: &impl Fn(News), here: &impl Fn()) {
-    let Some(page) = page(What::Drop) else {
-        touch(&[(from.0, from.1, false)]);
+    let was = seen();
+    // A finger that rests gets a menu first. What it holds comes along only once it is well beside that menu, and at the
+    // right side or above there is always room.
+    let (side, top) = ((0.985, from.1), (0.5, 0.035));
+    glide(from, side);
+    std::thread::sleep(Duration::from_millis(120));
+    glide(side, top);
+    std::thread::sleep(Duration::from_millis(160));
+    let folder = std::env::temp_dir().join("chak-phone").join(hands::stamp().to_string());
+    let page = std::fs::create_dir_all(&folder).ok().and_then(|()| page(What::Drop, folder));
+    let Some(page) = page else {
+        touch(&[(top.0, top.1, false)]);
         return tell(News::NotCarried);
     };
     std::thread::sleep(Duration::from_millis(350));
-    for i in 1..=12 {
-        let k = f64::from(i) / 12.0;
-        touch(&[(from.0 + (0.5 - from.0) * k, from.1 + (0.5 - from.1) * k, true)]);
-        std::thread::sleep(Duration::from_millis(16));
-    }
+    glide(top, (0.5, 0.5));
     std::thread::sleep(Duration::from_millis(250));
     touch(&[(0.5, 0.5, false)]);
-    let mut time = Duration::from_secs(6);
+    let (mut time, mut all) = (Duration::from_secs(6), Vec::new());
     while let Ok(h) = page.heard.recv_timeout(time) {
         time = Duration::from_secs(600);
         match h {
             Heard::Done => break,
-            Heard::File(p) => {
-                *PULLED.lock().unwrap_or_else(PoisonError::into_inner) = Some(p.clone());
-                here();
-                tell(News::Carried(Heard::File(p)));
-            }
+            Heard::File(p) => all.push(p),
             Heard::Text(t) => {
                 hands::put_here(&Heard::Text(t.clone()));
                 tell(News::Carried(Heard::Text(t)));
@@ -551,7 +605,23 @@ fn pull(from: Spot, tell: &impl Fn(News), here: &impl Fn()) {
             _ => {}
         }
     }
-    back();
+    // SAFETY: only reads the state of the button.
+    let holds = unsafe {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+        GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0
+    };
+    match &all[..] {
+        [one] if holds => {
+            *PULLED.lock().unwrap_or_else(PoisonError::into_inner) = Some(one.clone());
+            here();
+        }
+        _ => {
+            for n in all.iter().filter_map(|p| into_downloads(p)) {
+                tell(News::Carried(Heard::File(n.into())));
+            }
+        }
+    }
+    back(&was);
 }
 
 #[cfg(test)]

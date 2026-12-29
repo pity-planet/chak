@@ -2,7 +2,6 @@
 //! itself, without a cable, without anything installed there and without anything pressed there.
 
 pub mod cable;
-pub mod files;
 pub mod image;
 pub mod link;
 pub mod live;

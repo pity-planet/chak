@@ -78,6 +78,10 @@ pub fn menu(items: &[&str]) -> Option<usize> {
 
 /// Lets the person carry a file from here into another app. On the thread of the window, while the button is held.
 pub fn pull_file(window: isize, path: &Path) -> AppResult<()> {
+    carried(window, path).map(|_| ())
+}
+/// The same, and says whether somebody took it.
+pub(crate) fn carried(window: isize, path: &Path) -> AppResult<bool> {
     let bad = |_| AppError::invalid("다시 끌어 주세요.");
     // The shell knows no path with steps back in it.
     struct Carries;
@@ -93,9 +97,9 @@ pub fn pull_file(window: isize, path: &Path) -> AppResult<()> {
     unsafe {
         let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None).map_err(bad)?;
         let data: IDataObject = item.BindToHandler(None, &BHID_DataObject).map_err(bad)?;
-        let _: DROPEFFECT = SHDoDragDrop(Some(HWND(window as _)), &data, None, DROPEFFECT_COPY).map_err(bad)?;
+        let how: DROPEFFECT = SHDoDragDrop(Some(HWND(window as _)), &data, None, DROPEFFECT_COPY).map_err(bad)?;
+        Ok(how.0 != 0)
     }
-    Ok(())
 }
 /// Where Windows puts its own screenshots.
 pub fn screenshots() -> Option<PathBuf> {

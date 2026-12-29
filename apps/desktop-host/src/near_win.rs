@@ -35,12 +35,6 @@ pub fn probe() -> bool {
         }
         return true;
     }
-    if args.first().is_some_and(|a| a == "--near-files") {
-        if let Ok(Some(k)) = keys() {
-            ol_near::files::probe(&k, &image());
-        }
-        return true;
-    }
     if args.first().is_none_or(|a| a != "--near-probe") {
         return false;
     }

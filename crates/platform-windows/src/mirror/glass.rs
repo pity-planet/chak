@@ -828,13 +828,20 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
                 return zero;
             }
             PULLED => {
-                let path = touch::pulled();
-                if let Some(p) = path.filter(|_| GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0) {
-                    let _ = ReleaseCapture();
-                    if let Err(e) = crate::dock::pull_file(h.0 as isize, &p) {
-                        eprintln!("phone: pull: {}", e.message);
+                // The hand still holds it: it goes to where the hand lets go.
+                let Some(p) = touch::pulled() else { return zero };
+                let front = GetForegroundWindow() == h;
+                let _ = SetForegroundWindow(h);
+                let _ = ReleaseCapture();
+                g(|g| g.buttons.set(0));
+                let began = GetTickCount64();
+                let taken = crate::dock::carried(h.0 as isize, &p);
+                let ms = GetTickCount64() - began;
+                hands::note(&format!("carried by hand for {ms} ms, in front {front}, taken {taken:?}"));
+                if !taken.unwrap_or(false) {
+                    if let Some(n) = touch::into_downloads(&p) {
+                        say(&format!("carried file {n}"));
                     }
-                    free();
                 }
                 return zero;
             }
@@ -951,7 +958,9 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
         };
         if near {
             crate::swipe::listen(me);
-            let _ = windows::Win32::System::Ole::OleInitialize(None);
+            if let Err(e) = windows::Win32::System::Ole::OleInitialize(None) {
+                eprintln!("phone: drag: {e}");
+            }
             let side = GetSystemMetrics(SM_CYSCREEN).clamp(900, 2532) as u32;
             std::thread::spawn(move || {
                 touch::pictures(&asked, side, |h| post(TAKEN, h.unwrap_or(0) as usize), tell);
