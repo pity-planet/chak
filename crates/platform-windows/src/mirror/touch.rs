@@ -143,6 +143,8 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
         unsafe { windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED) };
     // What came through here the last time. Whoever wanted it has it.
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join("chak-phone"));
+    // What an earlier run could not end, for example because the computer went to sleep.
+    settle(1);
     while asked.recv().is_ok() {
         WANTED.store(true, SeqCst);
         let mut tries = 0;
@@ -225,7 +227,13 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
         if WANTED.swap(false, SeqCst) {
             tell(failure.unwrap_or(News::Reached(false)));
         }
+        settle(3);
         while asked.try_recv().is_ok() {}
+    }
+}
+fn settle(tries: u32) {
+    if let Some(keys) = keys().ok().flatten().filter(Keys::paired) {
+        ol_near::live::settle(&keys, &image(), tries);
     }
 }
 

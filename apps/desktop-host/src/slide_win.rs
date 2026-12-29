@@ -381,7 +381,7 @@ pub fn hide(app: &AppHandle, _: Option<Edge>, reduce: bool) -> AppResult<()> {
     shade::hide(LABEL);
     LEAVING.store(true, Ordering::SeqCst);
     // At once, so that no key pressed meanwhile ends up in a panel that is just going.
-    overlay::give_back();
+    overlay::give_back_from_panel();
     if up.kind.free() && !reduce {
         air::go(app, &way(app, &up));
     } else {

@@ -18,7 +18,13 @@ impl idevice::RsdService for Info {
         Ok(Self(CoreDeviceServiceClient::new(stream).await?))
     }
 }
+/// On a thread with more room than the first one of a program has on Windows.
 pub fn run(keys: &Keys, dir: &Path, steps: &[String]) {
+    std::thread::scope(|s| {
+        let _ = std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(s, || go(keys, dir, steps));
+    });
+}
+fn go(keys: &Keys, dir: &Path, steps: &[String]) {
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() else { return };
     let r: Result<(), String> = rt.block_on(async {
         let to = find(keys, Duration::from_secs(10)).await.ok_or("not found")?;
@@ -87,8 +93,32 @@ pub fn run(keys: &Keys, dir: &Path, steps: &[String]) {
                             }
                         }
                     }
-                    screen.stop().await;
-                    println!("{many} pictures");
+                    let t = Instant::now();
+                    let ok = screen.stop().await;
+                    println!("{many} pictures, stop confirmed: {ok} after {} ms", t.elapsed().as_millis());
+                }
+                // What the phone says about its own sending: "status", "support" or "stop".
+                "status" | "support" | "stop" => {
+                    let mut c = way.display().await?;
+                    let began = Instant::now();
+                    let r = match w[0] {
+                        "status" => {
+                            tokio::time::timeout(Duration::from_secs(8), c.get_media_stream_server_status()).await
+                        }
+                        "support" => tokio::time::timeout(Duration::from_secs(8), c.get_media_support_info()).await,
+                        _ => tokio::time::timeout(Duration::from_secs(8), c.stop_media_stream()).await,
+                    };
+                    let r = match r {
+                        Err(_) => "no answer in 8 s".to_owned(),
+                        Ok(Err(e)) => format!("refused: {e:?}"),
+                        Ok(Ok(v)) => format!("{v:?}"),
+                    };
+                    println!(
+                        "{} after {} ms: {}",
+                        w[0],
+                        began.elapsed().as_millis(),
+                        r.chars().take(3500).collect::<String>()
+                    );
                 }
                 _ => println!("? {s}"),
             }

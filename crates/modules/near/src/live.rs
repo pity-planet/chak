@@ -103,6 +103,42 @@ async fn look(way: &mut Way) -> Option<Glass> {
     glass(&tokio::time::timeout(Duration::from_millis(700), ask).await.ok()??)
 }
 
+/// Lies there from the beginning of a screen until the phone has said that it sends no more.
+fn mark(keys: &Keys, dir: &Path) -> Option<std::path::PathBuf> {
+    uuid::Uuid::parse_str(&keys.file().identifier).ok().map(|id| dir.join(format!("{id}.stream")))
+}
+/// A phone that was never told to stop keeps its camera dark until it is started anew. So who left without its answer
+/// goes there once more, by a way of its own, only to say so. Not while a screen is looked at: it stops them all.
+pub fn settle(keys: &Keys, dir: &Path, tries: u32) -> bool {
+    let Some(pending) = mark(keys, dir).filter(|p| p.is_file()) else { return true };
+    let Ok(rt) = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build() else {
+        return false;
+    };
+    let done = rt.block_on(async {
+        for n in 0..tries {
+            if n > 0 {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            let ask = async {
+                let to = crate::link::find(keys, Duration::from_secs(5)).await?;
+                let mut way = Way::ready(keys, to, dir).await.ok()?;
+                let mut client = way.display().await.ok()?;
+                crate::link::stop_display(&mut client).await.then_some(())
+            };
+            if matches!(tokio::time::timeout(Duration::from_secs(9), ask).await, Ok(Some(()))) {
+                return true;
+            }
+        }
+        false
+    });
+    rt.shutdown_timeout(Duration::from_millis(300));
+    if done {
+        let _ = std::fs::remove_file(pending);
+    }
+    eprintln!("near: settled: {done}");
+    done
+}
+
 /// Until the phone goes away or `got` says that it is enough.
 pub fn live(
     keys: &Keys,
@@ -126,8 +162,7 @@ pub fn live(
         if !got(Got::Open(way.model(), to.ip(), form)) {
             return Ok(());
         }
-        let pairing = uuid::Uuid::parse_str(&keys.file().identifier).map_err(|_| "invalid pairing identifier")?;
-        let pending = dir.join(format!("{pairing}.stream"));
+        let pending = mark(keys, dir).ok_or("invalid pairing identifier")?;
         // stopAll can affect other viewers. Only retry for an interrupted session of this pairing.
         // Use a separate control stream: a late reply must not be mistaken for the start reply.
         if pending.is_file() {
