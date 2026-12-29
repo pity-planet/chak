@@ -1,0 +1,85 @@
+param([string]$Parts, [string]$Target = 'target')
+$ErrorActionPreference = 'Stop'
+$root = (Get-Item "$PSScriptRoot\..").FullName
+$Target = (New-Item -ItemType Directory -Force -Path $Target).FullName
+if ($Parts) { $Parts = (Get-Item $Parts).FullName }
+$previous = @{}
+foreach ($key in 'CARGO_TARGET_DIR','CARGO_NET_OFFLINE','npm_config_offline','CI','RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS') {
+    $previous[$key] = [Environment]::GetEnvironmentVariable($key)
+}
+$env:CARGO_TARGET_DIR = $Target
+$env:CARGO_NET_OFFLINE = 'true'
+$env:npm_config_offline = 'true'
+$env:CI = 'true'
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$env:USERPROFILE\.cargo" }
+$rustHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { "$env:USERPROFILE\.rustup" }
+$maps = [ordered]@{ cargo=$cargoHome; rustup=$rustHome; repo=$root; target=$Target }
+$flags = foreach ($key in $maps.Keys) {
+    $path = (Get-Item $maps[$key]).FullName
+    "--remap-path-prefix=$path=/$key"
+    "--remap-path-prefix=$($path.Replace('\','/'))=/$key"
+}
+$env:RUSTFLAGS = $flags -join ' '
+$env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]31
+$stage = $null
+Push-Location $root
+try {
+    cargo build --release -p chak-air
+    if ($LASTEXITCODE) { throw 'Helper build failed' }
+    $hostDir = "$root\apps\desktop-host"
+    $version = (Get-Content "$hostDir\tauri.conf.json" -Raw | ConvertFrom-Json).version
+    $out = (New-Item -ItemType Directory -Force "$root\dist-win").FullName
+    $stage = (New-Item -ItemType Directory "$Target\chak-stage").FullName
+    $air = "$stage\airdrop"
+    $options = @()
+    if ($Parts) {
+        New-Item -ItemType Directory $air | Out-Null
+        foreach ($item in 'winawdl_radio.exe','awdld.exe','wintun.dll','driver','firmware','tap','licenses') {
+            Copy-Item -LiteralPath "$Parts\$item" -Destination $air -Recurse
+        }
+        foreach ($file in 'driver/winawdl_regproxy.inf','driver/winawdl_regproxy.cat',
+            'driver/winawdl_regproxy.dll','driver/winairdrop-signing.cer','firmware/LICENCE.iwlwifi_firmware',
+            'firmware/*.ucode','tap/OemVista.inf','tap/tap0901.cat','tap/tap0901.sys','tap/tapinstall.exe',
+            'licenses/iwxradio-GPL-2.0.txt','licenses/tap-windows.txt','licenses/winawdl.txt','licenses/wintun.txt') {
+            if (!(Test-Path "$air/$file" -PathType Leaf)) { throw "Missing $file" }
+        }
+        Copy-Item "$Target\release\chak-air.exe" $air
+        Copy-Item "$PSScriptRoot\NOTICE.txt","$PSScriptRoot\OWL-COPYING.txt" "$air\licenses"
+        $config = @{ bundle = @{ resources = @{ "$air/" = "airdrop/" } } }
+        [IO.File]::WriteAllText("$stage\bundle.json", ($config | ConvertTo-Json -Depth 5))
+        $options = @('--config', "$stage\bundle.json")
+    }
+    Set-Location $hostDir
+    & "$root\apps\desktop-ui\node_modules\.bin\tauri.cmd" build --bundles nsis @options
+    if ($LASTEXITCODE) { throw 'Tauri build failed' }
+
+    if ($Parts) {
+        # The transient config contains local build paths and is never shipped.
+        Remove-Item -LiteralPath "$stage\bundle.json"
+        $manifest = [IO.File]::ReadAllText("$Target\release\nsis\x64\installer.nsi")
+        foreach ($file in Get-ChildItem -LiteralPath $air -Recurse -File) {
+            $dest = $file.FullName.Substring($stage.Length + 1)
+            if (!$manifest.Contains('/oname=' + $dest + '"')) { throw "Missing NSIS resource: $dest" }
+        }
+    }
+    $setup = Get-Item "$Target\release\bundle\nsis\Chak_${version}_x64-setup.exe"
+    $name = "Chak-$version-setup.exe"
+    $notes = [IO.File]::ReadAllText("$PSScriptRoot\RELEASE.ko.md").Replace('<version>', $version)
+    [IO.File]::WriteAllText("$stage\RELEASE.md", $notes)
+    node "$PSScriptRoot\scan-win.cjs" "$Target\release\operating-layer.exe" `
+        "$hostDir\icons\icon.ico" "$root\apps\desktop-ui\dist" $stage $setup.FullName
+    if ($LASTEXITCODE) { throw 'Privacy scan failed' }
+    Copy-Item $setup.FullName "$out\$name" -Force
+    Copy-Item "$stage\RELEASE.md" $out -Force
+    $hash = (Get-FileHash "$out\$name" -Algorithm SHA256).Hash
+    "$hash  $name" | Set-Content "$out\$name.sha256" -Encoding ascii
+    Write-Output "$name $hash"
+} finally {
+    Pop-Location
+    foreach ($key in $previous.Keys) {
+        [Environment]::SetEnvironmentVariable($key, $previous[$key], 'Process')
+    }
+    if ($stage -and $stage -eq "$Target\chak-stage") {
+        Remove-Item -LiteralPath $stage -Recurse -Force
+    }
+}

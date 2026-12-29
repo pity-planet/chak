@@ -109,3 +109,5 @@ The most useful thing right now is someone with a Windows 11 PC: build it, run i
 ## License
 
 [GPL-3.0-or-later](LICENSE). You may use, change and share Chak. If you distribute a changed version, you must share its source under the same license.
+
+Windows 설치 파일은 `./scripts/release-win.ps1 -Parts DIR -Target BUILD_DIR`로 만들며, 설치 안내는 `dist-win/RELEASE.md`에 있습니다.

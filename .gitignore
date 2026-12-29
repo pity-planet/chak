@@ -14,3 +14,5 @@ node_modules
 # 화면 사진과 설치 파일은 이 컴퓨터에만 둔다
 EVIDENCE/
 release/
+
+dist-win/
