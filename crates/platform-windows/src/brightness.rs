@@ -256,12 +256,28 @@ fn onward(last: Option<(Instant, bool)>, at: Instant, before: u32, now: u32) -> 
     let to = if up { (now + MORE).min(100) } else { now.saturating_sub(MORE) };
     (way == up && at.duration_since(then) < HELD && to != now).then_some(to)
 }
+/// Levels this app went through just now. Windows sometimes writes one of them once more a moment later, as if it had been
+/// chosen, and the light would jump back.
+struct Trail {
+    levels: Vec<u32>,
+    goal: u32,
+    until: Instant,
+    again: u8,
+}
+impl Trail {
+    /// Whether this comes from there and not from a key, which goes a tenth from where it is, also back again.
+    fn is_echo(&self, now: u32) -> bool {
+        let key = now.abs_diff(self.goal) == MORE;
+        Instant::now() < self.until && !key && now != self.goal && self.levels.contains(&now)
+    }
+}
 fn listen(on: &AtomicBool, tell: &impl Fn(String, f64)) -> Option<()> {
     let (to, changes) = std::sync::mpsc::channel();
     panel::listen(Some(Box::new(move |before, now| {
         let _ = to.send((before, now, Instant::now()));
     })));
     let (mut inner, mut last, mut waiting) = (None, None, None);
+    let mut trail: Option<Trail> = None;
     while on.load(Ordering::SeqCst) {
         if inner.is_none() {
             // The service for it may not be there yet right after the start.
@@ -274,26 +290,40 @@ fn listen(on: &AtomicBool, tell: &impl Fn(String, f64)) -> Option<()> {
         let wait = Duration::from_secs(if inner.is_some() { 2 } else { 10 });
         let next = waiting.take().or_else(|| changes.recv_timeout(wait).ok());
         let Some((before, now, at)) = next else { continue };
-        let mine = MINE.compare_exchange(now, u32::MAX, Ordering::SeqCst, Ordering::SeqCst).is_ok();
-        let Some(id) = inner.as_ref().filter(|_| by_hand(before, now) && !mine && !is_ours()) else { continue };
+        if MINE.compare_exchange(now, u32::MAX, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+            continue;
+        }
+        if let Some(t) = trail.as_mut().filter(|t| t.is_echo(now)) {
+            if t.again > 0 {
+                t.again -= 1;
+                MINE.store(t.goal, Ordering::SeqCst);
+                panel::set(t.goal);
+            }
+            continue;
+        }
+        let Some(id) = inner.as_ref().filter(|_| by_hand(before, now) && !is_ours()) else { continue };
         let before = before.unwrap_or(now);
         let goal = onward(last, at, before, now);
         last = Some((at, now > before));
         tell(id.clone(), f64::from(goal.unwrap_or(now)) / 100.0);
         let Some(goal) = goal else { continue };
+        let mut t = Trail { levels: vec![before, now], goal, until: at + Duration::from_millis(800), again: 4 };
         let mut level = now;
         while level != goal && waiting.is_none() {
             level = if goal > level { (level + 2).min(goal) } else { level.saturating_sub(2).max(goal) };
+            t.levels.push(level);
             MINE.store(level, Ordering::SeqCst);
             if panel::set(level).is_none() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(12));
             // The next one of the key goes on from here.
-            waiting = changes
-                .try_iter()
-                .find(|c| MINE.compare_exchange(c.1, u32::MAX, Ordering::SeqCst, Ordering::SeqCst).is_err());
+            waiting = changes.try_iter().find(|c| !t.levels.contains(&c.1));
         }
+        if waiting.is_some() {
+            t.goal = level;
+        }
+        trail = Some(t);
     }
     panel::listen(None);
     Some(())
@@ -353,6 +383,15 @@ mod tests {
         assert_eq!(onward(Some((t, false)), soon, 50, 60), None);
         assert_eq!(onward(Some((t, true)), t + Duration::from_millis(400), 50, 60), None);
         assert_eq!(onward(Some((t, true)), soon, 90, 100), None);
+    }
+    #[test]
+    fn what_windows_writes_once_more_is_no_key() {
+        let until = Instant::now() + Duration::from_secs(1);
+        let t = Trail { levels: vec![50, 60, 62, 64, 70], goal: 70, until, again: 4 };
+        assert!(t.is_echo(62) && t.is_echo(50));
+        // There already, and the key one step on or back.
+        assert!(!t.is_echo(70) && !t.is_echo(80) && !t.is_echo(60));
+        assert!(!Trail { until: Instant::now() - Duration::from_millis(1), ..t }.is_echo(62));
     }
     #[test]
     fn a_key_is_told_from_a_sensor_and_from_ourselves() {
