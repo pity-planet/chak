@@ -171,4 +171,53 @@ mod tests {
         }
         assert!(h.heard_by().0 > 0);
     }
+    /// Says to the phone what stands in OL_SAY: `k08:2C` keys with what is held beside them, `m029D` one of the other keys,
+    /// `k` and `m` alone let go, `w300` waits, `p5,5,20` moves so often, `b1` and `b0` press and let go.
+    #[test]
+    #[ignore = "needs an iPhone that is paired with this computer, and does what it is told there"]
+    fn says_what_it_is_told() {
+        use std::time::Duration;
+        use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+        let Ok(all) = std::env::var("OL_SAY") else { return };
+        // SAFETY: this thread is the test's own.
+        let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+        let (device, _phone) = super::super::find(None).unwrap().unwrap();
+        let h = Hid::new(&device.id, true).map_err(|e| e.message()).unwrap();
+        let began = std::time::Instant::now();
+        while h.heard_by().1 == 0 && began.elapsed().as_secs() < 12 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        println!("taken by {:?} after {:.1?}", h.heard_by(), began.elapsed());
+        std::thread::sleep(Duration::from_millis(400));
+        let hex = |t: &str| u16::from_str_radix(t, 16).unwrap_or(0);
+        let mut buttons = 0;
+        for one in all.split_whitespace() {
+            let (what, rest) = one.split_at(1);
+            let mut wait = 30;
+            match what {
+                "k" => {
+                    let (with, key) = rest.split_once(':').unwrap_or(("0", "0"));
+                    h.keys(&[hex(with) as u8, 0, hex(key) as u8, 0, 0, 0, 0, 0]);
+                }
+                "m" => drop(h.media(hex(rest))),
+                "w" => wait = rest.parse().unwrap_or(100),
+                "b" => {
+                    buttons = hex(rest) as u8;
+                    h.mouse(buttons, 0, 0, 0);
+                }
+                "p" => {
+                    let n: Vec<i32> = rest.split(',').filter_map(|n| n.parse().ok()).collect();
+                    for _ in 0..n[2] {
+                        h.mouse(buttons, n[0], n[1], 0);
+                        std::thread::sleep(Duration::from_millis(8));
+                    }
+                }
+                _ => {}
+            }
+            std::thread::sleep(Duration::from_millis(wait));
+        }
+        h.keys(&[0; 8]);
+        h.media(0);
+        h.mouse(0, 0, 0, 0);
+    }
 }
