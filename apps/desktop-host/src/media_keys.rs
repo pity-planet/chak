@@ -276,6 +276,22 @@ fn louder(app: &AppHandle, p: Press) -> bool {
     send.send(p).is_ok()
 }
 
+/// The same for the light, which glides after its bar. Says no where it cannot be led on the short way.
+#[cfg(windows)]
+fn lighter(app: &AppHandle, p: Press) -> bool {
+    // Where the last key wanted it: the light may still be on its way.
+    static WANTED: Mutex<Option<(f64, std::time::Instant)>> = Mutex::new(None);
+    let (Some(id), Some(now)) = (brightness::inner(), crate::native::panel::level()) else { return false };
+    let mut wanted = WANTED.lock().unwrap_or_else(PoisonError::into_inner);
+    let from = wanted.filter(|w| w.1.elapsed().as_millis() < 400).map_or(f64::from(now) / 100.0, |w| w.0);
+    let (to, end) = next(from, p.key == Key::BrightnessUp, p.fine, app.state::<Slide>().prefs().darkest);
+    *wanted = Some((to, std::time::Instant::now()));
+    brightness::aim((to * 100.0).round() as u32);
+    show(app, Some(&id), Edge::Left, to, end);
+    crate::dark::level(app, &id, to);
+    true
+}
+
 fn press(app: &AppHandle, p: Press, pending: &mut Option<(Audio, f64)>) -> AppResult<()> {
     let state = app.state::<Arc<App>>().inner().clone();
     match p.key {
@@ -308,6 +324,8 @@ fn press(app: &AppHandle, p: Press, pending: &mut Option<(Audio, f64)>) -> AppRe
             );
             state.bus.publish("control.changed", None, json!({ "audio": after }));
         }
+        #[cfg(windows)]
+        Key::BrightnessUp | Key::BrightnessDown if lighter(app, p) => {}
         Key::BrightnessUp | Key::BrightnessDown => {
             let here = slide::display_in_use(app).map(|d| d.id).unwrap_or_default();
             let all = state.platform.brightness()?;
@@ -447,6 +465,9 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
     *WORK.lock().unwrap_or_else(PoisonError::into_inner) = Some(send);
     keys_media::watch(
         Arc::new(|key| match key {
+            #[cfg(windows)]
+            Key::BrightnessUp | Key::BrightnessDown => brightness::inner().is_some(),
+            #[cfg(not(windows))]
             Key::BrightnessUp | Key::BrightnessDown => BRIGHT.load(Ordering::Relaxed),
             Key::VolumeUp | Key::VolumeDown => LOUD.load(Ordering::Relaxed),
             Key::Mute => SILENT.load(Ordering::Relaxed),

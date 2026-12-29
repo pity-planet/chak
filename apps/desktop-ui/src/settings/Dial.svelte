@@ -39,7 +39,7 @@
   </div>
   <h2>음량과 밝기</h2>
   <div class="group">
-    <div class="row"><Mini of="slider" /><span class="grow">키보드로 조절할 때 이 앱의 표시 사용</span><Switch checked={p.keyDisplay} label="키보드로 조절할 때 이 앱의 표시 사용" onchange={(keyDisplay) => set({ keyDisplay })} /></div>
+    <div class="row"><Mini of="slider" /><span class="grow">키보드로 조절할 때 이 앱의 표시 사용{#if navigator.userAgent.includes("Windows")}<span class="note">Alt를 누른 채 음량 키를 누르면 밝기가 바로 바뀝니다</span>{/if}</span><Switch checked={p.keyDisplay} label="키보드로 조절할 때 이 앱의 표시 사용" onchange={(keyDisplay) => set({ keyDisplay })} /></div>
     <label class="row"><span class="grow">가장 어두울 때</span><input type="range" min="0" max="0.5" step="0.05" value={p.darkest} aria-label="가장 어두울 때" aria-valuetext={p.darkest ? `${Math.round(p.darkest * 100)}%` : "화면 꺼짐"} onchange={(e) => set({ darkest: e.currentTarget.valueAsNumber })} /><span class="dim">{p.darkest ? `${Math.round(p.darkest * 100)}%` : "꺼짐"}</span></label>
   </div>
 {/if}

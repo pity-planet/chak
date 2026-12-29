@@ -37,6 +37,9 @@ pub fn pass_on(key: Key) {
         Key::Mute => VK_VOLUME_MUTE,
         Key::BrightnessUp | Key::BrightnessDown => return,
     };
+    tap(vk);
+}
+fn tap(vk: VIRTUAL_KEY) {
     let one = |up| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: up, dwExtraInfo: PASS, ..Default::default() } },
@@ -75,6 +78,13 @@ extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     let e = unsafe { *(l.0 as *const KBDLLHOOKSTRUCT) };
     let Some(key) = key_of(e.vkCode).filter(|_| e.dwExtraInfo != PASS) else { return pass() };
     let up = e.flags.0 & LLKHF_UP.0 != 0;
+    // With Alt alone they are for the light. The keys of the computer for it only reach Windows, which is slow with them.
+    let held = crate::desktop::down;
+    let key = match key {
+        Key::VolumeUp if held(VK_MENU) && !held(VK_SHIFT) => Key::BrightnessUp,
+        Key::VolumeDown if held(VK_MENU) && !held(VK_SHIFT) => Key::BrightnessDown,
+        k => k,
+    };
     let ours = STATE.with_borrow_mut(|s| {
         let Some(s) = s.as_mut() else { return false };
         if up {
@@ -87,7 +97,10 @@ extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         s.down = Some(e.vkCode);
         // Held down, the silence would come and go.
         if !(again && key == Key::Mute) {
-            let held = crate::desktop::down;
+            if matches!(key, Key::BrightnessUp | Key::BrightnessDown) && !again {
+                // Or the app in front would open its menu when Alt is let go.
+                crate::later::run(|| tap(VIRTUAL_KEY(0xE8)));
+            }
             (s.tell)(Press { key, fine: held(VK_SHIFT) && held(VK_MENU) });
         }
         true
