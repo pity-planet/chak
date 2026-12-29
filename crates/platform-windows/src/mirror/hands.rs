@@ -27,6 +27,13 @@ pub enum Do {
     /// has this one meanwhile.
     On(Option<isize>),
 }
+pub enum News {
+    /// Whether the phone has taken the mouse.
+    There(bool),
+    Model(String),
+    /// How far its pointer goes, for how far that of others does. Everybody can set that at the phone.
+    Pace(f64),
+}
 /// How often the phone is told of a movement.
 const BEAT: Duration = Duration::from_millis(8);
 /// What follows the way into the corner too closely is lost in it.
@@ -63,14 +70,35 @@ fn gain(m: f64) -> f64 {
 pub struct Way {
     at: Option<(f64, f64)>,
     pub screen: (f64, f64),
+    /// How far it goes on this phone for how far the table says.
+    pub pace: f64,
+    /// Where it was known to be last.
+    sure: Option<(f64, f64)>,
 }
 impl Way {
-    pub fn new(screen: (f64, f64)) -> Self {
-        Self { at: None, screen }
+    pub fn new(screen: (f64, f64), pace: f64) -> Self {
+        Self { at: None, screen, pace: if pace.is_finite() { pace.clamp(0.3, 4.0) } else { 1.0 }, sure: None }
+    }
+    /// It has been seen there. What it went too far or too short on a long way is learnt, a part of it each time.
+    /// Says whether that has changed much.
+    fn seen(&mut self, real: (f64, f64)) -> bool {
+        let was = self.pace;
+        if let (Some(from), Some(at)) = (self.sure, self.at) {
+            let far = |p: (f64, f64)| (p.0 - from.0).hypot(p.1 - from.1);
+            let ratio = far(real) / far(at).max(1.0);
+            // At an edge it stops, whatever it was told.
+            let free = self.within((real.0 + 9.0, real.1 + 9.0)) == (real.0 + 9.0, real.1 + 9.0)
+                && self.within((real.0 - 9.0, real.1 - 9.0)) == (real.0 - 9.0, real.1 - 9.0);
+            if far(at) > 110.0 && free && (0.3..3.0).contains(&ratio) {
+                self.pace = (self.pace * (1.0 + 0.4 * (ratio - 1.0))).clamp(0.3, 4.0);
+            }
+        }
+        (self.at, self.sure) = (Some(real), Some(real));
+        (self.pace - was).abs() > 0.01
     }
     /// It is not known any more.
     pub fn lose(&mut self) {
-        self.at = None;
+        (self.at, self.sure) = (None, None);
     }
     fn known(&self) -> bool {
         self.at.is_some()
@@ -83,12 +111,12 @@ impl Way {
     pub fn next(&mut self, to: (f64, f64), rested: bool) -> Option<(i32, i32)> {
         let Some(at) = self.at else {
             // Further than any screen is large: it stops at the corner.
-            self.at = Some(DISC);
+            (self.at, self.sure) = (Some(DISC), Some(DISC));
             return Some((-4000, -4000));
         };
         let to = self.within(to);
         let (dx, dy) = (to.0 - at.0, to.1 - at.1);
-        let by = |m: f64| gain(m) + f64::from(u8::from(rested));
+        let by = |m: f64| (gain(m) + f64::from(u8::from(rested))) * self.pace;
         // The largest that does not go past it.
         let far = dx.hypot(dy);
         let (mut low, mut high) = (0.0, MOST);
@@ -117,6 +145,8 @@ struct Eye {
     /// As it was at the last rest, and where the pointer was then.
     before: Option<super::Look>,
     was: Option<(f64, f64)>,
+    /// How often it was found. Until it is known how far it goes, it is looked for everywhere.
+    found: u32,
 }
 /// The picture is a moment behind.
 const LOOK: Duration = Duration::from_millis(230);
@@ -130,7 +160,7 @@ impl Eye {
         let at = |p: (f64, f64)| (f64::from(r.left) + p.0 * k, f64::from(r.top) + p.1 * k);
         let found = old.and_then(|old| {
             let (x, y) = at(near);
-            let reach = 95.0 * k;
+            let reach = if self.found < 3 { 2000.0 } else { 95.0 } * k;
             let part = super::find::Part {
                 left: (x - reach) as i32,
                 top: (y - reach) as i32,
@@ -145,6 +175,7 @@ impl Eye {
             let [one] = new[..] else { return None };
             Some(one)
         });
+        self.found += u32::from(found.is_some());
         self.was = Some(found.unwrap_or(near));
         self.before = Some(now);
         found
@@ -159,12 +190,15 @@ enum Line {
     Paper,
 }
 impl Line {
-    fn new(device: Option<&str>) -> Option<Self> {
+    fn new(device: Option<&str>, tell: &impl Fn(News)) -> Option<Self> {
         #[cfg(feature = "probe")]
         if std::env::var_os("OL_PHONE_STAND_IN").is_some() {
             return Some(Self::Paper);
         }
         let (d, line) = crate::iphone::find(device).ok()??;
+        if !d.model.is_empty() {
+            tell(News::Model(d.model.clone()));
+        }
         Some(Self::Phone(Hid::new(&d.id, true).ok()?, line))
     }
     fn there(&self) -> bool {
@@ -191,13 +225,13 @@ impl Line {
     }
 }
 /// Until nobody can say anything any more. `there` hears whether the phone has taken the mouse.
-pub fn run(from: &Receiver<Do>, device: Option<&str>, screen: (f64, f64), there: impl Fn(bool)) {
+pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(News)) {
     // SAFETY: this thread is ours and ends with its work.
     let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
     let (mut line, mut wanted) = (None, false);
     let mut told = Some(false);
     let mut tried = Instant::now();
-    let mut way = Way::new(screen);
+    let mut way = Way::new(super::kind::now().points, pace);
     let mut buttons = 0u8;
     // When the pointer was moved last.
     let mut left = Instant::now();
@@ -210,12 +244,12 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, screen: (f64, f64), there:
         if told != Some(heard) {
             told = Some(heard);
             way.lose();
-            there(heard);
+            tell(News::There(heard));
         }
         if wanted && !heard && tried.elapsed() > Duration::from_secs(12) {
             // The phone was away, or its Bluetooth was off.
             drop(line.take());
-            line = Line::new(device);
+            line = Line::new(device, &tell);
             tried = Instant::now();
         }
         let next = match waiting.take() {
@@ -233,8 +267,8 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, screen: (f64, f64), there:
         };
         if let Some(Do::On(on)) = next {
             wanted = on.is_some();
-            eye = on.map(|video| Eye { video, before: None, was: None });
-            line = if wanted { Line::new(device) } else { None };
+            eye = on.map(|video| Eye { video, before: None, was: None, found: 0 });
+            line = if wanted { Line::new(device, &tell) } else { None };
             tried = Instant::now();
             continue;
         }
@@ -248,10 +282,12 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, screen: (f64, f64), there:
                 sure += 1;
                 let Some(at) = way.at else { continue };
                 let Some(real) = eye.look(at, way.screen) else { continue };
+                if way.seen(real) {
+                    tell(News::Pace(way.pace));
+                }
                 if (real.0 - at.0).hypot(real.1 - at.1) < 2.5 {
                     continue;
                 }
-                way.at = Some(real);
                 // A small way that is not looked at again by itself.
                 Some(Do::Aim { x: goal.0, y: goal.1, buttons })
             }
@@ -313,7 +349,7 @@ mod tests {
     #[test]
     fn it_comes_from_the_corner_to_its_place() {
         for to in [(100.0, 300.0), (370.0, 25.0), (22.0, 820.0), (17.0, 19.0)] {
-            let mut w = Way::new((390.0, 844.0));
+            let mut w = Way::new((390.0, 844.0), 1.0);
             assert_eq!(w.next(to, true), Some((-4000, -4000)));
             let (mut at, mut n) = (DISC, 0);
             while let Some((x, y)) = w.next(to, n == 0) {
@@ -325,8 +361,27 @@ mod tests {
             assert!((at.0 - to.0).abs() < 2.0 && (at.1 - to.1).abs() < 2.0, "{to:?} became {at:?}");
         }
         // Beyond the screen it stays at its edge.
-        let mut w = Way::new((390.0, 844.0));
+        let mut w = Way::new((390.0, 844.0), 1.0);
         while w.next((9999.0, -5.0), false).is_some() {}
         assert!(w.at.is_some_and(|p| (p.0 - 375.0).abs() < 1.0 && (p.1 - 16.0).abs() < 1.0));
+    }
+    #[test]
+    fn it_learns_how_far_the_pointer_of_this_phone_goes() {
+        // One whose pointer was set to go half as far again.
+        let mut w = Way::new((390.0, 844.0), 1.0);
+        let mut real = DISC;
+        w.next((195.0, 420.0), true);
+        for to in
+            [(60.0, 150.0), (300.0, 600.0), (90.0, 300.0), (320.0, 500.0), (60.0, 200.0), (300.0, 640.0)].repeat(3)
+        {
+            let mut first = true;
+            while let Some((x, y)) = w.next(to, first) {
+                let g = (gain(f64::from(x).hypot(f64::from(y))) + f64::from(u8::from(first))) * 1.5;
+                real = w.within((real.0 + f64::from(x) * g, real.1 + f64::from(y) * g));
+                first = false;
+            }
+            w.seen(real);
+        }
+        assert!((w.pace - 1.5).abs() < 0.12, "{}", w.pace);
     }
 }

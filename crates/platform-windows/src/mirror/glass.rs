@@ -2,7 +2,7 @@
 //! beyond the screen, and what it shows appears here, cut to the picture. Nothing is copied: the system draws it twice.
 
 use super::hands::{self, Do};
-use super::{lies, look, radius, receiver, FORM};
+use super::{kind, lies, look, radius, receiver};
 use crate::drive::keys::{self, Held, Say, Whose};
 use crate::shade::{self, outside, Form};
 use ol_core::window::Rect;
@@ -27,8 +27,6 @@ pub const STAND_IN: &str = "--phone-stand-in";
 /// In points: how thick its edge is, and how near its corners it is made larger.
 const EDGE: f64 = 9.0;
 const GRIP: f64 = 40.0;
-/// How large it is on the phone, in its own points.
-const SCREEN: (f64, f64) = (390.0, 844.0);
 
 /// The middle, and two slices above and below.
 const PICTURES: usize = 5;
@@ -37,6 +35,7 @@ const BEGAN: u32 = WM_APP + 1;
 const ASKED: u32 = WM_APP + 2;
 const HEARD: u32 = WM_APP + 3;
 const OVER: u32 = WM_APP + 4;
+const FORMED: u32 = WM_APP + 5;
 const LOOK: usize = 1;
 const SETTLE: usize = 2;
 const REST: usize = 3;
@@ -75,7 +74,8 @@ fn give(d: Do) {
 
 /// How wide it is for its height.
 fn ratio() -> f64 {
-    let r = FORM.0 / FORM.1;
+    let (w, h) = kind::now().pixels;
+    let r = w / h;
     if g(|g| g.lies.get()) {
         1.0 / r
     } else {
@@ -266,8 +266,17 @@ fn settle(me: HWND) {
     }
     say(&format!("shown {} {}", me.0 as isize, u8::from(on_side)));
 }
+/// How large it is on the phone, in its own points, the way it is held.
+fn points() -> (f64, f64) {
+    let (w, h) = kind::now().points;
+    if g(|g| g.lies.get()) {
+        (h, w)
+    } else {
+        (w, h)
+    }
+}
 fn screen() {
-    let (w, h) = if g(|g| g.lies.get()) { (SCREEN.1, SCREEN.0) } else { SCREEN };
+    let (w, h) = points();
     give(Do::Screen(w, h));
 }
 /// Whether the phone has been turned.
@@ -505,7 +514,7 @@ unsafe extern "system" fn on_edge(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
 fn aim(l: LPARAM) {
     let me = g(|g| g.me.get());
     let (r, (x, y)) = (frame_of(me), both(l));
-    let (w, h) = if g(|g| g.lies.get()) { (SCREEN.1, SCREEN.0) } else { SCREEN };
+    let (w, h) = points();
     let at = (f64::from(x) / r.w.max(1.0) * w, f64::from(y) / r.h.max(1.0) * h);
     if !g(|g| g.inside.replace(true)) {
         let mut t = TRACKMOUSEEVENT {
@@ -710,6 +719,18 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
                 say(if w.0 != 0 { "hands 1" } else { "hands 0" });
                 return zero;
             }
+            FORMED => {
+                // Now it is known which one it is.
+                screen();
+                if g(|g| g.shown.get()) {
+                    if !g(|g| g.card.get()) {
+                        move_to(h, home(h), SWP_NOSENDCHANGING);
+                    }
+                    lay();
+                    say(&format!("turned {}", u8::from(ratio() > 1.0)));
+                }
+                return zero;
+            }
             OVER => PostQuitMessage(0),
             _ => {}
         }
@@ -732,7 +753,7 @@ fn class(name: PCWSTR, f: WNDPROC) {
         RegisterClassW(&c);
     }
 }
-pub fn run(device: Option<String>, caps: bool) {
+pub fn run(device: Option<String>, pace: f64, caps: bool) {
     // SAFETY: before anything else of this process has asked for a size.
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     receiver::bind();
@@ -767,7 +788,16 @@ pub fn run(device: Option<String>, caps: bool) {
         };
         std::thread::spawn(move || receiver::keep(&asked, |id| post(BEGAN, id as usize)));
         std::thread::spawn(move || {
-            hands::run(&does, device.as_deref(), SCREEN, |on| post(HEARD, usize::from(on)));
+            hands::run(&does, device.as_deref(), pace, |n| match n {
+                hands::News::There(on) => post(HEARD, usize::from(on)),
+                hands::News::Model(m) => {
+                    say(&format!("model {m}"));
+                    if kind::set(&m) {
+                        post(FORMED, 0);
+                    }
+                }
+                hands::News::Pace(p) => say(&format!("pace {p:.3}")),
+            });
         });
         // Nobody speaks any more: the app is gone, however it went.
         std::thread::spawn(move || {

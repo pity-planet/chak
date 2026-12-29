@@ -8,6 +8,7 @@
 mod find;
 mod glass;
 mod hands;
+pub mod kind;
 mod receiver;
 
 use std::io::{BufRead, BufReader, Write};
@@ -20,8 +21,6 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const HELPER: &str = "--phone-window";
-/// Of a phone that has not said which one it is.
-const FORM: (f64, f64) = (1170.0, 2532.0);
 
 /// Whether the program that takes the picture is there at all.
 pub fn receiver_there() -> bool {
@@ -37,6 +36,10 @@ pub enum Said {
     Gone,
     /// The mouse and the keyboard have reached the phone, or have not.
     Hands(bool),
+    /// Which phone it is, as Apple counts them.
+    Model(String),
+    /// How far its pointer goes, for how far that of others does.
+    Pace(f64),
     /// Somebody has pulled at a corner: how large it is now, for how large it is in the hand.
     Sized(f64),
 }
@@ -57,12 +60,14 @@ fn now() -> MutexGuard<'static, Now> {
 }
 
 /// Waits for the phone from now on. `device` is the one that was chosen for the mouse.
-pub fn start(device: Option<&str>, caps: bool, heard: Arc<dyn Fn(Said) + Send + Sync>) {
+pub fn start(device: Option<&str>, model: &str, pace: f64, caps: bool, heard: Arc<dyn Fn(Said) + Send + Sync>) {
     stop();
+    kind::set(model);
     let made = std::env::current_exe().and_then(|exe| {
         Command::new(exe)
             .args([HELPER, device.unwrap_or("-"), if caps { "1" } else { "0" }])
-            .arg(SIZE.load(Ordering::SeqCst).to_string())
+            .args([SIZE.load(Ordering::SeqCst).to_string().as_str(), if model.is_empty() { "-" } else { model }])
+            .arg(pace.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -95,6 +100,11 @@ pub fn start(device: Option<&str>, caps: bool, heard: Arc<dyn Fn(Said) + Send + 
                     n.window = 0;
                     Said::Gone
                 }
+                ["model", m] => {
+                    kind::set(m);
+                    Said::Model(m.to_owned())
+                }
+                ["pace", n] => Said::Pace(n.parse().unwrap_or(1.0)),
                 ["sized", n] => Said::Sized(n.parse().unwrap_or(100.0) / 100.0),
                 ["hands", on] => Said::Hands(on == "1"),
                 _ => continue,
@@ -139,14 +149,13 @@ pub fn is(id: &str) -> bool {
 }
 /// How wide and how high it is, as a share of each other.
 pub fn form() -> (f64, f64) {
+    let (w, h) = kind::now().pixels;
     if now().lies {
-        (FORM.1, FORM.0)
+        (h, w)
     } else {
-        FORM
+        (w, h)
     }
 }
-/// The screen of the phone is so long, in millimetres.
-const LONG: f64 = 139.8;
 /// How large it is here for how large it is in the hand, in hundredths.
 static SIZE: AtomicU32 = AtomicU32::new(100);
 pub const SIZES: (f64, f64) = (0.6, 2.0);
@@ -171,9 +180,9 @@ pub fn real(x: f64, y: f64, scale: f64) -> f64 {
     };
     // Between 60 and 500 to an inch.
     if (2.4..=19.7).contains(&per) {
-        LONG * per
+        kind::now().long * per
     } else {
-        844.0 * scale
+        kind::now().points.1 * scale
     }
 }
 /// How long it is to be on the screen at this place, where there is so much room.
@@ -183,7 +192,8 @@ pub fn long_side(x: f64, y: f64, scale: f64, room: f64) -> f64 {
 
 /// The round corners of the phone, for a window that is so wide and so high.
 pub fn radius(w: f64, h: f64) -> f64 {
-    w.min(h) * 47.0 / 390.0
+    let k = kind::now();
+    w.min(h) * k.radius / k.points.0
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ask {
@@ -211,18 +221,19 @@ fn say(word: &str) -> bool {
 }
 /// The helper itself, which never becomes an app.
 pub fn serve() -> bool {
-    let args: Vec<String> = std::env::args().skip(1).take(4).collect();
+    let args: Vec<String> = std::env::args().skip(1).take(6).collect();
     #[cfg(feature = "probe")]
     if args.first().is_some_and(|a| a == glass::STAND_IN) {
         glass::stand_in();
         return true;
     }
-    let [word, device, caps, size] = &args[..] else { return false };
+    let [word, device, caps, size, model, pace] = &args[..] else { return false };
     if word != HELPER {
         return false;
     }
     SIZE.store(size.parse().unwrap_or(100), Ordering::SeqCst);
-    glass::run(Some(device.clone()).filter(|d| d != "-"), caps == "1");
+    kind::set(model);
+    glass::run(Some(device.clone()).filter(|d| d != "-"), pace.parse().unwrap_or(1.0), caps == "1");
     true
 }
 

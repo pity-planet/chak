@@ -1,0 +1,67 @@
+//! What a phone looks like, by the name Apple counts it under. One that is not known yet, as a newer one, counts as the most
+//! usual; everything of it can still be seen and used.
+
+use std::sync::{Mutex, PoisonError};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Kind {
+    /// How it sends its picture, and how large it is in its own points.
+    pub pixels: (f64, f64),
+    pub points: (f64, f64),
+    /// How long its screen is in the hand, in millimetres.
+    pub long: f64,
+    /// Its round corners, in its points.
+    pub radius: f64,
+}
+const fn kind(w: f64, h: f64, by: f64, inch: f64, radius: f64) -> Kind {
+    Kind { pixels: (w, h), points: (w / by, h / by), long: h / inch * 25.4, radius }
+}
+const USUAL: Kind = kind(1170.0, 2532.0, 3.0, 460.0, 47.0);
+#[rustfmt::skip]
+const ALL: &[(&[&str], Kind)] = &[
+    (&["12,8", "14,6"], kind(750.0, 1334.0, 2.0, 326.0, 0.0)),
+    (&["10,3", "10,6", "11,2", "12,3"], kind(1125.0, 2436.0, 3.0, 458.0, 39.0)),
+    (&["11,8", "12,1"], kind(828.0, 1792.0, 2.0, 326.0, 41.0)),
+    (&["11,4", "11,6", "12,5"], kind(1242.0, 2688.0, 3.0, 458.0, 39.0)),
+    // The small ones draw in one size and show it in another.
+    (&["13,1", "14,4"], Kind { pixels: (1125.0, 2436.0), points: (375.0, 812.0), long: 124.9, radius: 44.0 }),
+    (&["13,2", "13,3", "14,2", "14,5", "14,7", "17,5"], USUAL),
+    (&["13,4", "14,3", "14,8"], kind(1284.0, 2778.0, 3.0, 458.0, 53.0)),
+    (&["15,2", "15,4", "16,1", "17,3"], kind(1179.0, 2556.0, 3.0, 460.0, 55.0)),
+    (&["15,3", "15,5", "16,2", "17,4"], kind(1290.0, 2796.0, 3.0, 460.0, 55.0)),
+    (&["17,1", "18,1", "18,3"], kind(1206.0, 2622.0, 3.0, 460.0, 62.0)),
+    (&["17,2", "18,2"], kind(1320.0, 2868.0, 3.0, 460.0, 62.0)),
+    (&["18,4"], kind(1260.0, 2736.0, 3.0, 460.0, 62.0)),
+];
+pub fn of(model: &str) -> Kind {
+    let n = model.strip_prefix("iPhone").unwrap_or_default();
+    ALL.iter().find(|k| k.0.contains(&n)).map_or(USUAL, |k| k.1)
+}
+
+static NOW: Mutex<Kind> = Mutex::new(USUAL);
+/// Says whether it is another one than before.
+pub fn set(model: &str) -> bool {
+    let new = of(model);
+    std::mem::replace(&mut *NOW.lock().unwrap_or_else(PoisonError::into_inner), new) != new
+}
+pub fn now() -> Kind {
+    *NOW.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_phone_has_a_form_and_none_stands_twice() {
+        let mut seen = std::collections::HashSet::new();
+        for (names, k) in ALL {
+            assert!(names.iter().all(|n| seen.insert(n)));
+            let (a, b) = (k.pixels.0 / k.pixels.1, k.points.0 / k.points.1);
+            assert!((a - b).abs() < 0.001 && (100.0..165.0).contains(&k.long), "{names:?}");
+        }
+        assert_eq!(of("iPhone14,7").points, (390.0, 844.0));
+        assert_eq!((of("iPhone14,7").long * 10.0).round(), 1398.0);
+        assert_eq!((of("iPhone99,1"), of("")), (USUAL, USUAL));
+    }
+}
