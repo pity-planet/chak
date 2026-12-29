@@ -87,6 +87,8 @@ impl std::str::FromStr for Reach {
 struct Walk<'a> {
     hid: &'a Line,
     way: &'a mut Way,
+    /// How the phone was before it was led somewhere else.
+    before: Option<super::Look>,
 }
 impl Walk<'_> {
     fn go(&mut self, to: (f64, f64), buttons: u8) {
@@ -117,22 +119,31 @@ impl Walk<'_> {
         let (w, h) = self.way.screen;
         self.way.lose();
         for _ in 0..times {
-            self.go((w * 0.5, h), 0);
-            std::thread::sleep(Duration::from_millis(120));
-            self.hid.mouse(1, 0, 0, 0);
-            std::thread::sleep(Duration::from_millis(50));
-            // As fast as a finger. What comes at once is taken back by the phone.
-            for n in 1..=15 {
-                self.go((w * 0.5, h * (1.0 - 0.45 * f64::from(n) / 15.0)), 1);
-            }
-            self.hid.mouse(0, 0, 0, 0);
+            self.flick();
             std::thread::sleep(Duration::from_millis(620));
         }
+        // The control centre does not come over what is still on its way.
+        std::thread::sleep(Duration::from_millis(450));
         if w / h > 0.5 {
             // Short and wide: a phone with a real button, which knows no such way of a finger.
             self.key(HOME);
             std::thread::sleep(Duration::from_millis(700));
         }
+    }
+    /// Up from the lower edge, and let go while it still moves. One that has come to rest first asks for the open apps.
+    fn flick(&mut self) {
+        let (w, h) = self.way.screen;
+        self.go((w * 0.5, h), 0);
+        std::thread::sleep(Duration::from_millis(120));
+        self.hid.mouse(1, 0, 0, 0);
+        std::thread::sleep(Duration::from_millis(40));
+        for n in 0..14 {
+            // Faster and faster, one report for every time the two speak.
+            self.hid.mouse(1, 0, -(8 + n * 2), 0);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        self.hid.mouse(0, 0, -40, 0);
+        self.way.lose();
     }
     /// Shuts the control centre, once it can be seen that it is open. A press beside everything does that; without it
     /// the same press could mean something to the app below.
@@ -181,10 +192,16 @@ impl Walk<'_> {
         None
     }
     fn stroke(&self, with: u8, key: u8) {
+        // As a hand does: the command first, then the key with it, and long enough. What goes down and up at once may
+        // arrive as nothing.
+        if with != 0 {
+            self.hid.say(&Say::Keys([with, 0, 0, 0, 0, 0, 0, 0]));
+            std::thread::sleep(Duration::from_millis(30));
+        }
         self.hid.say(&Say::Keys([with, 0, key, 0, 0, 0, 0, 0]));
-        std::thread::sleep(Duration::from_millis(24));
+        std::thread::sleep(Duration::from_millis(45));
         self.hid.say(&Say::Keys([0; 8]));
-        std::thread::sleep(Duration::from_millis(16));
+        std::thread::sleep(Duration::from_millis(28));
     }
     fn see(video: isize) -> Option<super::Look> {
         super::look(windows::Win32::Foundation::HWND(video as _))
@@ -210,12 +227,12 @@ impl Walk<'_> {
         }
         Some(old)
     }
-    /// Presses a key and waits until so much of the screen has changed by it and is still again. Once more if nothing
+    /// Does something and waits until so much of the screen has changed by it and is still again. Once more if nothing
     /// came of it.
-    fn turns(&self, video: isize, with: u8, key: u8, much: f64) -> bool {
+    fn turns(&mut self, video: isize, much: f64, what: impl Fn(&mut Self)) -> bool {
         for _ in 0..2 {
             let Some(old) = self.still(video) else { return false };
-            self.stroke(with, key);
+            what(self);
             for _ in 0..14 {
                 std::thread::sleep(Duration::from_millis(100));
                 if Self::see(video).is_some_and(|now| self.other(&old, &now) > much) {
@@ -226,11 +243,49 @@ impl Walk<'_> {
         }
         false
     }
+    /// A finger that goes from one place to another, shares of the screen, as fast as fingers do.
+    fn drag(&mut self, from: (f64, f64), to: (f64, f64), steps: u8) {
+        let (w, h) = self.way.screen;
+        self.go((w * from.0, h * from.1), 0);
+        std::thread::sleep(Duration::from_millis(120));
+        self.hid.mouse(1, 0, 0, 0);
+        std::thread::sleep(Duration::from_millis(50));
+        for n in 1..=steps {
+            let k = f64::from(n) / f64::from(steps);
+            self.go((w * (from.0 + (to.0 - from.0) * k), h * (from.1 + (to.1 - from.1) * k)), 1);
+        }
+        self.hid.mouse(0, 0, 0, 0);
+    }
+    /// The address the browser shows of the search it came with, at its upper or its lower end.
+    fn address(&self, video: isize) -> Option<(f64, f64)> {
+        let l = Self::see(video)?;
+        let (w, h) = self.way.screen;
+        let r = super::glass::part(f64::from(l.wide), f64::from(l.tall), w / h);
+        let k = f64::from(r.right - r.left) / w;
+        let all = crate::media::words(&l.px, l.wide, l.tall).ok()?;
+        let all = all.into_iter().map(|t| (t.0, (t.1 - f64::from(r.left)) / k, (t.2 - f64::from(r.top)) / k));
+        let mut all = all.filter(|t| t.2 > h * 0.78 || t.2 < h * 0.13);
+        let name = |t: &str| {
+            let t = t.trim_matches(|c: char| !c.is_alphanumeric());
+            t.starts_with("0.0") || t.rsplit_once('.').is_some_and(|(a, b)| a.len() > 2 && (2..=3).contains(&b.len()))
+        };
+        all.find(|t| name(&t.0)).map(|t| (t.1, t.2))
+    }
     /// To the home screen and into its search. Says whether that came.
     fn search(&mut self, video: isize) -> bool {
-        self.stroke(8, 0x0B);
-        std::thread::sleep(Duration::from_millis(550));
-        self.turns(video, 8, 0x2C, 0.3)
+        self.before = self.still(video);
+        self.home(1);
+        // At home nothing moves by it any more. Among the open apps it leads there.
+        for _ in 0..3 {
+            let Some(old) = self.still(video) else { return false };
+            self.flick();
+            std::thread::sleep(Duration::from_millis(700));
+            if self.still(video).is_some_and(|now| self.other(&old, &now) < 0.1) {
+                break;
+            }
+        }
+        // Down over the middle: that is the way into it on every phone.
+        self.turns(video, 0.3, |me| me.drag((0.5, 0.36), (0.5, 0.62), 12))
     }
     /// Digits and their signs, which are the same keys in every language.
     fn digits(&self, text: &str) {
@@ -244,33 +299,38 @@ impl Walk<'_> {
             }
         }
     }
-    /// Opens a page of this computer on the phone: the browser by the search every phone has, then a tab of its own, so
-    /// that nothing the person has open there is lost.
+    /// Opens a page of this computer on the phone: the browser by the search every phone has, and then its address. What
+    /// the person had open there is one way back.
     fn visit(&mut self, video: isize, page: &Page) -> bool {
         // The search only comes over the home screen. Anywhere else the letters would go into what the person writes
         // there, so none is sent before the whole screen has changed.
-        // The key does nothing among the open apps; the way of the finger leads out of there.
-        let came = self.search(video) || {
-            self.home(2);
-            self.search(video)
-        };
+        let began = Instant::now();
+        let came = self.search(video);
         if !came {
             note("the search did not come");
             return false;
         }
+        note(&format!("the search came after {} ms", began.elapsed().as_millis()));
         // What the search knows nothing of it offers to look for with the browser, and so that opens. It is an address of
         // nobody, in digits: letters may come out as those of another language, and what is put together of them then
         // swallows the keys that follow.
         self.digits("0.0.0.0");
         std::thread::sleep(Duration::from_millis(1100));
-        if !self.turns(video, 0, 0x28, 0.3) {
+        if !self.turns(video, 0.3, |me| me.stroke(0, 0x28)) {
             note("the browser did not open");
             return false;
         }
-        // A tab of its own, and into the address: a phone does not go there by itself, as a tablet does.
-        self.stroke(8, 0x17);
-        std::thread::sleep(Duration::from_millis(500));
-        if !self.turns(video, 8, 0x0F, 0.15) {
+        note(&format!("the browser came after {} ms", began.elapsed().as_millis()));
+        // Into the address. By a press, as the phone hears its commands by key only now and then.
+        let Some(at) = (0..12).find_map(|_| {
+            std::thread::sleep(Duration::from_millis(200));
+            self.address(video)
+        }) else {
+            note("the address was not found");
+            return false;
+        };
+        self.way.lose();
+        if !self.turns(video, 0.15, |me| me.press(at)) {
             note("the address did not open");
             return false;
         }
@@ -298,14 +358,19 @@ impl Walk<'_> {
         note("the question for the file was not found");
         None
     }
-    /// The tab goes, and the app that was there before comes back.
-    fn back(&self) {
-        self.stroke(8, 0x1A);
-        std::thread::sleep(Duration::from_millis(450));
-        // The search of the browser took the place of what was open there.
-        self.stroke(8, 0x2F);
-        std::thread::sleep(Duration::from_millis(250));
-        self.stroke(8, 0x2B);
+    /// What the browser had before comes back, and then the app that was there before it.
+    fn back(&mut self, video: isize) {
+        self.way.lose();
+        for _ in 0..2 {
+            self.drag((0.0, 0.45), (0.75, 0.45), 9);
+            std::thread::sleep(Duration::from_millis(650));
+        }
+        let now = self.still(video);
+        // It was the browser itself.
+        if self.before.as_ref().zip(now).is_some_and(|(a, b)| self.other(a, &b) < 0.15) {
+            return;
+        }
+        self.drag((0.2, 1.0), (0.85, 1.0), 9);
         std::thread::sleep(Duration::from_millis(700));
     }
     /// Takes something over to the phone, or from there. What came is told as it comes. A page the person has to do with
@@ -343,7 +408,9 @@ impl Walk<'_> {
                     self.press(yes);
                     std::thread::sleep(Duration::from_millis(900));
                 }
-                None
+                // Small ones are there at once. The phone gets the others while the person goes on.
+                let gone = (0..all.len()).take_while(|_| next(1500) == Ok(Heard::Gone)).count();
+                (gone == all.len()).then_some(Heard::Gone)
             }
             What::Choose => None,
         };
@@ -669,7 +736,17 @@ impl Line {
     }
     fn say(&self, s: &Say) {
         match (self, s) {
-            (Self::Phone(h, ..), Say::Keys(k)) => drop(h.keys(k)),
+            (Self::Phone(h, ..), Say::Keys(k)) => {
+                let at = Instant::now();
+                let taken = h.keys(k);
+                if !taken || at.elapsed() > Duration::from_millis(120) {
+                    note(&format!(
+                        "a key was taken: {taken} after {} ms, by {:?}",
+                        at.elapsed().as_millis(),
+                        h.heard_by()
+                    ));
+                }
+            }
             (Self::Phone(h, ..), Say::Media(m)) => drop(h.media(*m)),
             #[cfg(feature = "probe")]
             (Self::Paper, s) => eprintln!("{s:?}"),
@@ -738,7 +815,7 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
         }
         if let Some(Do::Learn) = next {
             if let (Some(hid), Some(eye)) = (line.as_ref().filter(|_| heard), eye.as_ref()) {
-                let mut walk = Walk { hid, way: &mut way };
+                let mut walk = Walk { hid, way: &mut way, before: None };
                 let found = walk.learn(eye.video);
                 walk.home(2);
                 way.lose();
@@ -769,7 +846,7 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
                 Order::Files(f) => Some(What::Files(f)),
                 Order::Choose => Some(What::Choose),
             };
-            let mut walk = Walk { hid, way: &mut way };
+            let mut walk = Walk { hid, way: &mut way, before: None };
             // Nothing is copied here: then what the phone has itself is pasted.
             let done = what.map(|w| walk.carry(eye.video, w));
             match done {
@@ -780,9 +857,9 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
                 }
                 Some(Some((page, Some(h)))) => {
                     drop(page);
-                    walk.back();
+                    walk.back(eye.video);
                     put_here(&h);
-                    if paste {
+                    if paste && h == Heard::Copied {
                         same_now();
                         walk.stroke(8, 0x19);
                     } else {
@@ -808,7 +885,7 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
                 }
                 std::thread::sleep(Duration::from_millis(400));
                 note(&format!("the phone has the mouse: {} after {} ms", hid.there(), began.elapsed().as_millis()));
-                hid.there() && Walk { hid, way: &mut way }.reach(r)
+                hid.there() && Walk { hid, way: &mut way, before: None }.reach(r)
             });
             way.lose();
             if !there && !wanted {
@@ -843,7 +920,10 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
             Do::Enter if left.elapsed() > KEEPS => way.lose(),
             Do::Enter => {}
             Do::Screen(..) | Do::On(_) | Do::Learn | Do::Reach(_) | Do::Carry(_) => {}
-            Do::Home => Walk { hid, way: &mut way }.stroke(8, 0x0B),
+            Do::Home => {
+                Walk { hid, way: &mut way, before: None }.home(2);
+                way.lose();
+            }
             Do::Aim { x, y, buttons: b } => {
                 let mut to = (x, y);
                 let mut rested = left.elapsed() > REST;
@@ -952,7 +1032,7 @@ mod tests {
             format!("{:.2}", at as f64 / 1000.0 % 1000.0)
         };
         for n in 0..5 {
-            let mut walk = Walk { hid: &line, way: &mut way };
+            let mut walk = Walk { hid: &line, way: &mut way, before: None };
             walk.home(2);
             println!("{} home: {:?}", time(), words());
             walk.way.lose();
@@ -988,7 +1068,7 @@ mod tests {
                 break;
             }
         }
-        Walk { hid: &line, way: &mut way }.key(HOME);
+        Walk { hid: &line, way: &mut way, before: None }.key(HOME);
     }
     /// Learns the way, as the app does, while the phone shows itself; or goes the one that is given, without that.
     #[test]
