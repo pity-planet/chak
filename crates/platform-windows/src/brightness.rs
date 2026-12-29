@@ -322,6 +322,10 @@ fn listen(on: &AtomicBool, tell: &impl Fn(String, f64)) -> Option<()> {
         }
         if waiting.is_some() {
             t.goal = level;
+        } else if panel::level() != Some(goal) {
+            // Written back in the very last step.
+            MINE.store(goal, Ordering::SeqCst);
+            panel::set(goal);
         }
         trail = Some(t);
     }
