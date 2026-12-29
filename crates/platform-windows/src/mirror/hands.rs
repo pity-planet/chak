@@ -35,6 +35,8 @@ pub enum Do {
     Reach(Reach),
     /// Something goes over to the phone or comes from it.
     Carry(Order),
+    /// To its home screen.
+    Home,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Order {
@@ -168,13 +170,16 @@ impl Walk<'_> {
     fn letters(&self, word: &str) {
         word.bytes().for_each(|c| self.stroke(0, 4 + (c - b'a')));
     }
-    /// Whether that word can be read on the phone before the time is over.
+    /// Whether that word can be read where the search of the phone has what is typed, before the time is over. What it
+    /// offers above that may have the same word.
     fn reads(&self, video: isize, word: &str, time: u64) -> bool {
         let began = Instant::now();
         while began.elapsed() < Duration::from_millis(time) {
             let l = super::look(windows::Win32::Foundation::HWND(video as _));
+            let tall = l.as_ref().map_or(0.0, |l| f64::from(l.tall));
             let all = l.and_then(|l| crate::media::lines(&l.px, l.wide, l.tall).ok()).unwrap_or_default();
-            if all.iter().any(|t| t.0.to_lowercase().contains(word)) {
+            let low = tall * 0.42;
+            if all.iter().any(|t| t.2 > low && t.0.to_lowercase().contains(word)) {
                 return true;
             }
             std::thread::sleep(Duration::from_millis(60));
@@ -188,12 +193,14 @@ impl Walk<'_> {
         std::thread::sleep(Duration::from_millis(600));
         self.stroke(8, 0x04);
         self.letters("safari");
-        if !self.reads(video, "safari", 1500) {
+        let other = !self.reads(video, "safari", 1100);
+        if other {
             // It writes another language now.
             self.stroke(1, 0x2C);
             self.stroke(8, 0x04);
             self.letters("safari");
             if !self.reads(video, "safari", 1500) {
+                note("the browser was not found");
                 return false;
             }
         }
@@ -201,7 +208,10 @@ impl Walk<'_> {
         self.stroke(0, 0x28);
         std::thread::sleep(Duration::from_millis(900));
         self.stroke(8, 0x17);
-        std::thread::sleep(Duration::from_millis(600));
+        std::thread::sleep(Duration::from_millis(500));
+        // A phone does not go into the address by itself, as a tablet does.
+        self.stroke(8, 0x0F);
+        std::thread::sleep(Duration::from_millis(500));
         for c in page.address().chars() {
             match c {
                 '0' => self.stroke(0, 0x27),
@@ -213,6 +223,9 @@ impl Walk<'_> {
         }
         std::thread::sleep(Duration::from_millis(120));
         self.stroke(0, 0x28);
+        if other {
+            self.stroke(1, 0x2C);
+        }
         page.heard.recv_timeout(Duration::from_secs(6)) == Ok(Heard::Ready)
     }
     /// The tab goes, and the app that was there before comes back.
@@ -226,7 +239,10 @@ impl Walk<'_> {
     /// stays open and is given back.
     fn carry(&mut self, video: isize, what: What) -> Option<(Page, Option<Heard>)> {
         let page = super::ask::shown().and_then(|ip| Page::new(what.clone(), ip, downloads()).ok())?;
-        if !self.visit(video, &page) {
+        let began = Instant::now();
+        let there = self.visit(video, &page);
+        note(&format!("the page opened: {there} after {} ms", began.elapsed().as_millis()));
+        if !there {
             return None;
         }
         let (w, h) = self.way.screen;
@@ -261,13 +277,13 @@ impl Walk<'_> {
         std::thread::sleep(Duration::from_millis(60));
         self.hid.say(&Say::Keys([0; 8]));
         std::thread::sleep(Duration::from_millis(900));
-        for off in [0.0, 26.0] {
+        for (n, off) in [0.0, 0.0, 26.0].into_iter().enumerate() {
             self.open();
             ears.forget();
             self.press(r.button);
             if ears.wait(Some(r.at), Duration::from_millis(1800)).is_none() {
-                self.home(1);
-                return false;
+                note(&format!("try {n}: the list did not open"));
+                continue;
             }
             std::thread::sleep(Duration::from_millis(800));
             self.press((self.way.screen.0 * 0.4, r.row + off));
@@ -278,11 +294,13 @@ impl Walk<'_> {
                     // It asks for a moment who is there; only one that stays shows itself.
                     std::thread::sleep(Duration::from_millis(900));
                     if shown() {
+                        note(&format!("try {n}: it came"));
                         self.home(1);
                         return true;
                     }
                 }
             }
+            note(&format!("try {n}: pressed, and nothing came"));
         }
         self.home(1);
         false
@@ -333,6 +351,11 @@ fn downloads() -> std::path::PathBuf {
 }
 /// Long enough in the corner that nothing of what follows is lost, from wherever it came.
 const SETTLE: Duration = Duration::from_millis(320);
+/// How far something got, for whoever looks for what went wrong. Never what was typed, copied or seen.
+fn note(what: &str) {
+    static BEGAN: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+    eprintln!("phone {:.2}: {what}", BEGAN.elapsed().as_secs_f64());
+}
 /// The window of the receiver, which is there while a phone shows itself.
 #[cfg(test)]
 fn video() -> Option<isize> {
@@ -356,7 +379,7 @@ fn our_line(video: isize, screen: (f64, f64)) -> Option<f64> {
 /// How often the phone is told of a movement.
 const BEAT: Duration = Duration::from_millis(8);
 /// What follows the way into the corner too closely is lost in it.
-const ARRIVE: Duration = Duration::from_millis(45);
+const ARRIVE: Duration = Duration::from_millis(120);
 /// So long the phone keeps its pointer where it was left. Later somebody may have touched the phone itself.
 const KEEPS: Duration = Duration::from_secs(6);
 /// How far the pointer goes for one, by how much is told at once, whichever way it goes. A phone makes large movements
@@ -539,6 +562,13 @@ impl Line {
             .ok();
         Some(Self::Phone(Hid::new(&d.id, true).ok()?, line, quick))
     }
+    fn both(&self) -> (u32, u32) {
+        match self {
+            Self::Phone(h, ..) => h.heard_by(),
+            #[cfg(feature = "probe")]
+            Self::Paper => (1, 1),
+        }
+    }
     fn there(&self) -> bool {
         match self {
             Self::Phone(h, ..) => h.heard_by().0 > 0,
@@ -583,6 +613,7 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
         let heard = line.as_ref().is_some_and(Line::there);
         if told != Some(heard) {
             told = Some(heard);
+            note(&format!("mouse and keyboard taken: {:?}", line.as_ref().map(Line::both)));
             way.lose();
             tell(News::There(heard));
         }
@@ -608,7 +639,11 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
         if let Some(Do::On(on)) = next {
             wanted = on.is_some();
             eye = on.map(|video| Eye { video, before: None, was: None });
-            line = if wanted { Line::new(device, &tell) } else { None };
+            if !wanted {
+                line = None;
+            } else if line.is_none() {
+                line = Line::new(device, &tell);
+            }
             tried = Instant::now();
             continue;
         }
@@ -676,17 +711,25 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
             continue;
         }
         if let Some(Do::Reach(r)) = next {
-            // The phone has no mouse of ours while nothing is seen of it: for this way only.
-            let own = if line.is_none() { Line::new(device, &tell) } else { None };
-            let there = line.as_ref().or(own.as_ref()).is_some_and(|hid| {
+            // The phone has no mouse of ours while nothing is seen of it. The one made here stays for what follows: a phone
+            // holds on to the first keyboard it is given, and is deaf to another one that comes right after it.
+            if line.is_none() {
+                line = Line::new(device, &tell);
+                tried = Instant::now();
+            }
+            let there = line.as_ref().is_some_and(|hid| {
                 let began = Instant::now();
                 while !hid.there() && began.elapsed() < Duration::from_secs(8) {
                     std::thread::sleep(Duration::from_millis(60));
                 }
                 std::thread::sleep(Duration::from_millis(400));
+                note(&format!("the phone has the mouse: {} after {} ms", hid.there(), began.elapsed().as_millis()));
                 hid.there() && Walk { hid, way: &mut way }.reach(r)
             });
             way.lose();
+            if !there && !wanted {
+                line = None;
+            }
             tell(News::Reached(there));
             continue;
         }
@@ -716,6 +759,10 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
             Do::Enter if left.elapsed() > KEEPS => way.lose(),
             Do::Enter => {}
             Do::Screen(..) | Do::On(_) | Do::Learn | Do::Reach(_) | Do::Carry(_) => {}
+            Do::Home => {
+                Walk { hid, way: &mut way }.home(1);
+                way.lose();
+            }
             Do::Aim { x, y, buttons: b } => {
                 let mut to = (x, y);
                 let mut rested = left.elapsed() > REST;

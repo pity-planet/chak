@@ -587,7 +587,7 @@ fn asked(what: usize) {
     match what {
         0 => by_itself(false),
         1 => by_itself(true),
-        2 => tap(0x0223),
+        2 => give(Do::Home),
         3 => (0..2).for_each(|_| tap(0x0223)),
         4 => {
             give(Do::Say(Say::Keys([8, 0, 0x2C, 0, 0, 0, 0, 0])));
