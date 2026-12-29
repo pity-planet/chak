@@ -10,7 +10,9 @@ license.workspace = true
 ol-core.workspace = true
 # The way Apple's own tools speak to a phone, in Rust and MIT. Nothing of it runs before somebody has paired a phone.
 idevice = { version = "0.1.69", default-features = false, features = ["ring", "remote_pairing", "rsd", "tunnel_tcp_stack", "core_device", "display_stream"] }
-mdns-sd = { version = "0.19", default-features = false }
+plist = "1"
+uuid = "1"
+mdns-sd = { version = "0.19", default-features = false, features = ["async"] }
 tokio = { version = "1", features = ["rt", "net", "time", "macros", "sync"] }
 
 [lints]

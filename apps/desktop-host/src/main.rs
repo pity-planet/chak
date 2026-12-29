@@ -426,7 +426,10 @@ fn main() {
     }
     // The same for the helper that gives the taskbar back.
     #[cfg(windows)]
-    if ol_platform_windows::veil::guard() || ol_platform_windows::drag::guard() || ol_platform_windows::mirror::serve()
+    if ol_platform_windows::veil::guard()
+        || ol_platform_windows::drag::guard()
+        || ol_platform_windows::mirror::serve()
+        || near::probe()
     {
         return;
     }

@@ -1,4 +1,5 @@
 //! A phone near this computer, spoken to the way its maker's own tools do: paired once by six digits, and from then on by
 //! itself, without a cable, without anything installed there and without anything pressed there.
 
+pub mod link;
 pub mod pair;

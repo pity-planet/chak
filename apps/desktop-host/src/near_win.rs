@@ -30,6 +30,18 @@ fn vault() -> impl SecretVault {
 fn keys() -> AppResult<Option<Keys>> {
     Ok(vault().get(KEYS)?.and_then(|b| Keys::from_bytes(&b)))
 }
+/// Only looks how a paired phone can be reached, and says so where the log goes. Never becomes an app.
+pub fn probe() -> bool {
+    let args: Vec<String> = std::env::args().skip(1).take(2).collect();
+    if args.first().is_none_or(|a| a != "--near-probe") {
+        return false;
+    }
+    match keys() {
+        Ok(Some(k)) if k.paired() => drop(ol_near::link::probe(&k, args.get(1).and_then(|a| a.parse().ok()))),
+        _ => eprintln!("near: no phone is paired"),
+    }
+    true
+}
 fn view() -> Value {
     let paired = keys().ok().flatten().is_some_and(|k| k.paired());
     let n = now();
