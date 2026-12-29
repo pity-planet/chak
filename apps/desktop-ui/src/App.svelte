@@ -34,6 +34,43 @@
   const first = location.hash.slice(1);
   let page = $state<PageId>(isPage(first) ? first : "overview");
   let status = $state<Status>();
+  import Welcome from "./Welcome.svelte";
+  const lessons = [
+    ["edges", "가장자리를 한 번 더 밀어 보세요"],
+    ["windows", "검색에서 Alt+Enter로 Slide Over를 열어 보세요"],
+    ["iphone", "아이폰 화면을 이 PC에서 열어 보세요"],
+    ["search", "검색 창에서 앱을 찾아보세요"],
+    ["shot", "스크린샷으로 창 하나를 찍어 보세요"],
+    ["share", "기기 함께 쓰기로 파일을 보내 보세요"],
+  ] as const;
+  let step = $state(-1);
+  let used = $state<string[]>([]);
+  let explore = $state(false);
+  let started = "";
+  const unseen = $derived(lessons.filter(([id]) => !used.includes(id) && listed.some(p => p.id === id && (!p.module || modules.some(m => m.id === p.module && m.built)))));
+  function dismiss() {
+    explore = false;
+    localStorage.setItem("tour.closed", "yes");
+  }
+  function welcome() { step = 0; }
+  function tried(id: string) {
+    if (id === "edges" && step === 1) step = 2;
+    if (mac || used.includes(id)) return;
+    used.push(id);
+    localStorage.setItem("tour." + id, "yes");
+  }
+  function begin() {
+    if (mac || !status || status.demo || status.perf) return;
+    if (!started) {
+      started = status.tourStart || "old";
+      used = lessons.map(([id]) => id).filter(id => localStorage.getItem("tour." + id));
+      if (status.tourStart && localStorage.getItem("tour.welcome") !== started) {
+        localStorage.setItem("tour.welcome", started);
+        welcome();
+      }
+    }
+    explore = !!status.tourStart && Date.now() / 86400000 < Number(started) + 14 && !localStorage.getItem("tour.closed");
+  }
   let modules = $state<Module[]>([]);
   let settings = $state<Settings>(DEFAULT_SETTINGS);
   let notice = $state("");
@@ -73,6 +110,7 @@
   async function reload() {
     try {
       [status, settings, modules] = await Promise.all([call("app.status", {}), call("settings.get", {}), call("modules.list", {})]);
+      begin();
       failed = "";
     } catch (e) {
       failed = e instanceof Error ? e.message : "상태를 읽지 못했습니다.";
@@ -124,11 +162,18 @@
     requestAnimationFrame(() => requestAnimationFrame(() => void call("diag.painted", { framesWhileHidden: framesAtHide })));
 
   onMount(() => {
+    window.addEventListener("tour", welcome);
     const onFocus = () => void reload();
     window.addEventListener("focus", onFocus);
     const stop = subscribe(
       ({ type, payload }) => {
         const p = (payload ?? {}) as Record<string, unknown>;
+        if (type === "tour.edge") tried("edges");
+        if (type === "shot.changed" && p["id"]) tried("shot");
+        if (type === "slide.flow" && p["way"] === "come" && p["page"] === "palette") tried("search");
+        if (type === "iphone.changed" && p["seen"]) tried("iphone");
+        if (type === "share.ended" && p["state"] === "done") tried("share");
+        if (type === "over.changed" && (p["items"] as {shown:boolean}[])?.some(i => i.shown)) tried("windows");
         if (type === "surface.navigate" && isPage(p["page"])) { query = ""; go(p["page"]); }
         else if (type === "app.paused" && status) status.paused = p["paused"] === true;
         else if (type === "settings.changed") settings = payload as Settings;
@@ -149,13 +194,14 @@
       painted();
     });
     return () => {
+      window.removeEventListener("tour", welcome);
       window.removeEventListener("focus", onFocus);
       void stop.then((f) => f());
     };
   });
 
   function onWindowKey(e: KeyboardEvent) {
-    if (e.isComposing) return;
+    if (e.isComposing || step >= 0) return;
     if ((e.metaKey || e.ctrlKey) && e.code === "KeyF") { e.preventDefault(); document.getElementById("find")?.focus(); return; }
     if (e.key !== "Escape") return;
     e.preventDefault();
@@ -187,6 +233,9 @@
 
 <Ground hue={pageHue(page)} x={spot.x * 1.4} y={spot.y} rx={0.86} ry={0.72} rest={0.44} />
 {#if !mac}<Frame />{/if}
+{#if step >= 0}
+  <Welcome bind:step {go} {unseen} {dismiss} />
+{/if}
 <div class="shell">
   <nav aria-label="설정" class={{ mac }}>
     <div class="top">
@@ -195,6 +244,9 @@
       <div class="find" onkeydown={onFindKey}><Pix name="search" size={13} /><input id="find" type="text" bind:value={query} placeholder="설정 검색" aria-label="설정 검색" spellcheck="false" autocomplete="off" /></div>
     </div>
     <div class="list">
+      {#if !mac && ((explore && unseen.length && !query.trim()) || (query.trim() && "둘러보기 처음 안내 다시 보기".includes(query.trim())))}
+        <button class="plate" type="button" onclick={() => step = 5}>둘러보기</button>
+      {/if}
       {#if query.trim()}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="hits" onkeydown={onFindKey}>

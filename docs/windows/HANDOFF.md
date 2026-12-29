@@ -67,3 +67,10 @@
 - 설정 › 아이폰의 ‘연결 준비’부터 본다. 예전 수신기 없음 문구는 페어링 전 AirPlay용 UxPlay 검사에서 나온다. 직접 연결은 Apple 기기와 케이블, 신뢰, 개발자 모드, 무선 검색, 개발용 이미지, HEVC를 차례로 본다. USB 테더링 중에는 케이블을 빼거나 Wi-Fi를 바꾸지 않는다.
 - 새 명령 near.check와 near.setup은 설정 창 전용이다. 데모에서는 실제 검사를 막는다. 모의 시험은 Node 22.13 이상에서 node --preserve-symlinks-main scripts/phone-setup.test.cjs로 한다. REPORT의 ‘못 본 것’을 실제 기기에서 확인하기 전에는 통과로 표시하지 않는다.
 - 선택 인수 -Mirror에는 재배포 검토를 마친 UxPlay 포터블 전체와 LICENSE, NOTICE, SOURCE.zip을 준다. 실행 파일 옆 mirror 폴더로 들어간다. 파일명 검사만으로 재배포 권한을 증명할 수 없다. 검토한 부품이 없으면 인수를 생략한다. 스토어 앱, 영수증, 개발용 이미지는 포함하지 않는다.
+
+## 여기서 이어서 (2026-12-30 새벽)
+- `windows` 가지는 0.6.2까지 나갔다. 이 가지(`windows-next`)는 0.6.3으로 만들던 것이고 **빌드와 시험을 마치지 않았다.** 먼저 `windows`를 합친다. near/live.rs, near/link.rs, mirror/touch.rs, 판 번호가 겹친다.
+- 코드가 있는 것: 첫인사와 둘러보기, 검색의 Slide Over 단추, Gemini, 렉 측정, HEVC 대신 쓸 DLL의 길. 일부만 된 것: 밀어서 옆 컴퓨터로 넘어가기(파일 끌기는 연결 전).
+- 다음: ISSUES 38, 39, 40, 41, 42, 43, 18.
+- 배포 순서: 긴 경로에서는 링크가 실패하므로 `CARGO_TARGET_DIR`을 짧은 곳에 둔다. `apps/desktop-ui`에서 `build`와 `build:remote`를 먼저 한다. `TAURI_SIGNING_PRIVATE_KEY_PATH`를 주고 `release-win.ps1 -Parts`를 돌린다. 릴리스를 올린 **뒤에** `scripts/update-windows.json`을 `windows`에 올려야 앱이 새 판을 찾는다.
+- 아이폰에 직접 묻기: `operating-layer.exe --near-try status stop status`.

@@ -195,6 +195,7 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
                         }
                         s.breathe();
                     }
+                    Got::Fading => tell(News::Fading),
                     Got::Copied(c) => arrived(c),
                     Got::Quiet => {
                         if let Some(s) = screen.as_ref() {

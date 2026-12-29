@@ -37,6 +37,7 @@ pub struct Screen {
     chain: IDXGISwapChain1,
     manager: IMFDXGIDeviceManager,
     decoder: Option<Decoder>,
+    software: Option<super::software::Software>,
     window: Window,
     side: u32,
     _media: Media,
@@ -206,7 +207,9 @@ pub fn video_status() -> &'static str {
         CoUninitialize();
         match result {
             Ok(()) => "ready",
-            Err(e) if e.code() == MF_E_TOPO_CODEC_NOT_FOUND => "missing",
+            Err(e) if e.code() == MF_E_TOPO_CODEC_NOT_FOUND => {
+                if super::software::Software::open().is_some() { "ready" } else { "missing" }
+            }
             Err(_) => "failed",
         }
     }
@@ -260,21 +263,41 @@ impl Screen {
             };
             let chain = factory.CreateSwapChainForHwnd(&device, window.0, &form, None, None)?;
             let (video, paint) = (device.cast()?, context.cast()?);
-            Ok(Self { device, context, video, paint, chain, manager, decoder: None, window, side, _media: media })
+            Ok(Self { device, context, video, paint, chain, manager, decoder: None, software: None, window, side, _media: media })
         }
     }
     #[cfg(test)]
     pub fn format(&mut self, hevc: bool, sets: &[Vec<u8>], size: (u32, u32)) -> Result<()> {
+        self.software = None;
         self.decoder = None;
         self.decoder = Some(Decoder::new(hevc, sets, size, &self.manager)?);
         Ok(())
     }
     /// One that has its marks and everything it needs in it already, as HEVC.
     pub fn bare(&mut self, data: &[u8], at: f64) -> Result<u32> {
-        if self.decoder.is_none() {
+        if self.decoder.is_none() && self.software.is_none() {
             let (w, h) = super::kind::now().pixels;
             // The decoder finds out by itself how large it really is.
-            self.decoder = Some(Decoder::new(true, &[], (w as u32, h as u32), &self.manager)?);
+            match Decoder::new(true, &[], (w as u32, h as u32), &self.manager) {
+                Ok(d) => self.decoder = Some(d),
+                Err(e) if e.code() == MF_E_TOPO_CODEC_NOT_FOUND => {
+                    self.software = Some(super::software::Software::open().ok_or(e)?);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        if let Some(sw) = &mut self.software {
+            let Some(pixels) = sw.frame(data, self.side)? else { return Ok(0) };
+            // SAFETY: complete square BGRA surface, retained until the upload returns.
+            unsafe {
+                let page: ID3D11Texture2D = self.chain.GetBuffer(0)?;
+                self.context.UpdateSubresource(&page, 0, None, pixels.as_ptr().cast(), self.side * 4, 0);
+                self.chain.Present(0, DXGI_PRESENT(0)).ok()?;
+                if !IsWindowVisible(self.window.0).as_bool() {
+                    let _ = ShowWindow(self.window.0, SW_SHOWNOACTIVATE);
+                }
+            }
+            return Ok(1);
         }
         self.put(data, at)
     }
@@ -306,6 +329,7 @@ impl Screen {
             s.SetSampleTime((at * 1e7) as i64)?;
             s
         };
+        ol_near::latency::submit((at * 1e7) as i64);
         let mut shown = 0;
         // SAFETY: a sample of ours.
         if let Err(e) = unsafe { d.mft.ProcessInput(0, &sample, 0) } {
@@ -351,7 +375,11 @@ impl Screen {
             }
         }
         if let Some(s) = last {
+            // SAFETY: the returned sample is held through presentation.
+            let decoded = std::time::Instant::now();
+            let timing = unsafe { s.GetSampleTime() }.ok().and_then(ol_near::latency::output);
             self.draw(&s)?;
+            ol_near::latency::present(timing, decoded);
         }
         Ok(n)
     }

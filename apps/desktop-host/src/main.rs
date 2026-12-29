@@ -138,12 +138,21 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
     if let Some(own) = std::env::var_os("OL_TEST_DATA").filter(|_| demo) {
         dir = own.into();
     }
+    let fresh = dir.join("operating-layer.db").try_exists().is_ok_and(|exists| !exists);
     let state = Arc::new(App::new(ol_storage::Store::open(&dir)?, platform(), demo, perf)?);
+    if fresh && cfg!(windows) && !perf && !demo {
+        let day = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() / 86400;
+        state.store().set_setting("tour.start", &day.to_string())?;
+    }
     let emitter = handle.clone();
     state.bus.subscribe(move |event| {
         let _ = emitter.emit("ol:event", event);
     });
     handle.manage(state.clone());
+    #[cfg(windows)]
+    if !demo && !perf {
+        near::watch_cable(handle);
+    }
     handle.manage(ol_window::WindowService::new(state.platform.clone(), Box::new(app::WindowData(state.clone()))));
     handle.manage(slide::Slide::load(&state)?);
     #[cfg(target_os = "macos")]

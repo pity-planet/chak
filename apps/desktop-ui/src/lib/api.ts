@@ -63,6 +63,7 @@ export interface AirDrop {
 /** Windows only. What is said at the upper edge; without a title, that it is over. */
 export interface Said { turn: number; icon: string; title: string; text: string; buttons: string[]; hue: string; hold: number | null; opens: boolean; small?: boolean }
 export interface Status {
+  tourStart?: string | null;
   version: string;
   os: string;
   demo: boolean;
@@ -123,7 +124,7 @@ export interface RecallState {
   leftOut: number;
   listening: boolean;
 }
-export interface SharePeer { id: string; name: string; system: "macOS" | "Windows"; clipboard: boolean; ask: boolean; hands: boolean; linked: boolean }
+export interface SharePeer { id: string; name: string; system: "macOS" | "Windows"; clipboard: boolean; ask: boolean; hands: boolean; side?: number; pressure?: number; linked: boolean }
 export interface Transfer { id: number; way: "in" | "out"; peer: string; peerName: string; name: string; count: number; bytes: number; done: number; state: "waiting" | "moving" | "done" | "failed" | "stopped"; message: string | null; clip: boolean }
 export interface ShareState {
   running: boolean; name: string; peers: SharePeer[]; inbox: string;
@@ -663,7 +664,7 @@ interface Commands {
   "share.look": [{ on: boolean }, ShareState];
   "share.pair": [{ place: string }, null];
   "share.answer": [{ code: string; yes: boolean }, null];
-  "share.set": [{ id: string; clipboard?: boolean; ask?: boolean; hands?: boolean }, ShareState];
+  "share.set": [{ id: string; clipboard?: boolean; ask?: boolean; hands?: boolean; side?: number; pressure?: number; }, ShareState];
   "share.drive": [{ id: string }, null];
   "share.let_go": [Record<string, never>, null];
   "share.forget": [{ id: string }, ShareState];
@@ -771,7 +772,7 @@ interface Commands {
   "timer.pause": [Record<string, never>, TimerView];
   "timer.resume": [Record<string, never>, TimerView];
   "timer.reset": [Record<string, never>, TimerView];
-  "spend.probe": [{ codex?: "install" | "retry" }, string];
+  "spend.probe": [{ codex?: "install" | "retry" | "login" | "claudeinstall" | "geminiinstall" | "claudeusage" | "codexusage" | "geminiusage" }, string];
   "spend.get": [Record<string, never>, Spend];
   "spend.set": [Spend["prefs"], Spend["prefs"]];
   "agent.status": [Record<string, never>, AgentState];
@@ -840,7 +841,7 @@ interface Commands {
   "iphone.open": [Record<string, never>, null];
   "iphone.learn": [Record<string, never>, null];
   "near.check": [Record<string, never>, PhoneSetup];
-  "near.setup": [{ action: "apple" | "hevc" | "launch" | "receiver" | "image" | "installer" | "features" }, null];
+  "near.setup": [{ action: "apple" | "launch" | "receiver" | "image" | "installer" | "features" }, null];
   "near.get": [Record<string, never>, NearState];
   "near.pair": [Record<string, never>, NearState];
   "airdrop.get": [Record<string, never>, AirDrop];

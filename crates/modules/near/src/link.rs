@@ -246,6 +246,7 @@ impl Screen {
                 continue;
             }
             let Some(p) = show::RtpPacket::parse(&d.data) else { continue };
+            crate::latency::packet();
             self.count.packets += 1;
             self.count.bytes += d.data.len() as u64;
             let seq = u32::from(p.sequence_number);

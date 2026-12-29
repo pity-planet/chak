@@ -23,6 +23,9 @@
     <Toggle name="로그인 시 자동으로 열기" {...status.demo ? { note: "데모 모드에서는 바꿀 수 없습니다" } : {}} checked={login === true} disabled={login === null || status.demo} onchange={(enabled) => act(async () => { login = (await call("login.set", { enabled })).enabled; })} />
     <div class="row"><span class="grow">모든 기능 일시 정지<span class="why" id="pause-why">단축키와 백그라운드 작업이 모두 멈춥니다.</span></span><Switch checked={status.paused} label="모든 기능 일시 정지" describedby="pause-why" onchange={(paused) => act(() => call("app.pause", { paused }))} /></div>
   </div>
+  {#if navigator.userAgent.includes("Windows")}
+    <button type="button" class="btn" onclick={() => window.dispatchEvent(new Event("tour"))}>처음 안내 다시 보기</button>
+  {/if}
   <h2>내 데이터</h2>
   <div class="group">
     <div class="row"><span class="grow">데이터 내보내기<span class="note">내보낸 파일에는 개인정보가 들어 있습니다</span></span><button class="btn" type="button" onclick={() => act(() => call("data.export", {}))}>내보내기…</button></div>

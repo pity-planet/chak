@@ -231,28 +231,78 @@ fn refresh_screen(app: &AppHandle, a: &App) {
     }
     *runs = wanted;
 }
+static FADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[derive(Debug, PartialEq)]
+enum Distance { Wait, Warn, Release }
+
+fn distance(weak: u8, losses: bool, visible: Option<bool>) -> Distance {
+    if weak < 4 && !losses { return Distance::Wait; }
+    match visible {
+        Some(false) => Distance::Release,
+        Some(true) => Distance::Warn,
+        None => Distance::Wait,
+    }
+}
+fn weak_run(previous: u8, signal: Option<i32>) -> u8 {
+    if signal.is_some_and(|db| db <= -85) { previous.saturating_add(1) } else { 0 }
+}
+#[test]
+fn weak_signal_must_persist_and_visible_phone_is_never_closed() {
+    let mut run = 0;
+    for db in [-86, -87, -88, -74, -90, -82, -87] {
+        run = weak_run(run, Some(db));
+        assert_eq!(distance(run, false, Some(false)), Distance::Wait);
+    }
+    assert_eq!(weak_run(3, None), 0);
+    assert_eq!(distance(4, false, Some(true)), Distance::Warn);
+    assert_eq!(distance(4, false, Some(false)), Distance::Release);
+    assert_eq!(distance(0, true, Some(true)), Distance::Warn);
+    assert_eq!(distance(0, true, None), Distance::Wait);
+    assert_eq!(distance(0, true, Some(false)), Distance::Release);
+}
 fn came(app: &AppHandle, said: mirror::Said) {
     match said {
+        mirror::Said::Fading => {
+            FADING.store(true, std::sync::atomic::Ordering::Release);
+            return;
+        }
         mirror::Said::Shown(_) => {
+            FADING.store(false, std::sync::atomic::Ordering::Release);
             app.state::<Phone>().state().window = mirror::id();
             if direct_screen() {
                 let a = app.state::<Arc<App>>().inner().clone();
                 let id = mirror::id();
+                let h = app.clone();
                 std::thread::spawn(move || {
+                    let (mut run, mut warned) = (0, false);
                     let mut hidden = 0;
                     while let Some(id) = id.as_deref() {
                         std::thread::sleep(std::time::Duration::from_secs(1));
                         if !mirror::is(id) {
                             break;
                         }
-                        if a.platform.window(id).is_ok_and(|w| !w.minimized) {
-                            hidden = 0;
-                        } else {
-                            hidden += 1;
-                            if hidden >= PUT_ASIDE {
+                        run = weak_run(run, iphone::strength());
+                        if !mirror::is(id) { break; }
+                        let visible = crate::over::phone_visible(&h)
+                            .or_else(|| a.platform.window(id).ok().map(|w| !w.minimized));
+                        let loss = FADING.swap(false, std::sync::atomic::Ordering::AcqRel);
+                        hidden = if visible == Some(false) { hidden + 1 } else { 0 };
+                        match distance(run, loss, visible) {
+                            Distance::Warn if !warned => {
+                                warned = true;
+                                say(&h, About::Phone, "아이폰이 멀어지고 있습니다", "", 4.);
+                            }
+                            Distance::Release => {
                                 let _ = a.platform.close_window(id);
                                 break;
                             }
+                            Distance::Wait if run == 0 => warned = false,
+                            _ => {}
+                        }
+                        if hidden >= PUT_ASIDE {
+                            let _ = a.platform.close_window(id);
+                            break;
                         }
                     }
                 });
@@ -301,7 +351,7 @@ fn came(app: &AppHandle, said: mirror::Said) {
                 app,
                 About::Phone,
                 "아이폰 영상을 재생하지 못했습니다",
-                "설정 › 아이폰에서 HEVC 디코더와 그래픽 장치를 다시 검사하세요.",
+                "설정 › 아이폰에서 아이폰 화면 재생 부품과 그래픽 장치를 다시 검사하세요.",
                 12.0,
             );
         }
@@ -592,6 +642,15 @@ fn heard(app: &AppHandle, news: News) {
     let phone = app.state::<Phone>();
     match news {
         News::Status(now) => {
+            if now == Status::On && direct_screen() && !a.demo && !a.is_paused() && mirror::window().is_none() {
+                std::thread::spawn(|| {
+                    if let Ok(Some(keys)) = mirror::keys() {
+                        if keys.paired() && mirror::window().is_none() {
+                            ol_near::live::finish_pending(&keys, &mirror::image());
+                        }
+                    }
+                });
+            }
             let mut s = phone.state();
             s.status = Some(now);
             if now != Status::On {

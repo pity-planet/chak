@@ -301,7 +301,7 @@ fn run(
     told(Told::Began);
     let mut last = Instant::now();
     let end = 'on: loop {
-        let mut next = match from.recv_timeout(Duration::from_secs(1)) {
+        let mut next = match from.recv_timeout(if matches!(ear, Ear::Far(_)) { Duration::from_millis(100) } else { Duration::from_secs(1) }) {
             Ok(o) => Some(o),
             Err(RecvTimeoutError::Disconnected) => break Told::Ended,
             Err(RecvTimeoutError::Timeout) => {
@@ -332,6 +332,9 @@ fn run(
                 }
             }
             if matches!(now, Out::End) {
+                break 'on Told::Ended;
+            }
+            if matches!(ear, Ear::Far(_)) && crate::adapter::locked() {
                 break 'on Told::Ended;
             }
             if !ear.tell(&now) && !ear.there() {

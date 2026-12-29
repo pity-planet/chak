@@ -1129,6 +1129,7 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
             }),
             hands::News::NotCarried => say("carried nothing"),
             hands::News::VideoFailed => say("video-failed"),
+            hands::News::Fading => say("fading"),
             hands::News::ImageFailed => say("image-failed"),
             hands::News::Reached(there) => say(if there { "reached 1" } else { "reached 0" }),
         };

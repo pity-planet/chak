@@ -308,6 +308,7 @@
   function onKey(e: KeyboardEvent) {
     // While a Korean syllable is being composed, Enter and arrows belong to the input method.
     if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Enter" && e.target instanceof HTMLButtonElement) return;
     const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
     const tile = { ArrowDown: COLUMNS, ArrowRight: 1, ArrowUp: -COLUMNS, ArrowLeft: -1 }[e.key];
     if (round.length && step) at = (at + step + round.length) % round.length;
@@ -327,6 +328,9 @@
 {#if giving}
   <Give found={giving} close={() => { giving = undefined; queueMicrotask(() => input?.focus()); }} />
 {/if}
+{#snippet besideButton(item: Item)}
+  <button type="button" class="beside" aria-label={item.label + " Slide Over로 열기"} onclick={(e) => { e.stopPropagation(); void run(item, true); }}>Slide Over</button>
+{/snippet}
 <div class="palette" inert={!!giving} role="presentation" onmousedown={(e) => { if (e.target !== input) e.preventDefault(); }}>
   <div class={["head", { windows: !MAC }]}><input bind:this={input} bind:value={query} onkeydown={onKey} type="text" placeholder={look === "files" ? "파일 이름" : look === "phone" ? "아이폰 알림 검색" : "검색"} spellcheck="false" autocomplete="off"
     role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={active.length ? `${round.length ? "orb" : "opt"}-${at}` : undefined} aria-label="검색" />
@@ -340,13 +344,13 @@
     <button class="set" type="button" aria-label="설정" title="설정" onclick={() => void call("surface.show", {}).then(() => call("slide.hide", {})).catch(() => {})}><Pix name="settings" size={16} /></button></div>
   {#if round.length}
     <div class="ring">
-      <Ring list {slices} bind:aim={at} hue="sky" name="즐겨찾기와 최근 앱" onwander={() => {}} onpick={(i, e) => run(round[i], e?.altKey)}>{#snippet core()}<div><b>{round[at]?.label ?? ""}</b>{#if round[at]?.detail}<small>{round[at]?.detail}</small>{/if}</div>{/snippet}</Ring>
+      <Ring list {slices} bind:aim={at} hue="sky" name="즐겨찾기와 최근 앱" onwander={() => {}} onpick={(i, e) => run(round[i], e?.altKey)}>{#snippet core()}<div><b>{round[at]?.label ?? ""}</b>{#if round[at]?.detail}<small>{round[at]?.detail}</small>{/if}{#if round[at]?.beside}{@render besideButton(round[at]!)}{/if}</div>{/snippet}</Ring>
     </div>
   {:else if all.length}
     <div class="tiles" id="palette-list" role="listbox" aria-label="모든 앱" bind:this={list} style:--n={COLUMNS}>
       {#each all as item, i (item.id)}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <div class="tile plate" role="option" tabindex="-1" id={`opt-${i}`} aria-selected={i === at} title={item.label} onpointermove={() => (at = i)} onclick={(e) => run(item, e.altKey)}><AppIcon id={item.appId ?? ""} name={item.label} size={50} /><span>{item.label}</span></div>
+        <div class="tile plate" role="option" tabindex="-1" id={`opt-${i}`} aria-selected={i === at} title={item.label} onpointermove={() => (at = i)} onclick={(e) => run(item, e.altKey)}><AppIcon id={item.appId ?? ""} name={item.label} size={50} /><span>{item.label}</span>{#if item.beside && at === i}{@render besideButton(item)}{/if}</div>
       {/each}
     </div>
   {:else}
@@ -359,6 +363,7 @@
         {#if item.appId}<AppIcon id={item.appId} name={item.label} size={24} />{:else}<span class="dot"><Pix name={item.pic ?? PICS[item.group] ?? "right"} size={16} /></span>{/if}
         <span class="label">{item.label}</span>
         {#if item.detail}<small>{item.detail}</small>{/if}
+        {#if item.beside && i === at}{@render besideButton(item)}{/if}
         {#if item.hit && i === at}
           <button class="give" type="button" onclick={(e) => { e.stopPropagation(); giving = item.hit; }}>에어드롭으로 보내기</button>
         {:else if item.facts && look === "files"}<small class="size">{item.facts[0]}</small><small class="date">{item.facts[1]}</small>{/if}
@@ -369,7 +374,8 @@
   </div>
   {/if}
   <footer>
-    <span role="status">{notice || (!MAC && toggle.message) || (look === "files" && found?.on && query.trim() && found.total ? `${found.total.toLocaleString("ko-KR")}개${found.total > found.hits.length ? ` 중 ${found.hits.length}개` : ""}` : "")}</span>{#if !notice && (active[at]?.beside || active[at]?.reveal)}<span aria-hidden="true">{#if active[at]?.reveal}{MAC ? "⌘↩" : "Ctrl+Enter"} 위치 보기{:else}{MAC ? "⌥↩" : "Alt+Enter"} Slide Over로 열기{/if}</span>{/if}
+    <span role="status">{notice || (!MAC && toggle.message) || (look === "files" && found?.on && query.trim() && found.total ? `${found.total.toLocaleString("ko-KR")}개${found.total > found.hits.length ? ` 중 ${found.hits.length}개` : ""}` : "")}</span>{#if !notice && active[at]?.reveal}<span>{MAC ? "⌘↩" : "Ctrl+Enter"} 위치 보기</span>{/if}
+    {#if !notice && active[at]?.beside}<span>{MAC ? "⌥↩" : "Alt+Enter"}: Slide Over로 열기</span>{/if}
   </footer>
 </div>
 
@@ -394,6 +400,10 @@
   .set { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; } .air:hover, .set:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
   .heading { padding: 12px 14px 5px; font-size: 14px; font-weight: 700; }
   .item { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 4px 14px; border-radius: 21px; }
+  .beside { position: relative; flex: none; padding: 4px 8px; color: inherit; background: #8883; border-radius: 12px; font-size: 11px; }
+  .beside:hover, .beside:focus-visible { background: #8887; }
+  .tile { position: relative; }
+  .tile .beside { position: absolute; right: 0; top: 0; background: var(--paper, #43464d); color: white; }
   .give { flex: none; border: 0; padding: 6px 10px; border-radius: 14px; color: inherit; background: #80808033; font-size: 12px; }
   .item::before { border-radius: 21px; }
   .item[aria-selected="true"] small { color: inherit; opacity: 0.75; }

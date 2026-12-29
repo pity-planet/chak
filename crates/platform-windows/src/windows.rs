@@ -260,6 +260,15 @@ pub fn give_back() {
     }
 }
 
+/// The same when a panel goes. If the settings were opened out of it they are in front by now, and stay there.
+pub fn give_back_from_panel() {
+    // SAFETY: a handle that is only asked about.
+    let panel = unsafe { GetWindowLongW(GetForegroundWindow(), GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0;
+    if panel {
+        give_back();
+    }
+}
+
 /// The window the person works in. A panel of ours has to take the keyboard here, but it is not what "the current window"
 /// means to who opened it.
 pub fn foreground() -> AppResult<Option<WindowInfo>> {

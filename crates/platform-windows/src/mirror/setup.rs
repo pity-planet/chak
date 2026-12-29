@@ -104,7 +104,6 @@ pub enum Product {
     Features,
     Installer,
     Apple,
-    Hevc,
 }
 
 pub fn open(product: Product) -> bool {
@@ -112,7 +111,6 @@ pub fn open(product: Product) -> bool {
         Product::Features => w!("ms-settings:optionalfeatures"),
         Product::Installer => w!("ms-windows-store://pdp/?ProductId=9NBLGGH4NNS1"),
         Product::Apple => w!("ms-windows-store://pdp/?ProductId=9NP83LWLPZ9K"),
-        Product::Hevc => w!("ms-windows-store://pdp/?ProductId=9NMZLZ57R3T7"),
     };
     // SAFETY: only the fixed, terminated links above can reach the shell.
     unsafe { ShellExecuteW(None, w!("open"), url, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL).0 as isize > 32 }

@@ -13,6 +13,7 @@ mod glass;
 mod hands;
 pub mod kind;
 mod receiver;
+mod software;
 mod screen;
 mod touch;
 pub mod valeria;
@@ -45,6 +46,7 @@ pub fn receiver_there() -> bool {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Said {
+    Fading,
     /// The phone shows its screen, in this window.
     Shown(isize),
     Moved,
@@ -156,6 +158,7 @@ pub fn start(device: Option<&str>, model: &str, pace: f64, caps: bool, heard: Ar
                     _ => Load::Nothing,
                 }),
                 ["video-failed"] => Said::VideoFailed,
+                ["fading"] => Said::Fading,
                 ["image-failed"] => Said::ImageFailed,
                 ["reached", there] => Said::Reached(there == "1"),
                 ["pace", n] => Said::Pace(n.parse().unwrap_or(1.0)),

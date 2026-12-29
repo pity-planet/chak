@@ -43,14 +43,9 @@ test("inspection is passive and returning from Store only launches an installed 
   assert.equal(page.status().waiting, null);
 });
 
-test("a Store handoff is not a successful decode", async () => {
-  const { page, state, actions } = panel();
-  await page.setup("hevc");
-  assert.equal(page.status().waiting, "hevc");
-  state.video = "ready";
-  await page.check();
-  assert.equal(page.status().waiting, null);
-  assert.deepEqual(actions, ["hevc"]);
+test("no paid decoder action is exposed", () => {
+  assert.doesNotMatch(source, /hevc|HEVC|9NMZLZ57R3T7/);
+  assert.doesNotMatch(read("crates/platform-windows/src/mirror/setup.rs"), /9NMZLZ57R3T7/);
 });
 
 test("cancellation stops launch, timeout permits retry", async () => {
@@ -60,22 +55,13 @@ test("cancellation stops launch, timeout permits retry", async () => {
   state.apple = "closed";
   await page.check();
   assert.deepEqual(actions, ["apple"]);
-  await page.setup("hevc");
+  await page.setup("installer");
   page.expire();
   await page.check();
   assert.equal(page.status().waiting, null);
   assert.match(page.status().message, /취소/);
-  await page.setup("hevc");
-  assert.deepEqual(actions, ["apple", "hevc", "hevc"]);
-});
-
-test("a failed graphics check after installation stops the paid flow", async () => {
-  const { page, state, actions } = panel();
-  state.video = "failed";
-  await page.setup("hevc");
-  assert.equal(page.status().waiting, null);
-  assert.match(page.status().message, /결제/);
-  assert.deepEqual(actions, ["hevc"]);
+  await page.setup("installer");
+  assert.deepEqual(actions, ["apple", "installer", "installer"]);
 });
 
 test("WinGet and the receiver each need their own click", async () => {

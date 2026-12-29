@@ -98,6 +98,19 @@ struct Fetch {
     id: u64,
 }
 
+fn keep_link(alive: bool, preferred: bool, incoming_preferred: bool) -> bool {
+    alive && (preferred || !incoming_preferred)
+}
+
+#[test]
+fn simultaneous_calls_converge_without_replacing_a_healthy_duplicate() {
+    assert!(keep_link(true, true, true));
+    assert!(keep_link(true, false, false));
+    assert!(keep_link(true, true, false));
+    assert!(!keep_link(true, false, true));
+    assert!(!keep_link(false, true, true));
+}
+
 struct Link {
     peer: Vec<u8>,
     /// We have called.
@@ -289,6 +302,9 @@ impl Share {
         l.ok_or_else(away)?.give(clip)
     }
     /// Whether there is anybody a copy could go to.
+    pub fn receiving_input(&self) -> bool {
+        self.0.state().hands.is_some()
+    }
     pub fn has_company(&self) -> bool {
         let peers = self.0.home.peers();
         let s = self.0.state();
@@ -308,21 +324,40 @@ impl Share {
         let peer = self.0.home.peers().into_iter().find(|p| p.id == id).ok_or_else(away)?;
         let at = self.0.place_of(&peer).ok_or_else(away)?;
         let (tx, mut rx, s) = self.0.greet(&peer, at, b'H')?;
-        tx.send(&Hand::Mouse { b: 0, x: 0, y: 0, w: 0 })?;
+        tx.send(&Hand::Media { m: 0 })?;
         let a: Answer = rx.read()?;
         if !a.ok {
             let why = a.message.unwrap_or_else(|| "상대 기기에서 받지 않았습니다.".into());
             return Err(AppError::new(ErrorCode::PermissionDenied, why));
         }
-        rx.source().set_read_timeout(None).map_err(wire::gone)?;
+        // Older hosts discard the greeting and never advertise acknowledgements.
+        let edges = a.message.as_deref() == Some("edges1");
+        let pulse = edges || a.message.as_deref() == Some("pulse1");
+        let limit = pulse.then_some(Duration::from_secs(1));
+        rx.source().set_read_timeout(limit).map_err(wire::gone)?;
+        s.set_write_timeout(limit.or(Some(STILL))).map_err(wire::gone)?;
+        let tx = Arc::new(tx);
+        if pulse {
+            let weak = Arc::downgrade(&tx);
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(250));
+                let Some(sender) = weak.upgrade() else { break };
+                if sender.send(&Hand::Pulse).is_err() {
+                    break;
+                }
+            });
+        }
         let over = Arc::new(AtomicBool::new(false));
         let ended = over.clone();
         std::thread::spawn(move || {
-            // Nothing more is said from there; this comes back when the line is closed.
-            let _ = rx.read::<Answer>();
+            while let Ok(reply) = rx.read::<Answer>() {
+                if !pulse || !reply.ok {
+                    break;
+                }
+            }
             ended.store(true, Ordering::SeqCst);
         });
-        Ok(Reach { tx, stream: s, over })
+        Ok(Reach { tx, stream: s, over, edges })
     }
     /// Nobody uses this computer from elsewhere any more.
     pub fn let_go(&self) {
@@ -405,7 +440,8 @@ impl Drop for Share {
 }
 
 pub struct Reach {
-    tx: Tx,
+    pub edges: bool,
+    tx: Arc<Tx>,
     stream: TcpStream,
     over: Arc<AtomicBool>,
 }
@@ -752,7 +788,7 @@ impl Inner {
     /// Another computer uses this one, until it stops, is stopped or falls silent.
     fn held(&self, peer: &Peer, tx: &Tx, rx: &mut Rx, s: &TcpStream) -> AppResult<()> {
         // The first one only shows that this is no recording.
-        rx.read::<Hand>()?;
+        let pulse = matches!(rx.read::<Hand>()?, Hand::Media { m: 0 });
         let no = |m: &str| tx.send(&Answer { ok: false, message: Some(m.to_owned()) });
         if !peer.hands {
             return no("그 컴퓨터의 ‘기기 함께 쓰기’ 설정에서 이 기기의 조작을 허용하세요.");
@@ -767,10 +803,23 @@ impl Inner {
         let r = match self.home.hands(peer) {
             Err(e) => no(&e.message),
             Ok(mut hands) => (|| {
-                tx.send(&Answer { ok: true, message: None })?;
-                rx.source().set_read_timeout(Some(STILL)).map_err(wire::gone)?;
+                let ack = Answer { ok: true, message: pulse.then(|| "edges1".into()) };
+                tx.send(&ack)?;
+                let timeout = if pulse { Duration::from_secs(1) } else { STILL };
+                rx.source().set_read_timeout(Some(timeout)).map_err(wire::gone)?;
+                s.set_write_timeout(Some(timeout)).map_err(wire::gone)?;
                 loop {
-                    hands(rx.read()?);
+                    let hand = rx.read()?;
+                    if !self.home.peers().iter().any(|p| p.key == peer.key && p.hands) {
+                        break Err(away());
+                    }
+                    match hand {
+                        Hand::Pulse if pulse => {
+                            hands(Hand::Pulse);
+                            tx.send(&ack)?;
+                        }
+                        hand => hands(hand),
+                    }
                 }
             })(),
         };
@@ -823,6 +872,8 @@ impl Inner {
             clipboard: true,
             ask: false,
             hands: false,
+            side: 0,
+            pressure: 90,
             place,
         };
         let agreed = met.agree(yes);
@@ -874,7 +925,7 @@ impl Inner {
             let counts = |l: &Link| l.ours == (self.me.public < peer.key);
             if let Some(old) = st.links.get(&peer.id) {
                 let alive = old.heard.lock().unwrap_or_else(PoisonError::into_inner).elapsed() < BEAT + GREETING;
-                if alive && counts(old) && !counts(&link) {
+                if keep_link(alive, counts(old), counts(&link)) {
                     return Err(away());
                 }
                 let _ = old.stream.shutdown(Shutdown::Both);

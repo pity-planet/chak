@@ -115,7 +115,7 @@ export const SETTINGS: readonly (readonly [page: PageId, name: string, words?: s
   ["remote", "휴대폰 연결 허용"], ["remote", "새 휴대폰 연결", "qr 코드"],
   ["keys", "연습하기"],
   ["look", "화면 모드", "다크 라이트 어둡게 밝게 테마"], ["look", "색", "흑백 주황 파랑 픽셀 팔레트"], ["look", "글자 크기", "폰트 크게"], ["look", "동작 줄이기", "애니메이션 모션"], ["look", "대비 증가", "고대비"], ["look", "기본 설정으로 되돌리기", "초기화"],
-  ["general", "로그인 시 자동으로 열기", "시작 프로그램 부팅"], ["general", "모든 기능 일시 정지", "멈춤"], ["general", "데이터 내보내기", "백업"], ["general", "모든 데이터 삭제 후 종료", "초기화 탈퇴"], ["general", "버전"], ["general", "업데이트 확인", "새 버전 설치", true], ["general", "하루에 한 번 자동으로 확인", "자동 업데이트", true], ["general", "앱 종료", "끄기"],
+  ["general", "처음 안내 다시 보기", "둘러보기 첫인사", true], ["general", "로그인 시 자동으로 열기", "시작 프로그램 부팅"], ["general", "모든 기능 일시 정지", "멈춤"], ["general", "데이터 내보내기", "백업"], ["general", "모든 데이터 삭제 후 종료", "초기화 탈퇴"], ["general", "버전"], ["general", "업데이트 확인", "새 버전 설치", true], ["general", "하루에 한 번 자동으로 확인", "자동 업데이트", true], ["general", "앱 종료", "끄기"],
 ];
 
 export interface Hit { page: PageId; name: string; /** The page a single setting is on. */ of?: string }

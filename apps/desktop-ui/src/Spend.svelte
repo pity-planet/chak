@@ -19,6 +19,13 @@
   };
   onMount(() => {
     void load();
+    const again = () => {
+      if (pendingLogin && visible) {
+        pendingLogin = false;
+        void codexProbe("retry");
+      } else if (visible) void load();
+    };
+    window.addEventListener("focus", again);
     // The window this stands in.
     const seen = full ? "surface.visibility" : "slide.visibility";
     const stop = subscribe(({ type, payload }) => {
@@ -27,21 +34,32 @@
       if (type === "spend.changed" || type === "modules.changed" || (type === seen && visible)) void load();
       else if (!visible) clearTimeout(clock);
     }, () => void load());
-    return () => { visible = false; clearTimeout(clock); void stop.then((f) => f()); };
+    return () => { window.removeEventListener("focus", again); visible = false; clearTimeout(clock); void stop.then((f) => f()); };
   });
   const set = (change: Partial<Spend["prefs"]>) => act(async () => { if (!s) return; await call("spend.set", { ...$state.snapshot(s.prefs), ...change }); await load(); });
   const many = (n: number) => (n >= 1e9 ? `${Math.round(n / 1e8)}억` : n >= 1e8 ? `${(n / 1e8).toFixed(1)}억` : n >= 1e4 ? `${Math.round(n / 1e4)}만` : `${n}`);
   const money = (v: number | null) => (v === null ? "알 수 없음" : v >= 100 ? `$${Math.round(v).toLocaleString("en-US")}` : `$${v.toFixed(2)}`);
   const sum = $derived({ tokens: s?.lines.reduce((a, l) => a + l.tokens, 0) ?? 0, cost: s?.lines.reduce((a, l) => a + (l.cost ?? 0), 0) ?? 0 });
   const budget = $derived(String(s?.budgets.filter((b) => b <= (s?.prefs.budget ?? 0)).pop() ?? 0));
-  type Plan = Spend["plans"][number] & { action?: "install" | "retry" };
+  type Plan = Spend["plans"][number] & { tokens?: number | null; action?: "install" | "retry" | "login" | "geminiinstall" | "claudeinstall" | "refresh" };
+  let hidden = $state<string[]>(["codex", "claude", "gemini"].filter(id => localStorage.getItem("spend.hide." + id)));
+  let pendingLogin = false;
+  function hide(id: string, yes: boolean) {
+    if (yes) localStorage.setItem("spend.hide." + id, "yes");
+    else localStorage.removeItem("spend.hide." + id);
+    hidden = yes ? [...hidden, id] : hidden.filter(x => x !== id);
+  }
+  const usage = (id: string) => act(async () => {
+    await call("spend.probe", { codex: id === "claude" ? "claudeusage" : id === "codex" ? "codexusage" : "geminiusage" });
+  });
   const plans = $derived<Plan[]>(s?.plans ?? []);
   /** The one sentence of a card without numbers, or without new ones. */
   const win = navigator.userAgent.includes("Windows");
   let feedback = $state("");
   const probe = () => act(async () => { feedback = "확인 중…"; feedback = await call("spend.probe", {}); await load(); });
-  const codexProbe = (codex: "install" | "retry") => act(async () => {
+  const codexProbe = (codex: "install" | "retry" | "login" | "claudeinstall" | "geminiinstall") => act(async () => {
     await call("spend.probe", { codex });
+    pendingLogin = codex === "login";
     await load();
   });
   const words = (p: Plan) => win && p.id === "claude" && (p.state === "wait" || p.state === "connect" || p.state === "theirs") ? feedback : (p.state === "connect" ? (p.hint ? "Claude 사용량을 보려면 연결하세요" : "새 숫자를 받으려면 다시 연결하세요") : p.state === "wait" ? "Claude Code에서 한 번 대화하세요" : p.state === "theirs" ? "Claude Code에 다른 상태 표시줄이 있어 숫자를 받을 수 없습니다" : p.state === "use" ? "Codex를 쓰면 숫자가 나타납니다" : "");
@@ -59,28 +77,41 @@
   </section>
 {:else if s}
   <section class="spend" aria-label="AI 사용량">
-    {#each plans as p (p.id)}
+    {#each plans.filter(p => !hidden.includes(p.id)) as p (p.id)}
       <div class="card" role="group" aria-label={p.name} {@attach light(() => glow(p))}>
-        <div class="line"><b class="grow">{p.name}</b>{#if p.age}<small>{p.age}</small>{/if}</div>
+        <div class="line"><b class="grow">{p.id === "codex" ? "GPT (Codex)" : p.name}</b>{#if win}<button class="btn" type="button" onclick={() => hide(p.id,true)}>숨기기</button>{/if}{#if p.age}<small>{p.age}</small>{/if}</div>
         {#each p.windows.filter((w) => w !== null) as w (w.name)}
           <div class="window"><span>{w.name} <strong>{Math.round(w.used)}%</strong></span><small>{w.reset}</small>
             <i role="meter" aria-label={`${p.name} ${w.name} 사용량`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(w.used)} aria-valuetext={`${Math.round(w.used)}% ${w.reset}`}><b style:width={`${w.used}%`}></b></i></div>
         {/each}
-        {#if win && p.id === "codex"}
-          {#if p.hint}<p role="status">{p.hint}</p>{/if}
-          {#if p.action === "install"}
-            <button class="btn strong" type="button" onclick={() => codexProbe("install")}>Codex 공식 설치 안내</button>
-          {:else if p.action === "retry"}
-            <button class="btn strong" type="button" onclick={() => codexProbe("retry")}>사용량 보기</button>
+        {#if win}
+          {#if p.tokens != null}<strong>{p.tokens.toLocaleString("ko-KR")} 토큰</strong>{/if}
+          {#if p.action === "claudeinstall" || p.action === "geminiinstall" || p.action === "install"}
+            <p role="status">{p.hint}</p>
+            <button class="btn strong" onclick={() => codexProbe(p.action as "install" | "geminiinstall" | "claudeinstall")}>설치</button>
+          {:else if p.id === "gemini"}
+            {#if p.hint}<p role="status">{p.hint}</p>{/if}
+            <button class="btn strong" onclick={load}>새로 고침</button>
+          {:else if p.id === "codex"}
+            {#if p.hint}<p role="status">{p.hint}</p>{/if}
+            {#if p.action === "login"}<button class="btn strong" onclick={() => codexProbe("login")}>로그인</button>
+            {:else if p.action === "retry" || p.age}<button class="btn strong" onclick={() => codexProbe("retry")}>{p.action ? "다시 시도" : "새로 고침"}</button>{/if}
+          {:else if p.state || p.age}
+            <p role="status">{feedback || p.hint || "최근 수치를 확인하세요."}</p>
+            <button class="btn strong" onclick={probe}>{p.age ? "새로 고침" : "다시 시도"}</button>
+            <small>Claude Code 사용량을 조금 씁니다</small>
           {/if}
+          <p>{p.id === "gemini" ? "이 PC의 Gemini CLI 대화별 토큰 합계입니다. 웹·앱 사용은 제외합니다." : p.id === "codex" ? "이 PC의 Codex 기록과 CLI가 알려 준 한도입니다." : "이 PC의 Claude Code 상태 표시줄에서 받습니다."}</p>
+          <button class="btn" onclick={() => usage(p.id)}>{p.id === "gemini" ? "공식 API 사용량" : "공식 사용량"}</button>
         {:else if words(p)}<p role="status">{words(p)}</p>{/if}
-        {#if win && p.id === "claude" && (p.state === "wait" || p.state === "connect" || p.state === "theirs")}
-          <button class="btn strong" type="button" onclick={probe}>사용량 보기</button> <small>사용량을 아주 조금 씁니다</small>
-        {:else}
+        {#if !win}
         {#if p.state === "connect"}<button class="btn strong" type="button" aria-label="Claude 연결" onclick={connect}>연결</button>{/if}
         {#if p.state === "connect" || p.state === "wait"}<small>{p.state === "connect" ? "터미널의 Claude Code가 알려 주는 숫자입니다. " : ""}Claude 앱만 쓰면 나타나지 않을 수 있습니다</small>{/if}
         {/if}
       </div>
+    {/each}
+    {#each plans.filter(p => hidden.includes(p.id)) as p (p.id)}
+      <button type="button" class="btn" onclick={() => hide(p.id,false)}>{p.name} 다시 보기</button>
     {/each}
     <details>
       <summary>자세히</summary>

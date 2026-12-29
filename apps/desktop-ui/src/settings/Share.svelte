@@ -62,6 +62,20 @@
       <div class="line"><Pix name={p.system === "Windows" ? "windows" : "home"} size={22} /><b class="grow">{p.name}</b><State tone={p.linked ? "good" : "off"} text={p.linked ? "연결됨" : "꺼져 있음"} /></div>
       {#if p.linked}<div class="line"><span class="grow dim">{over === p.id ? "놓으면 보냅니다" : "파일을 여기로 끌어 놓으세요"}</span><button class="btn" type="button" onclick={() => send(p.id, "pick")}>파일…</button><button class="btn" type="button" onclick={() => send(p.id, "pick_folder")}>폴더…</button></div>{/if}
       <div class="line"><span class="grow">클립보드 함께 쓰기<span class="note">글, 그림, 500MB까지의 파일을 복사하면 저쪽에서 바로 붙여 넣습니다</span></span><Switch checked={p.clipboard} label={`${josa(p.name, "과")} 클립보드 함께 쓰기`} onchange={(clipboard) => act(async () => { s = await call("share.set", { id: p.id, clipboard }); })} /></div>
+      {#if hands && p.system === "Windows"}
+        <label class="line"><span class="grow">기기 위치<span class="note">상대 컴퓨터가 조작을 허용하면 그쪽으로 밀어 넘어갑니다</span></span>
+          <select class="btn" value={p.side ?? 0} onchange={(e) => { const side = Number(e.currentTarget.value); void act(async () => { s = await call("share.set", { id: p.id, side }); }); }}>
+            {#each ["수동", "왼쪽", "위", "오른쪽", "아래"] as name, side}
+              <option value={side} disabled={!!side && s?.peers.some(q => q.id !== p.id && q.side === side)}>{name}</option>
+            {/each}
+          </select>
+        </label>
+        {#if p.side}
+          <label class="line"><span class="grow">넘어가는 힘</span>약하게
+            <input type="range" min="46" max="240" value={p.pressure ?? 90} onchange={(e) => { const pressure = e.currentTarget.valueAsNumber; void act(async () => { s = await call("share.set", { id: p.id, pressure }); }); }} />세게
+          </label>
+        {/if}
+      {/if}
       {#if hands && p.linked}<div class="line"><span class="grow">마우스와 키보드로 조작<span class="note">Ctrl과 Alt를 함께 누르면 돌아옵니다</span></span><button class="btn" type="button" aria-label={`${p.name} 조작 시작`} onclick={() => act(async () => { await call("share.drive", { id: p.id }); })}>시작</button></div>{/if}
       {#if hands}<div class="line"><span class="grow">이 컴퓨터를 조작하게 허용<span class="note">저쪽의 마우스와 키보드로 이 컴퓨터를 씁니다</span></span><Switch checked={p.hands} label={`${p.name}에서 이 컴퓨터를 조작하게 허용`} onchange={(v) => act(async () => { s = await call("share.set", { id: p.id, hands: v }); })} /></div>{/if}
       <button class="more" type="button" aria-expanded={open === p.id} onclick={() => (open = open === p.id ? null : p.id)}>{open === p.id ? "접기" : "더 보기"}</button>

@@ -313,6 +313,7 @@ fn go(wanted: Option<&str>, tell: &Sender<Sign>, hear: &Receiver<Sign>, say: &Sa
                 eprintln!("iphone: {:#010x} after {} s", e.code().0, began.elapsed().as_secs());
                 End::Lost
             });
+            CONNECTED.lock().unwrap_or_else(PoisonError::into_inner).take();
             fails = if began.elapsed() > Duration::from_secs(60) { 0 } else { fails + 1 };
             match end {
                 End::Stop => break true,
@@ -348,6 +349,23 @@ enum Ask {
     Notice(Line),
     App(Box<Notice>),
 }
+// Use only the selected device already held by the notification session.
+static CONNECTED: Mutex<Option<BluetoothLEDevice>> = Mutex::new(None);
+pub fn strength() -> Option<i32> {
+    use windows::core::{Interface, HSTRING};
+    use windows::Devices::Enumeration::DeviceInformationKind;
+    use windows::Foundation::IPropertyValue;
+    let phone = CONNECTED.lock().ok()?.clone()?;
+    if phone.ConnectionStatus().ok()? != BluetoothConnectionStatus::Connected { return None; }
+    let key = HSTRING::from("System.Devices.Aep.SignalStrength");
+    let props: windows_collections::IIterable<HSTRING> = vec![key.clone()].into();
+    let info = DeviceInformation::CreateFromIdAsyncWithKindAndAdditionalProperties(
+        &phone.DeviceId().ok()?, &props, DeviceInformationKind::AssociationEndpoint
+    ).ok()?.join().ok()?;
+    let db = info.Properties().ok()?.Lookup(&key).ok()?.cast::<IPropertyValue>().ok()?.GetInt32().ok()?;
+    (-126..=-1).contains(&db).then_some(db)
+}
+
 fn serve(
     phone: &BluetoothLEDevice,
     tell: &Sender<Sign>,
@@ -365,6 +383,7 @@ fn serve(
     // First the ear for the answers: everything that is there comes at once with the second.
     let Some(_data) = listen(data, tell, |b| Some(Sign::Data(b)))? else { return Ok(End::Refused) };
     let Some(_source) = listen(source, tell, |b| Some(Sign::Source(b)))? else { return Ok(End::Refused) };
+    *CONNECTED.lock().unwrap_or_else(PoisonError::into_inner) = Some(phone.clone());
     status(Status::On);
     let power = service(phone, BATTERY, BluetoothCacheMode::Uncached)?;
     let _power = match power.as_ref().map(|s| part(s, LEVEL)) {

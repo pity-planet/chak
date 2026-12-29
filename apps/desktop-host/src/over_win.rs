@@ -406,6 +406,13 @@ fn phone(app: &AppHandle) -> Option<u32> {
     of(app).state().items.iter().find(|i| i.window == id).map(|i| i.slot)
 }
 /// It was turned, or is to have another size.
+pub fn phone_visible(app: &AppHandle) -> Option<bool> {
+    let slot = phone(app)?;
+    let over = of(app);
+    let s = over.state();
+    Some(s.shown && s.current == Some(slot))
+}
+
 pub fn phone_turned(app: &AppHandle) {
     let Some(slot) = phone(app) else { return };
     log(refit(app, slot));
@@ -616,6 +623,22 @@ fn hot(name: &'static str) -> CommandSpec {
     CommandSpec { sources: UI_AND_HOTKEY, ..on(write(name)) }
 }
 
+// The launcher may have hidden before Windows reports a failure.
+fn announce_error(app: &AppHandle, error: AppError) -> AppError {
+    if !slide::is_visible(app) {
+        crate::alarm::say(app, crate::alarm::Note {
+            about: crate::alarm::About::Phone,
+            title: "Slide Over로 열지 못했습니다".into(),
+            text: error.message.clone(),
+            buttons: Vec::new(),
+            hold: Some(5.0),
+            page: "dock",
+            open: None,
+        });
+    }
+    error
+}
+
 pub fn register(r: &mut Router, handle: &AppHandle) {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -658,7 +681,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         if slide::is_visible(&h) {
             slide::hide(&h)?;
         }
-        attach(&h, &w)?;
+        attach(&h, &w).map_err(|e| announce_error(&h,e))?;
         Ok(of(&h).view())
     });
     let h = handle.clone();
@@ -674,21 +697,22 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
                 slide::hide(&h)?;
             }
             let known = over.state().items.iter().find(|i| i.app_id == id).map(|i| i.slot);
+            let report = |e| announce_error(&h, e);
             if let Some(slot) = known {
-                bring_in(&h, slot, true)?;
+                bring_in(&h, slot, true).map_err(report)?;
                 return Ok(over.view());
             }
-            let mut w = find()?;
+            let mut w = find().map_err(report)?;
             if w.is_none() {
-                os.launch_app(&id)?;
+                os.launch_app(&id).map_err(report)?;
                 let until = Instant::now() + Duration::from_secs(8);
                 while w.is_none() && Instant::now() < until {
                     std::thread::sleep(Duration::from_millis(120));
-                    w = find()?;
+                    w = find().map_err(report)?;
                 }
             }
-            let w = w.ok_or_else(|| AppError::new(ErrorCode::NotFound, "이 앱의 창을 찾지 못했습니다."))?;
-            attach(&h, &w)?;
+            let w = w.ok_or_else(|| AppError::new(ErrorCode::NotFound, "이 앱의 창을 찾지 못했습니다.")).map_err(report)?;
+            attach(&h, &w).map_err(report)?;
             Ok(over.view())
         },
     );

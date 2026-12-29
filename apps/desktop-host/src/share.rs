@@ -249,6 +249,52 @@ impl Shares {
             .is_some_and(|s| s.status().transfers.iter().any(|t| matches!(t.state, "waiting" | "moving")))
     }
 
+    #[cfg(windows)]
+    fn edges(self: &Arc<Self>) {
+        use ol_platform_windows::{drive, push};
+        let mut sides = Vec::new();
+        if let Ok(s) = self.running() {
+            let linked = s.status().linked;
+            for p in self.peers().into_iter().filter(|p| p.side != 0 && linked.contains(&p.id) && p.system == "Windows") {
+                let weak = self.me.clone();
+                let (edge, force) = (p.side, p.pressure.max(46));
+                let go: push::Cross = Arc::new(move |side, along| {
+                    let Some(me) = weak.upgrade() else { return };
+                    let peer = p.clone();
+                    static CALLING: AtomicBool = AtomicBool::new(false);
+                    if drive::is_on() || CALLING.swap(true, Ordering::SeqCst) { return; }
+                    std::thread::spawn(move || {
+                        let try_go = || -> AppResult<()> {
+                            let share = me.running()?;
+                            if share.receiving_input() || !me.wanted() || me.app.platform.is_locked() || me.app.demo {
+                                return Ok(());
+                            }
+                            let line = share.reach(&peer.id)?;
+                            if !line.edges || !me.wanted() || me.app.platform.is_locked() ||
+                                !me.peers().iter().any(|p| p.key == peer.key && p.side == side) ||
+                                !share.status().linked.contains(&peer.id) {
+                                return Ok(());
+                            }
+                            if !line.tell(&ol_share::Hand::Enter { side, along }) { return Err(gone()); }
+                            if crate::slide::is_visible(&me.handle) { let _ = crate::slide::hide(&me.handle); }
+                            if crate::over::is_out(&me.handle) { crate::over::put_aside(&me.handle); }
+                            far::begin(&me.handle, &peer, line)
+                        };
+                        if let Err(e) = try_go() {
+                            crate::alarm::say(&me.handle, crate::alarm::Note {
+                                about: crate::alarm::About::Phone, title: "건너가지 못했습니다".into(),
+                                text: e.message, buttons: Vec::new(), hold: Some(4.), page: "share", open: None,
+                            });
+                        }
+                        CALLING.store(false, Ordering::SeqCst);
+                    });
+                });
+                sides.push((edge, force, go));
+            }
+        }
+        push::neighbours(sides);
+    }
+
     fn view(&self) -> Value {
         let share = lock(&self.share).clone();
         let status = share.as_ref().map(|s| s.status());
@@ -257,7 +303,7 @@ impl Shares {
             .iter()
             .map(|p| {
                 let linked = status.as_ref().is_some_and(|s| s.linked.contains(&p.id));
-                json!({ "id": p.id, "name": p.name, "system": p.system, "clipboard": p.clipboard, "ask": p.ask, "hands": p.hands, "linked": linked })
+                json!({ "id": p.id, "name": p.name, "system": p.system, "clipboard": p.clipboard, "ask": p.ask, "hands": p.hands, "side": p.side, "pressure": p.pressure.max(46), "linked": linked })
             })
             .collect();
         json!({ "running": share.is_some(), "name": self.name(), "peers": peers, "inbox": self.inbox(), "now": status })
@@ -416,6 +462,8 @@ impl Home for Shares {
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(60));
             me.telling.store(false, Ordering::SeqCst);
+            #[cfg(windows)]
+            me.edges();
             me.app.bus.publish("share.changed", None, me.view());
         });
     }
@@ -478,16 +526,27 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             clipboard: Option<bool>,
             ask: Option<bool>,
             hands: Option<bool>,
+            side: Option<u8>,
+            pressure: Option<u8>,
         }
         let a: Args = parse_args(args)?;
         let mut p = x.peers().into_iter().find(|p| p.id == a.id).ok_or_else(gone)?;
         p.clipboard = a.clipboard.unwrap_or(p.clipboard);
         p.ask = a.ask.unwrap_or(p.ask);
         p.hands = a.hands.unwrap_or(p.hands);
+        if let Some(side) = a.side {
+            if side > 4 || (side != 0 && x.peers().iter().any(|q| q.id != p.id && q.side == side)) {
+                return Err(AppError::invalid("다른 컴퓨터가 쓰지 않는 방향을 고르세요."));
+            }
+            p.side = side;
+        }
+        if let Some(pressure) = a.pressure {
+            p.pressure = pressure.clamp(46, 240);
+        }
         let hands = p.hands;
         x.save(p)?;
         // What is no longer allowed ends now.
-        if let (false, Ok(s)) = (hands, x.running()) {
+        if let (false, Some(false), Ok(s)) = (hands, a.hands, x.running()) {
             s.let_go();
         }
         Ok(x.view())
@@ -669,11 +728,34 @@ mod far {
         let mut hands = Hands::default();
         // In a demo both ends are this computer: what comes would go round for ever.
         let paper = a.demo;
+        let state = app.state::<Arc<Shares>>().inner().clone();
+        let mut edge = ol_platform_windows::push::ReturnEdge::default();
+        let mut finished = false;
         Ok(Box::new(move |h| {
             let _ = &sign;
+            if finished { return; }
+            if state.app.platform.is_locked() || !state.wanted() {
+                finished = true;
+                if let Ok(s) = state.running() { s.let_go(); }
+                return;
+            }
             match h {
-                h if paper => eprintln!("hands {h:?}"),
-                Hand::Mouse { b, x, y, w } => hands.mouse(b, x, y, w),
+                Hand::Pulse => {},
+                _ if paper => {},
+                Hand::Enter { side, along } => {
+                    if !edge.arrive(side, along) {
+                        finished = true;
+                        if let Ok(s) = state.running() { s.let_go(); }
+                    }
+                }
+                Hand::Mouse { b, x, y, w } => {
+                    if b == 0 && edge.back(x, y) {
+                        finished = true;
+                        if let Ok(s) = state.running() { s.let_go(); }
+                    } else {
+                        hands.mouse(b,x,y,w);
+                    }
+                }
                 Hand::Keys { k } => hands.keys(k),
                 Hand::Media { m } => hands.media(m),
             }

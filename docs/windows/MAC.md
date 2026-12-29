@@ -111,3 +111,13 @@ Windows 전용 설정에 PhoneSetup.svelte와 near.check, near.setup 계약을 �
 ## 2026-12-30 Windows 업데이트
 
 설정의 일반 화면과 검색에 Windows 전용 업데이트 항목을 붙였다. 공통 drop과 share에는 설치 직전 파일 전송을 막는 잠금을 두었다. 맥에서는 설치 잠금을 잡지 않는다. 맥에서 일반 화면과 검색에 업데이트가 보이지 않는지, 파일을 주고받을 수 있는지 확인한다.
+
+## 0.6.2 바뀐 기록 (2026-12-30)
+
+- 다 share는 처음 조작 인사에서 응답 지원 확인. 구판은 기존 방식. 새 양쪽은 250ms 간격, 1초 제한. 맥 미확인.
+- 마 app.status에 tourStart 추가. Windows 새 데이터만 자동 시작.
+- 바 ol-near latency 추가. Present 반환 기준. 맥 미확인.
+- 사 Windows near.setup hevc 인수 제거. 공통 UI 변경. 맥 미확인.
+- 아 spend.get과 spend.probe Windows 계약 확장. https://geminicli.com/docs/get-started/ 및 google-gemini/gemini-cli packages/core/src/services/chatRecordingService.ts 참조. 맥 미확인.
+- 자 Palette 단추와 ⌥↩. 맥 미확인.
+- 차 ol-near live에 연결 손실 이벤트와 화면 시작 없는 정리 추가. Windows만 연결.

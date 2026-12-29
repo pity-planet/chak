@@ -265,7 +265,11 @@ fn codex_plan(app: &AppHandle, records: Limits, now: i64, offset: i32, retry: bo
         result.hint = Some(hint);
         result.state = Some("use");
         if !cache.busy {
-            result.action = Some(if cache.failure == Some(Failure::Missing) { "install" } else { "retry" });
+            result.action = Some(match cache.failure {
+                Some(Failure::Missing) => "install",
+                Some(Failure::Login) => "login",
+                _ => "retry",
+            });
         }
     }
     result
@@ -620,12 +624,34 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
                 Claude,
                 Retry,
                 Install,
+                Login,
+                ClaudeInstall,
+                GeminiInstall,
+                GeminiUsage,
+                ClaudeUsage,
+                CodexUsage,
             }
             match parse_args::<Probe>(args)?.codex {
                 CodexAction::Claude => Ok(json!(probe::start(&app)?)),
                 CodexAction::Install => {
                     app.state::<Arc<App>>().platform.open_url("https://developers.openai.com/codex/cli/")?;
                     Ok(json!("Codex 공식 설치 안내를 열었습니다"))
+                }
+                CodexAction::Login => {
+                    crate::codex_win::login()?;
+                    Ok(json!("로그인 창을 열었습니다"))
+                }
+                action @ (CodexAction::ClaudeInstall | CodexAction::GeminiInstall | CodexAction::ClaudeUsage |
+                    CodexAction::CodexUsage | CodexAction::GeminiUsage) => {
+                    let url = match action {
+                        CodexAction::ClaudeInstall => "https://code.claude.com/docs/en/setup",
+                        CodexAction::GeminiInstall => "https://geminicli.com/docs/get-started/",
+                        CodexAction::ClaudeUsage => "https://claude.ai/settings/usage",
+                        CodexAction::CodexUsage => "https://chatgpt.com/codex/settings/usage",
+                        _ => "https://ai.dev/usage",
+                    };
+                    app.state::<Arc<App>>().platform.open_url(url)?;
+                    Ok(json!("공식 페이지를 열었습니다"))
                 }
                 CodexAction::Retry => {
                     let now = crate::focus::unix();
@@ -642,6 +668,36 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         let p = load(&h.state::<Arc<App>>());
         // Nothing is read before it is switched on.
         let (plans, lines) = if p.on { count_up(&h, &p)? } else { Default::default() };
+        #[cfg(windows)]
+        let plans = {
+            let mut cards = serde_json::to_value(plans).map_err(|_| AppError::internal("사용량을 표시할 수 없습니다."))?;
+            if p.on {
+                let state = h.state::<Arc<App>>();
+                let home = h.path().home_dir().map_err(|_| AppError::internal("홈 폴더를 찾지 못했습니다."))?;
+                let now = crate::focus::unix();
+                let offset = i64::from(state.platform.local_offset(now)) * 60;
+                let since = ((now + offset).div_euclid(86400) + 1 - p.days()) * 86400 - offset;
+                let tokens = if state.demo || state.is_paused() { None } else { ol_spend::gemini::total(&home, since) };
+                if let Some(list) = cards.as_array_mut() {
+                    if let Some(c) = list.iter_mut().find(|c| c["id"] == "claude") {
+                        if !state.demo && probe::executable(home).is_none() && c["state"].is_string() {
+                            c["action"] = json!("claudeinstall");
+                            c["hint"] = json!("Claude Code 설치가 필요합니다.");
+                        }
+                    }
+                    let installed = std::env::var_os("PATH").is_some_and(|paths| {
+                        std::env::split_paths(&paths).filter(|d| d.is_absolute())
+                            .any(|d| ["gemini.cmd", "gemini.exe"].iter().any(|name| d.join(name).is_file()))
+                    });
+                    let action = if installed || tokens.is_some() { "refresh" } else { "geminiinstall" };
+                    list.push(json!({"id":"gemini","name":"Gemini","tokens":tokens,"windows":[null,null],
+                        "age":null,"state":null,"action":action,"hint":if tokens.is_some() { None }
+                        else if installed { Some("이 기간에 Gemini CLI가 기록한 토큰 수가 없습니다.") }
+                        else { Some("Gemini CLI를 찾지 못했습니다.") }}));
+                }
+            }
+            cards
+        };
         Ok(json!({ "prefs": p, "plans": plans, "lines": lines, "budgets": BUDGETS }))
     });
     let h = handle.clone();

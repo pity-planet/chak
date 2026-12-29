@@ -4,6 +4,7 @@
 pub mod cable;
 pub mod image;
 pub mod link;
+pub mod latency;
 pub mod live;
 pub mod pair;
 pub mod trial;

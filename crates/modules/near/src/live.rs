@@ -50,6 +50,24 @@ pub enum Copied {
     /// Bytes, and what they are in the words of Apple.
     Thing(String, Vec<u8>),
 }
+// RTP sequence gaps can also be reordering. A single burst never ends a session.
+fn loss_run(run: u8, received: u32, missing: u32) -> u8 {
+    if missing >= 4 && missing.saturating_mul(20) >= received.saturating_add(missing) {
+        run.saturating_add(1)
+    } else {
+        0
+    }
+}
+#[test]
+fn fading_requires_three_consecutive_bad_windows() {
+    let mut run = 0;
+    for (lost, expected) in [(7, 1), (0, 0), (6, 1), (3, 0), (8, 1), (9, 2), (10, 3)] {
+        run = loss_run(run, 90, lost);
+        assert_eq!(run, expected);
+    }
+    assert_eq!(loss_run(2, 1200, 5), 0);
+}
+
 pub enum Got<'a> {
     /// It can be used; which one it is, as Apple counts them, where, and how large its glass is, if it says so.
     Open(String, IpAddr, Option<Glass>),
@@ -57,6 +75,7 @@ pub enum Got<'a> {
     Picture(&'a [u8]),
     /// Nothing has changed for a moment.
     Quiet,
+    Fading,
     /// Somebody has copied this on the phone.
     Copied(Copied),
 }
@@ -103,6 +122,31 @@ async fn look(way: &mut Way) -> Option<Glass> {
     glass(&tokio::time::timeout(Duration::from_millis(700), ask).await.ok()??)
 }
 
+// Serialize a reconnect cleanup with the full foreground session. A stale
+// marker must never stop a newly opened display.
+static SCREEN_OWNER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Retry only an interrupted session of this pairing. Called on a reconnect event.
+/// Never starts a display, installs an image, or opens an input device.
+pub fn finish_pending(keys: &Keys, dir: &Path) {
+    let Ok(_owner) = SCREEN_OWNER.try_lock() else { return };
+    let Ok(id) = uuid::Uuid::parse_str(&keys.file().identifier) else { return };
+    let pending = dir.join(format!("{id}.stream"));
+    if !pending.is_file() { return; }
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+    rt.block_on(async {
+        let _ = tokio::time::timeout(Duration::from_secs(6), async {
+            let Some(to) = crate::link::find(keys, Duration::from_secs(2)).await else { return };
+            let Ok(mut way) = Way::open(keys, to).await else { return };
+            if let Ok(mut client) = way.service().await {
+                if pending.is_file() && crate::link::stop_display(&mut client).await {
+                    let _ = std::fs::remove_file(&pending);
+                }
+            }
+        }).await;
+    });
+}
+
 /// Until the phone goes away or `got` says that it is enough.
 pub fn live(
     keys: &Keys,
@@ -110,6 +154,7 @@ pub fn live(
     mut from: UnboundedReceiver<Give>,
     mut got: impl FnMut(Got) -> bool,
 ) -> Result<(), Fault> {
+    let _owner = SCREEN_OWNER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
     let rt = rt.map_err(|e| format!("begin: {e:?}"))?;
     let r = rt.block_on(async {
@@ -161,6 +206,9 @@ pub fn live(
                 }
             }
         });
+        let mut interval = Instant::now();
+        let mut before = (0, 0);
+        let mut bad = 0;
         let end = loop {
             let next = tokio::select! {
                 _ = &mut sort => break Ok(()),
@@ -168,6 +216,17 @@ pub fn live(
             };
             match next {
                 Ok(p) => {
+                    if interval.elapsed() >= Duration::from_secs(1) {
+                        let count = (screen.count.packets, screen.count.lost);
+                        let received = count.0.wrapping_sub(before.0);
+                        let missing = count.1.wrapping_sub(before.1);
+                        before = count;
+                        interval = Instant::now();
+                        bad = loss_run(bad, received, missing);
+                        if bad == 3 && !got(Got::Fading) {
+                            break Ok(());
+                        }
+                    }
                     if !got(p.as_deref().map_or(Got::Quiet, Got::Picture)) {
                         break Ok(());
                     }
@@ -259,6 +318,7 @@ async fn hands(
                     .filter(|f| f.touching)
                     .map(|f| TouchscreenContact { identity: f.identity, touching: false, x: f.x, y: f.y })
                     .collect();
+                crate::latency::input();
                 hid.send_multitouch(&all, None).await.map_err(|e| format!("touch: {e:?}"))
             }
             Give::Keys(k) => {

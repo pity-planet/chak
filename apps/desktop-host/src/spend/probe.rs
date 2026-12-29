@@ -17,7 +17,7 @@ impl Drop for Guard {
     }
 }
 
-fn executable(home: PathBuf) -> Option<PathBuf> {
+pub(super) fn executable(home: PathBuf) -> Option<PathBuf> {
     let path = env::var_os("PATH").unwrap_or_default();
     let mut dirs: Vec<_> = env::split_paths(&path).filter(|p| p.is_absolute()).collect();
     dirs.push(home.join(".local/bin"));

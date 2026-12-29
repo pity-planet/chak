@@ -189,6 +189,10 @@ pub fn back_to(before: isize) {
 pub fn give_back() {
     crate::windows::give_back();
 }
+/// The same for a panel that goes, unless a window of ours that is no panel is in front.
+pub fn give_back_from_panel() {
+    crate::windows::give_back_from_panel();
+}
 pub(crate) fn pump() {
     drain();
     std::thread::sleep(Duration::from_millis(12));

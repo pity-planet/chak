@@ -116,6 +116,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
             "os": a.platform.os_name(),
             "demo": a.demo,
             "perf": a.perf,
+            "tourStart": store.setting("tour.start")?,
             "paused": a.is_paused(),
             "storage": storage,
             "schemaVersion": store.schema_version()?,

@@ -67,6 +67,26 @@ fn say(app: &AppHandle, title: &str, text: &str, hold: f64) {
         Note { about: About::Phone, title, text, buttons: Vec::new(), hold: Some(hold), page: "today", open: None },
     );
 }
+pub fn watch_cable(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let a = app.state::<Arc<App>>();
+        loop {
+            if a.store().setting("tour.cable").ok().flatten().is_some() || keys().map_or(true, |k| k.is_some_and(|k| k.paired())) {
+                break;
+            }
+            if !a.is_paused() && !a.platform.is_locked() && !mirror::cable::phones().is_empty() {
+                if !view()["paired"].as_bool().unwrap_or(true) && !now().waits {
+                    if a.store().set_setting("tour.cable", "yes").is_ok() {
+                        say(&app, "???? ??????", "???? ???? ?? ???? ?????.", 6.);
+                    }
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_secs(12));
+        }
+    });
+}
 fn begin(app: &AppHandle) -> AppResult<()> {
     {
         let mut n = now();
@@ -185,7 +205,6 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         #[serde(rename_all = "lowercase")]
         enum Action {
             Apple,
-            Hevc,
             Receiver,
             Image,
             Installer,
@@ -196,7 +215,6 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         available(&h)?;
         let product = match action {
             Action::Apple => setup::Product::Apple,
-            Action::Hevc => setup::Product::Hevc,
             Action::Installer => setup::Product::Installer,
             Action::Features => setup::Product::Features,
             Action::Receiver => match setup::install_receiver() {

@@ -5,7 +5,7 @@
   let checks = $state.raw<PhoneSetup | null>(null);
   let busy = $state(false);
   let message = $state("");
-  let waiting = $state<"apple" | "hevc" | "receiver" | "installer" | null>(null);
+  let waiting = $state<"apple" | "receiver" | "installer" | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let deadline = 0;
   let disposed = false;
@@ -41,12 +41,9 @@
             checks = { ...state, apple: "running" };
           }
           message = "Apple 기기 앱을 확인했습니다. 케이블을 연결하고 페어링을 시작하세요.";
-        } else if ((target === "hevc" && state.video === "ready") || (target === "receiver" && state.receiver)) {
+        } else if (target === "receiver" && state.receiver) {
           stop();
-          message = target === "hevc" ? "HEVC 디코더를 확인했습니다. 페어링을 마쳤으면 아래에서 아이폰을 여세요." : "수신기를 찾았습니다. 아래에서 화면 받기를 켜세요.";
-        } else if (target === "hevc" && state.video === "failed") {
-          stop();
-          message = "영상 장치 초기화에 실패했습니다. 결제 전에 Windows 미디어 기능과 그래픽 드라이버를 확인하세요.";
+          message = "수신기를 찾았습니다. 아래에서 화면 받기를 켜세요.";
         } else if (Date.now() >= deadline) {
           stop();
           message = "설치를 확인하지 못했습니다. 설치가 취소됐거나 실패했으면 다시 시도하세요. 설치 중이면 끝난 뒤 다시 검사하세요.";
@@ -64,7 +61,7 @@
     }
   }
 
-  async function setup(action: "apple" | "hevc" | "receiver" | "installer" | "features" | "image" | "launch") {
+  async function setup(action: "apple" | "receiver" | "installer" | "features" | "image" | "launch") {
     if (busy || waiting) return;
     busy = true;
     message = action === "receiver" ? "WinGet 창에서 설치 조건을 확인하세요. 취소하려면 설치 창을 닫으세요."
@@ -137,7 +134,7 @@
       <span class="grow">아이폰 화면 재생
         <span class="note">{({
           ready: "아이폰 영상을 재생할 디코더가 준비됐습니다.",
-          missing: "이 PC에는 아이폰 화면(HEVC)을 재생할 부품이 없습니다. 다음 버전에서 무료로 지원할 예정입니다.",
+          missing: "아이폰 화면 재생 부품을 찾지 못했습니다. 선택 부품이 포함된 설치본이 필요합니다.",
           failed: "Windows 영상 기능이나 그래픽 장치를 초기화하지 못했습니다. Windows N이면 미디어 기능 팩을 확인하세요.",
           unknown: "디코더를 검사하지 못했습니다. 다시 검사하세요.",
         })[checks.video]}</span>

@@ -55,6 +55,7 @@ pub enum Order {
 }
 #[derive(Debug)]
 pub enum News {
+    Fading,
     /// Whether the phone has taken the mouse.
     There(bool),
     Model(String),

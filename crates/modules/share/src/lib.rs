@@ -33,6 +33,11 @@ pub struct Peer {
     /// Its mouse and keyboard may be used here.
     #[serde(default)]
     pub hands: bool,
+    /// Clockwise from the left, 1..4. Zero keeps manual control.
+    #[serde(default)]
+    pub side: u8,
+    #[serde(default)]
+    pub pressure: u8,
     /// Where it was seen last.
     #[serde(default)]
     pub place: Option<std::net::SocketAddr>,
@@ -42,6 +47,8 @@ pub struct Peer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Hand {
+    Pulse,
+    Enter { side: u8, along: u16 },
     /// The buttons that are down, how far it went in points, and the wheel, 120 for a notch.
     Mouse { b: u8, x: i32, y: i32, w: i32 },
     /// What is held, in the form of a USB keyboard: the eight that go with others, nothing, and six more.

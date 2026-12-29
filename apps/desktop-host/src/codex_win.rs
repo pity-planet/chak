@@ -215,6 +215,14 @@ fn exchange(mut input: ChildStdin, output: ChildStdout) -> Result<Limits, Failur
     }
 }
 
+pub fn login() -> ol_core::AppResult<()> {
+    let path = executable(Instant::now() + Duration::from_secs(5))
+        .map_err(|_| ol_core::AppError::internal("Codex 설치 위치를 확인하세요."))?;
+    Command::new(path).arg("login").creation_flags(0x10).spawn()
+        .map_err(|_| ol_core::AppError::internal("Codex 로그인 창을 열지 못했습니다."))?;
+    Ok(())
+}
+
 pub fn read() -> Result<Limits, Failure> {
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut command = Command::new(executable(deadline)?);
