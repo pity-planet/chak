@@ -56,7 +56,7 @@ pub struct Page {
 impl Page {
     /// Files come into this folder.
     pub fn new(what: What, only: IpAddr, into: PathBuf) -> std::io::Result<Self> {
-        let l = TcpListener::bind(("0.0.0.0", 0))?;
+        let l = TcpListener::bind((if cfg!(test) { "127.0.0.1" } else { "0.0.0.0" }, 0))?;
         let port = l.local_addr()?.port();
         // The address of this computer as the phone sees it. Nothing is sent for that.
         let s = std::net::UdpSocket::bind("0.0.0.0:0")?;

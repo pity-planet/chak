@@ -1,20 +1,22 @@
 <script lang="ts">
   /** An iPhone near this computer: its notices, as they come and as a list. Windows only; the Mac has this in the system. */
   import { onMount } from "svelte";
-  import { call, subscribe, type AppleDevice, type Iphone } from "../lib/api";
+  import { call, subscribe, type AppleDevice, type Iphone, type PadState } from "../lib/api";
   import State from "../lib/State.svelte";
   import Switch from "../lib/Switch.svelte";
   import Pix from "../look/Pix.svelte";
   import type { Act } from "./index";
   let { act }: { act: Act } = $props();
   let s = $state<Iphone | null>(null);
+  let pad = $state.raw<PadState | null>(null);
   /** All that are paired; asked for once, since it takes a moment. */
   let all = $state<AppleDevice[]>([]);
   onMount(() => {
     const load = () => void call("iphone.get", {}).then((v) => (s = v), () => {});
     load();
+    void call("pad.get", {}).then((v) => (pad = v), () => {});
     void call("iphone.devices", {}).then((l) => (all = l), () => {});
-    const stop = subscribe(({ type, payload }) => { if (type === "iphone.changed") s = payload as Iphone; }, load);
+    const stop = subscribe(({ type, payload }) => { if (type === "iphone.changed") s = payload as Iphone; else if (type === "pad.changed") pad = payload as PadState; }, load);
     return () => void stop.then((f) => f());
   });
   const set = (to: { on?: boolean; screen?: boolean; words?: boolean }) => act(async () => { s = await call("iphone.set", to); });
@@ -44,6 +46,14 @@
     <div class="row"><span class="grow">아이폰 열기<span class="note">{s.receiver ? "마우스를 아이폰 화면에 올리면 아이폰을, 밖으로 빼면 PC를 씁니다" : "Ctrl과 Alt를 함께 누르면 PC로 돌아옵니다"}</span></span><button class="btn strong" type="button" onclick={() => act(async () => { await call("iphone.open", {}); })}>열기</button></div>
     {#if s.receiver}<div class="row"><span class="grow">저절로 연결<span class="note">{s.reach ? "아이폰을 열면 Chak이 화면 미러링을 대신 누릅니다. 아이폰의 잠금이 풀려 있어야 합니다" : s.seen ? "아이폰이 5초쯤 스스로 움직이며 화면 미러링 단추를 찾습니다" : "처음 한 번은 아이폰에서 직접 연결하세요. 그다음 여기서 켤 수 있습니다"}</span></span><button class="btn" type="button" disabled={!s.seen || !s.hands} onclick={() => act(async () => { await call("iphone.learn", {}); })}>{s.reach ? "다시 찾기" : "켜기"}</button></div>{/if}
     <div class="row"><span class="grow">아이폰에서 할 일<span class="note">마우스를 쓰려면 설정 › 손쉬운 사용 › 터치 › AssistiveTouch를 켜세요. 키보드는 바로 됩니다</span></span></div>
+  </div>
+  <h2>아이패드</h2>
+  <div class="group">
+    <div class="row"><span class="grow">이 PC 화면을 아이패드에서 쓰기<span class="note" id="why-pad">{!pad?.on ? "아이패드에 앱을 설치하지 않아도 됩니다. 같은 Wi-Fi에 있어야 합니다" : pad.seen ? "손가락으로 누르고, 두 손가락으로 넘기고, 두 손가락으로 톡 치면 오른쪽 단추입니다" : "아이패드의 카메라로 아래 QR 코드를 비추고 나오는 링크를 여세요"}</span></span>
+      {#if pad?.on}<State tone={pad.seen ? "good" : "wait"} text={pad.seen ? "보는 중" : "기다리는 중"} />{/if}
+      <Switch checked={pad?.on ?? false} label="이 PC 화면을 아이패드에서 쓰기" describedby="why-pad" onchange={(on) => act(async () => { pad = on ? await call("pad.start", {}) : await call("pad.stop", {}); })} /></div>
+    {#if pad?.on && !pad.seen}<div class="row"><span class="grow">연결 주소<span class="note">{pad.address}</span></span><img src={`data:image/svg+xml;utf8,${encodeURIComponent(pad.svg)}`} alt="아이패드로 여는 QR 코드" width="180" height="180" /></div>{/if}
+    {#if pad?.on && pad.seen}<div class="row"><span class="grow">보낼 화면<span class="note">모니터가 여러 개면 다음 화면으로 바꿉니다</span></span><button class="btn" type="button" onclick={() => act(async () => { await call("pad.next", {}); })}>다음 화면</button></div>{/if}
   </div>
   {#if s.on && s.status === "on"}
     <h2>알림</h2>

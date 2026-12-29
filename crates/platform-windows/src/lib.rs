@@ -93,6 +93,8 @@ pub mod over;
 #[cfg(windows)]
 pub mod overlay;
 #[cfg(windows)]
+pub mod pad;
+#[cfg(windows)]
 pub mod panel;
 #[cfg(windows)]
 mod papers;

@@ -1,0 +1,19 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><title>.wildchak</title><style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+img{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+p{position:fixed;inset:0;margin:0;display:grid;place-content:center;color:#f3f3f3;font:600 19px -apple-system,sans-serif}p[hidden]{display:none}</style></head><body><p id="p">연결하는 중</p><img id="v" alt=""><script>
+const here=location.pathname,v=document.getElementById("v"),p=document.getElementById("p");let turn=0;
+const open=()=>{v.src=here+"/see?"+ ++turn};
+v.onload=()=>{p.hidden=true};v.onerror=()=>{p.hidden=false;p.textContent="PC의 화면이 끊겼습니다. 다시 연결합니다";setTimeout(open,1500)};open();
+document.addEventListener("visibilitychange",()=>{if(document.hidden)v.removeAttribute("src");else open()});
+/* Only the latest place counts; presses are never left out. */
+let busy=false,queue=[];
+const send=async()=>{if(busy)return;busy=true;while(queue.length){const b=queue.join("\n");queue=[];try{await fetch(here+"/do",{method:"POST",body:b})}catch{}}busy=false};
+const tell=(w,merge)=>{if(merge&&queue.length&&queue.at(-1)[0]===w[0])queue.pop();queue.push(w);send()};
+const at=e=>{const W=innerWidth,H=innerHeight,k=Math.min(W/v.naturalWidth,H/v.naturalHeight),w=v.naturalWidth*k,h=v.naturalHeight*k;return[((e.clientX-(W-w)/2)/w).toFixed(5),((e.clientY-(H-h)/2)/h).toFixed(5)]};
+const on=new Map;let two=null,down=false;
+addEventListener("pointerdown",e=>{e.preventDefault();on.set(e.pointerId,e);if(on.size===2){if(down){tell("u "+at(e).join(" "));down=false}two={y:e.clientY,moved:false,at:at(e)}}else if(on.size===1){const a=at(e);tell("m "+a.join(" "));tell("d "+a.join(" "));down=true}});
+addEventListener("pointermove",e=>{if(!on.has(e.pointerId)){if(e.pointerType!=="touch")tell("m "+at(e).join(" "),true);return}if(two){const o=on.get(e.pointerId),dy=e.clientY-o.clientY;if(Math.abs(dy)>3){two.moved=true;tell("w "+Math.round(dy*3));on.set(e.pointerId,e)}}else tell("m "+at(e).join(" "),true)});
+const up=e=>{if(!on.delete(e.pointerId))return;if(two){if(!on.size){if(!two.moved)tell("r "+two.at.join(" "));two=null}}else if(down){tell("u "+at(e).join(" "));down=false}};
+addEventListener("pointerup",up);addEventListener("pointercancel",up);addEventListener("contextmenu",e=>e.preventDefault());
+</script></body></html>

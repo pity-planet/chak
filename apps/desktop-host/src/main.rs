@@ -58,6 +58,9 @@ mod over;
 #[cfg(windows)]
 #[path = "over_win.rs"]
 mod over;
+#[cfg(windows)]
+#[path = "pad_win.rs"]
+mod pad;
 mod pager;
 mod perf;
 #[cfg(target_os = "macos")]

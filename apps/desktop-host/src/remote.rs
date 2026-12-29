@@ -431,7 +431,7 @@ impl Home for Remote {
     }
 }
 
-fn qr(text: &str) -> AppResult<String> {
+pub(crate) fn qr(text: &str) -> AppResult<String> {
     use qrcode::render::svg::Color;
     let code = qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::M)
         .map_err(|_| AppError::internal("QR 코드를 만들지 못했습니다."))?;
