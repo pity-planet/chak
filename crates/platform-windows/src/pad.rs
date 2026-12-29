@@ -277,6 +277,8 @@ enum Deed {
     Up(f64, f64),
     Right(f64, f64),
     Wheel(i32),
+    /// Where the key is, and whether it goes down.
+    Key(u16, bool, bool),
 }
 fn deed(l: &str) -> Option<Deed> {
     let w: Vec<&str> = l.split(' ').collect();
@@ -286,7 +288,69 @@ fn deed(l: &str) -> Option<Deed> {
         "d" => Deed::Down(n(1)?, n(2)?),
         "u" => Deed::Up(n(1)?, n(2)?),
         "r" => Deed::Right(n(1)?, n(2)?),
+        "k" => {
+            let (scan, more) = place(w.get(1)?)?;
+            Deed::Key(scan, more, *w.get(2)? == "1")
+        }
         "w" => Deed::Wheel(w.get(1)?.parse::<i32>().ok()?.clamp(-1200, 1200)),
+        _ => return None,
+    })
+}
+/// Where the key of that name is on a keyboard, and whether it belongs to those that were added later. Letters come by their
+/// place as well, so the language set here decides what they write.
+fn place(code: &str) -> Option<(u16, bool)> {
+    let row = |keys: &str, first: u16, c: &str| keys.find(c).map(|i| (first + i as u16, false));
+    if let Some(c) = code.strip_prefix("Key").filter(|c| c.len() == 1) {
+        return row("QWERTYUIOP", 0x10, c).or_else(|| row("ASDFGHJKL", 0x1E, c)).or_else(|| row("ZXCVBNM", 0x2C, c));
+    }
+    if let Some(c) = code.strip_prefix("Digit").filter(|c| c.len() == 1) {
+        return row("1234567890", 0x02, c);
+    }
+    if let Some(n) = code.strip_prefix('F').and_then(|n| n.parse::<u16>().ok()) {
+        return match n {
+            1..=10 => Some((0x3A + n, false)),
+            11 | 12 => Some((0x4C + n, false)),
+            _ => None,
+        };
+    }
+    Some(match code {
+        "Escape" => (0x01, false),
+        "Minus" => (0x0C, false),
+        "Equal" => (0x0D, false),
+        "Backspace" => (0x0E, false),
+        "Tab" => (0x0F, false),
+        "BracketLeft" => (0x1A, false),
+        "BracketRight" => (0x1B, false),
+        "Enter" => (0x1C, false),
+        "ControlLeft" => (0x1D, false),
+        "Semicolon" => (0x27, false),
+        "Quote" => (0x28, false),
+        "Backquote" => (0x29, false),
+        "ShiftLeft" => (0x2A, false),
+        "Backslash" => (0x2B, false),
+        "Comma" => (0x33, false),
+        "Period" => (0x34, false),
+        "Slash" => (0x35, false),
+        "ShiftRight" => (0x36, false),
+        "AltLeft" => (0x38, false),
+        "Space" => (0x39, false),
+        // On a Mac it changes the language; here the key beside the space bar does that.
+        "CapsLock" | "Lang1" => (0x38, true),
+        "NumpadEnter" => (0x1C, true),
+        "ControlRight" => (0x1D, true),
+        "AltRight" => (0x38, true),
+        "Home" => (0x47, true),
+        "ArrowUp" => (0x48, true),
+        "PageUp" => (0x49, true),
+        "ArrowLeft" => (0x4B, true),
+        "ArrowRight" => (0x4D, true),
+        "End" => (0x4F, true),
+        "ArrowDown" => (0x50, true),
+        "PageDown" => (0x51, true),
+        "Insert" => (0x52, true),
+        "Delete" => (0x53, true),
+        "MetaLeft" => (0x5B, true),
+        "MetaRight" => (0x5C, true),
         _ => return None,
     })
 }
@@ -317,6 +381,17 @@ fn act(d: &Deed, s: &Rect) {
         Deed::Up(x, y) => vec![one(MOUSEEVENTF_LEFTUP, Some((x, y)), 0)],
         Deed::Right(x, y) => vec![one(MOUSEEVENTF_RIGHTDOWN, Some((x, y)), 0), one(MOUSEEVENTF_RIGHTUP, None, 0)],
         Deed::Wheel(n) => vec![one(MOUSEEVENTF_WHEEL, None, n)],
+        Deed::Key(scan, more, down) => {
+            let mut how = KEYEVENTF_SCANCODE;
+            if more {
+                how |= KEYEVENTF_EXTENDEDKEY;
+            }
+            if !down {
+                how |= KEYEVENTF_KEYUP;
+            }
+            let ki = KEYBDINPUT { wScan: scan, dwFlags: how, ..Default::default() };
+            vec![INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } }]
+        }
     };
     // SAFETY: structures of the size that is told.
     unsafe { SendInput(&all, size_of::<INPUT>() as i32) };
@@ -332,6 +407,10 @@ mod tests {
         assert_eq!(deed("w -30000"), Some(Deed::Wheel(-1200)));
         assert_eq!(deed("d nan 0"), None);
         assert_eq!(deed("x 1 1"), None);
+        assert_eq!(deed("k KeyC 1"), Some(Deed::Key(0x2E, false, true)));
+        assert_eq!(deed("k F12 0"), Some(Deed::Key(0x58, false, false)));
+        assert_eq!(deed("k ArrowUp 1"), Some(Deed::Key(0x48, true, true)));
+        assert_eq!(deed("k Power 1"), None);
     }
     #[test]
     fn a_picture_is_packed_small() {

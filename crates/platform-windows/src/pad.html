@@ -12,8 +12,16 @@ const send=async()=>{if(busy)return;busy=true;while(queue.length){const b=queue.
 const tell=(w,merge)=>{if(merge&&queue.length&&queue.at(-1)[0]===w[0])queue.pop();queue.push(w);send()};
 const at=e=>{const W=innerWidth,H=innerHeight,k=Math.min(W/v.naturalWidth,H/v.naturalHeight),w=v.naturalWidth*k,h=v.naturalHeight*k;return[((e.clientX-(W-w)/2)/w).toFixed(5),((e.clientY-(H-h)/2)/h).toFixed(5)]};
 const on=new Map;let two=null,down=false;
-addEventListener("pointerdown",e=>{e.preventDefault();on.set(e.pointerId,e);if(on.size===2){if(down){tell("u "+at(e).join(" "));down=false}two={y:e.clientY,moved:false,at:at(e)}}else if(on.size===1){const a=at(e);tell("m "+a.join(" "));tell("d "+a.join(" "));down=true}});
+addEventListener("pointerdown",e=>{e.preventDefault();if(e.pointerType==="mouse"&&e.button===2){tell("r "+at(e).join(" "));return}on.set(e.pointerId,e);if(on.size===2){if(down){tell("u "+at(e).join(" "));down=false}two={y:e.clientY,moved:false,at:at(e)}}else if(on.size===1){const a=at(e);tell("m "+a.join(" "));tell("d "+a.join(" "));down=true}});
 addEventListener("pointermove",e=>{if(!on.has(e.pointerId)){if(e.pointerType!=="touch")tell("m "+at(e).join(" "),true);return}if(two){const o=on.get(e.pointerId),dy=e.clientY-o.clientY;if(Math.abs(dy)>3){two.moved=true;tell("w "+Math.round(dy*3));on.set(e.pointerId,e)}}else tell("m "+at(e).join(" "),true)});
 const up=e=>{if(!on.delete(e.pointerId))return;if(two){if(!on.size){if(!two.moved)tell("r "+two.at.join(" "));two=null}}else if(down){tell("u "+at(e).join(" "));down=false}};
 addEventListener("pointerup",up);addEventListener("pointercancel",up);addEventListener("contextmenu",e=>e.preventDefault());
+/* A computer has a mouse with buttons and a wheel, and keys. The command key of a Mac is Control here. */
+addEventListener("wheel",e=>{e.preventDefault();tell("w "+Math.round(-e.deltaY*(e.deltaMode?40:1.2)))},{passive:false});
+const mac=/Mac|iPad|iPhone/.test(navigator.platform||navigator.userAgent),held=new Set;
+const key=(e,d)=>{if(!e.code||e.isComposing)return;e.preventDefault();const c=mac&&e.code.startsWith("Meta")?"ControlLeft":e.code;if(d&&e.repeat&&c==="ControlLeft")return;
+/* A Mac does not tell when a key goes up while its command key is held. */
+if(!d&&c==="ControlLeft"&&mac)for(const k of held)if(k!==c)tell("k "+k+" 0");d?held.add(c):held.delete(c);tell("k "+c+" "+(d?1:0))};
+addEventListener("keydown",e=>key(e,true));addEventListener("keyup",e=>key(e,false));
+addEventListener("blur",()=>{for(const k of held)tell("k "+k+" 0");held.clear()});
 </script></body></html>
