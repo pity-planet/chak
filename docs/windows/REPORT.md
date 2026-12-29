@@ -1,5 +1,7 @@
 # Windows 실행 보고
 
+맥에서 이어 받는다면 [MAC.md](MAC.md)부터 읽으세요.
+
 - 환경: Windows 11 Pro for Workstations(빌드 26200) x64, 8스레드, 메모리 32GB, 화면 한 대(2880×1800, 배율 200%, 작업 표시줄 자동 숨김)
 - 도구: Rust 1.100.1, Node.js 26.12.1, Visual Studio Build Tools 2022, WebView2 159
 - 시작한 코드: `main`의 0.6.0

@@ -1,5 +1,7 @@
 # IMPLEMENTATION_STATUS
 
+> 맥에서 이어서 개발한다면 먼저 [docs/windows/MAC.md](docs/windows/MAC.md)를 읽으세요. 윈도우에서 바뀐 공통 코드와 맥에서 할 일이 있습니다.
+
 2026-12-25 정적 검토. 날짜는 기존 Mac 관련 시험·보고일이며 이번에 다시 실행하지 않았다. 시험 경로는 관련 범위만 가리킨다. Windows는 전 항목 실측 없음(17단계 타입 검사만), 휴대폰 화면 시험은 Mac 창에서 진행했다.
 
 상태: TODO, IN_PROGRESS, IMPLEMENTED_UNVERIFIED, PASS, BLOCKED, UNSUPPORTED, N/A. PASS는 그 플랫폼 실제 기기에서 확인한 경우만 쓴다.

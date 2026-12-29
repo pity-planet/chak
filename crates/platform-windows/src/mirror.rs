@@ -11,6 +11,8 @@ mod glass;
 mod hands;
 pub mod kind;
 mod receiver;
+/// For the cable, which is not joined to the app yet.
+#[cfg(test)]
 mod screen;
 pub mod valeria;
 
