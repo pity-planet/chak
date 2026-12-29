@@ -219,6 +219,7 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
     {
         taskbar::refresh(&state);
         let _ = bar::refresh(handle);
+        edges::know(handle);
         let _ = edges::refresh_keys(&state);
     }
     if state.is_enabled(ModuleId::Window) {
@@ -496,6 +497,7 @@ fn main() {
                     gestures::stop();
                     ol_platform_windows::veil::stop();
                     ol_platform_windows::mirror::stop();
+                    edges::leave_row(&handle.state::<Arc<App>>());
                 }
                 #[cfg(windows)]
                 shot::clear(handle);

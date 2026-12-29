@@ -38,6 +38,7 @@
 | `settings/Iphone.svelte`, `Taskbar.svelte`, `look/Frame.svelte` | 윈도우에만 있는 화면과 창 단추입니다. | 설정 목록과 검색에 "아이폰"과 "작업 표시줄"이 없는지 |
 | `Palette.svelte` | 검색에 아이폰 연결과 알림이 나오고, 보기 방식에 "아이폰"이 생겼습니다. 윈도우에서만 나옵니다. | 보기 방식이 전처럼 넷인지, 검색에 아이폰이 나오지 않는지 |
 | `hotkeys.rs`, `deeds.ts`, `api.ts`, `commands.rs` | 새 명령의 이름과 형식입니다. | 단축키 목록 |
+| `Hotkeys.svelte`, `Dial.svelte` | "기능 키를 바로 받기"와 "Alt + 음량 키" 안내가 윈도우에서만 나옵니다. | 두 설정 화면이 전과 같은지 |
 | `ambient_commands.rs` | 배경 화면 창에 그림자와 크기 조절을 끕니다. | 음악 배경화면 |
 | `crates/modules/remote/src/host.rs` | 데모는 이 컴퓨터 안에서만 통신합니다(`start_for`). | 휴대폰 리모컨 연결 |
 | `capabilities/main.json` | 윈도우 화면 이름이 늘었습니다. | 없음 |
@@ -45,7 +46,7 @@
 
 ## 4. 맥에 옮길 만한 것
 
-- **키를 누르고 있을 때 밝기가 부드럽게 이어지기.** 윈도우는 `brightness.rs`의 `onward`입니다. 맥의 키 반응과 비교해 필요하면 옮깁니다.
+- **밝기가 1~2%씩 이어서 움직이기.** 윈도우는 `brightness.rs`의 `aim`과 `glide`입니다. 맥의 키 반응과 비교해 필요하면 옮깁니다.
 - **위쪽 가운데를 밀면 바로 검색 입력.** 전에 "음악·타이머"가 저장된 사람은 값이 그대로여서 검색이 나오지 않습니다. 윈도우는 `bar_win.rs`에서 한 번만 옮깁니다. 맥의 `bar.rs`에는 넣지 않았으니 사용자에게 물어봅니다.
 - 화면이 있는 제안은 [improvements](improvements/README.md)에 있습니다.
 

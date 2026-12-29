@@ -2,6 +2,7 @@
 //! app, which does what they say. Every other key passes untouched and unread. The keys for the brightness never reach
 //! Windows as keys on most computers, so those stay with the system.
 
+use crate::frow::Does;
 use ol_core::{AppError, AppResult};
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -39,6 +40,44 @@ pub fn pass_on(key: Key) {
     };
     tap(vk);
 }
+/// A key without the Windows key that is held with it, and without the Start menu that would open for that.
+fn plain(vk: VIRTUAL_KEY) {
+    let one = |k: VIRTUAL_KEY, up: bool| {
+        let mut how = if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) };
+        if k == VK_LWIN || k == VK_RWIN {
+            how |= KEYEVENTF_EXTENDEDKEY;
+        }
+        // SAFETY: only looks up a number. Some programs read that of the place of the key.
+        let scan = unsafe { MapVirtualKeyW(u32::from(k.0), MAPVK_VK_TO_VSC) } as u16;
+        let ki = KEYBDINPUT { wVk: k, wScan: scan, dwFlags: how, dwExtraInfo: PASS, ..Default::default() };
+        INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } }
+    };
+    let none = VIRTUAL_KEY(0xE8);
+    let mut all = vec![one(none, false), one(none, true)];
+    all.extend([VK_LWIN, VK_RWIN].into_iter().filter(|k| crate::desktop::down(*k)).map(|k| one(k, true)));
+    all.extend([one(vk, false), one(vk, true)]);
+    // SAFETY: whole structures of the size that is told.
+    unsafe { SendInput(&all, size_of::<INPUT>() as i32) };
+}
+/// The choice of the screens, as Windows and P open it.
+pub fn screens() {
+    let one = |k: VIRTUAL_KEY, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: k,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                dwExtraInfo: PASS,
+                ..Default::default()
+            },
+        },
+    };
+    let p = VIRTUAL_KEY(0x50);
+    // SAFETY: as above.
+    unsafe {
+        SendInput(&[one(VK_LWIN, false), one(p, false), one(p, true), one(VK_LWIN, true)], size_of::<INPUT>() as i32)
+    };
+}
 fn tap(vk: VIRTUAL_KEY) {
     let one = |up| INPUT {
         r#type: INPUT_KEYBOARD,
@@ -56,6 +95,8 @@ struct State {
     tell: Listener,
     /// Ours since it went down, so that its end is not left to the system alone.
     down: Option<u32>,
+    /// The same for a key of the upper row.
+    row: Option<u32>,
 }
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
@@ -76,8 +117,53 @@ extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
     // SAFETY: valid for the length of the call, as the system promises for this hook.
     let e = unsafe { *(l.0 as *const KBDLLHOOKSTRUCT) };
-    let Some(key) = key_of(e.vkCode).filter(|_| e.dwExtraInfo != PASS) else { return pass() };
+    if e.dwExtraInfo == PASS {
+        return pass();
+    }
     let up = e.flags.0 & LLKHF_UP.0 != 0;
+    let row = crate::frow::of(e.vkCode);
+    if let Some(does) = row {
+        let held = |all: &[VIRTUAL_KEY]| all.iter().any(|k| crate::desktop::down(*k));
+        let ours = STATE.with_borrow_mut(|s| {
+            let Some(s) = s.as_mut() else { return false };
+            // Its end belongs to whoever had its beginning.
+            if up {
+                return s.row.take_if(|d| *d == e.vkCode).is_some();
+            }
+            if held(&[VK_CONTROL, VK_MENU, VK_SHIFT]) {
+                return false;
+            }
+            let again = s.row == Some(e.vkCode);
+            s.row = Some(e.vkCode);
+            if held(&[VK_LWIN, VK_RWIN]) {
+                // With the Windows key it is the plain key itself.
+                let vk = VIRTUAL_KEY(e.vkCode as u16);
+                crate::later::run(move || plain(vk));
+                return true;
+            }
+            let key = match does {
+                Does::Mute => Key::Mute,
+                Does::Softer => Key::VolumeDown,
+                Does::Louder => Key::VolumeUp,
+                Does::Darker => Key::BrightnessDown,
+                Does::Lighter => Key::BrightnessUp,
+                _ => {
+                    if !again {
+                        crate::frow::tell(does);
+                    }
+                    return true;
+                }
+            };
+            if !(s.wants)(key) {
+                pass_on(key);
+            } else if !(again && key == Key::Mute) {
+                (s.tell)(Press { key, fine: false });
+            }
+            true
+        });
+        return if ours { LRESULT(1) } else { pass() };
+    }
+    let Some(key) = key_of(e.vkCode) else { return pass() };
     // With Alt alone they are for the light. The keys of the computer for it only reach Windows, which is slow with them.
     let held = crate::desktop::down;
     let key = match key {
@@ -128,7 +214,7 @@ pub fn watch(wants: Wants, tell: Listener) -> AppResult<()> {
     let (ready, started) = std::sync::mpsc::channel();
     let thread = std::thread::spawn(move || {
         crate::level::urgent();
-        STATE.set(Some(State { wants, tell, down: None }));
+        STATE.set(Some(State { wants, tell, down: None, row: None }));
         // SAFETY: a static function; the hook lives as long as the loop of this thread and is taken away after it.
         unsafe {
             let module = GetModuleHandleW(None).unwrap_or_default();

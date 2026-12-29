@@ -6,6 +6,7 @@ use crate::app::App;
 use crate::commands::{read, write, NoArgs};
 use ol_core::window::{Edge, Rect};
 use ol_core::{parse_args, AppResult, Router};
+use ol_platform_windows::frow::{self, Does};
 use ol_platform_windows::push::{Place, Said, Zone};
 use ol_platform_windows::{copilot, overlay};
 use serde::Deserialize;
@@ -21,6 +22,72 @@ const LONG: f64 = 180.0;
 const DEEP: f64 = 44.0;
 const COPILOT: &str = "copilot_alt";
 const CAPS: &str = "caps_hangul";
+/// What each key of the upper row does, and whether the lock was turned on by this app and is to be turned back.
+const ROW: &str = "key_row";
+const LOCKED: &str = "key_row_locked";
+
+#[derive(Debug, Clone, serde::Serialize, Deserialize)]
+#[serde(default)]
+struct Row {
+    on: bool,
+    keys: Vec<String>,
+}
+impl Default for Row {
+    fn default() -> Self {
+        let keys = frow::printed().unwrap_or([Does::Itself; 12]).map(|d| d.name().to_owned()).into();
+        Self { on: false, keys }
+    }
+}
+fn row(app: &App) -> Row {
+    app.store().setting(ROW).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+/// The row as it is wanted, and the lock with it. What this app has turned on it turns off again, also after an end that
+/// came too soon for that.
+fn refresh_row(app: &App) {
+    let r = row(app);
+    let on = r.on && !app.is_paused() && !app.demo;
+    let mut keys = [Does::Itself; 12];
+    for (to, name) in keys.iter_mut().zip(&r.keys) {
+        *to = Does::named(name).unwrap_or(Does::Itself);
+    }
+    frow::set(on.then_some(keys), on.then(|| Arc::new(did) as Arc<dyn Fn(Does) + Send + Sync>));
+    if app.demo {
+        return;
+    }
+    let ours = wants(app, LOCKED);
+    if on && frow::lock() == Some(false) && frow::set_lock(true) {
+        let _ = app.store().set_setting(LOCKED, "1");
+    } else if !on && ours && frow::set_lock(false) {
+        let _ = app.store().set_setting(LOCKED, "0");
+    }
+}
+static HANDLE: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+/// For what a key of the row shows.
+pub fn know(app: &AppHandle) {
+    let _ = HANDLE.set(app.clone());
+}
+fn did(d: Does) {
+    match d {
+        Does::Mic => {
+            if let (Ok(silent), Some(app)) =
+                (ol_platform_windows::actions::mic(|_| Ok(None), |_, _| Ok(())), HANDLE.get())
+            {
+                crate::media_keys::sign(app, if silent { "close" } else { "mic" }, None);
+            }
+        }
+        Does::Screens => ol_platform_windows::keys_media::screens(),
+        Does::Play => {
+            let _ = ol_platform_windows::actions::media(false);
+        }
+        _ => {}
+    }
+}
+/// When the app ends.
+pub fn leave_row(app: &App) {
+    if wants(app, LOCKED) && frow::set_lock(false) {
+        let _ = app.store().set_setting(LOCKED, "0");
+    }
+}
 
 static TURN: AtomicU64 = AtomicU64::new(0);
 static NOW: Mutex<Value> = Mutex::new(Value::Null);
@@ -94,6 +161,7 @@ pub fn show(app: &AppHandle, z: &Zone, said: Said) {
 
 /// Both keys have their new meaning while their switch is on and the app is not paused.
 pub fn refresh_keys(app: &App) -> AppResult<()> {
+    refresh_row(app);
     let on = !app.is_paused();
     copilot::set(on && wants(app, COPILOT), on && wants(app, CAPS))
 }
@@ -101,7 +169,7 @@ fn wants(app: &App, key: &str) -> bool {
     app.store().setting(key).ok().flatten().as_deref() == Some("1")
 }
 fn keys(app: &App) -> Value {
-    json!({ "alt": wants(app, COPILOT), "hangul": wants(app, CAPS) })
+    json!({ "alt": wants(app, COPILOT), "hangul": wants(app, CAPS), "row": row(app), "lock": frow::lock() })
 }
 pub fn register(r: &mut Router, app: &Arc<App>) {
     r.register(read("edge.nub"), |_, args| {
@@ -120,12 +188,19 @@ pub fn register(r: &mut Router, app: &Arc<App>) {
         struct Args {
             alt: Option<bool>,
             hangul: Option<bool>,
+            row: Option<Row>,
         }
         let args = parse_args::<Args>(args)?;
         for (key, on) in [(COPILOT, args.alt), (CAPS, args.hangul)] {
             if let Some(on) = on {
                 a.store().set_setting(key, if on { "1" } else { "0" })?;
             }
+        }
+        if let Some(r) = args.row {
+            if r.keys.len() != 12 || r.keys.iter().any(|k| Does::named(k).is_none()) {
+                return Err(ol_core::AppError::invalid("없는 기능입니다."));
+            }
+            a.store().set_setting(ROW, &json!(r).to_string())?;
         }
         refresh_keys(&a)?;
         Ok(keys(&a))

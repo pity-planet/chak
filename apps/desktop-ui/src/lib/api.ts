@@ -80,7 +80,8 @@ export interface Module {
   enabled: boolean;
 }
 /** Keys of a Windows keyboard with another meaning: the Copilot key as Alt, Caps Lock between Hangul and Latin. */
-export interface SpecialKeys { alt: boolean; hangul: boolean }
+/** `lock`: whether the upper row sends plain keys; null where that cannot be asked. */
+export interface SpecialKeys { alt: boolean; hangul: boolean; row: { on: boolean; keys: string[] }; lock: boolean | null }
 export interface Hotkey {
   action: string;
   label: string;
