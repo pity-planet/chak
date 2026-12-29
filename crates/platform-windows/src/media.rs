@@ -114,6 +114,20 @@ fn info(f: &StorageFile) -> Result<AvInfo> {
     Ok(AvInfo { seconds, has_audio: profile.Audio().is_ok(), video })
 }
 
+/// The lines of a picture with four bytes for each point, blue first, and where each begins and has its middle.
+pub(crate) fn lines(bgra: &[u8], w: i32, h: i32) -> windows::core::Result<Vec<(String, f64, f64)>> {
+    let engine = OcrEngine::TryCreateFromUserProfileLanguages()?;
+    let writer = DataWriter::new()?;
+    writer.WriteBytes(bgra)?;
+    let bitmap = SoftwareBitmap::CreateCopyFromBuffer(&writer.DetachBuffer()?, BitmapPixelFormat::Bgra8, w, h)?;
+    let mut out = Vec::new();
+    for l in engine.RecognizeAsync(&bitmap)?.join()?.Lines()? {
+        let first = l.Words()?.GetAt(0)?.BoundingRect()?;
+        let text = l.Text()?.to_string_lossy().replace(' ', "");
+        out.push((text, f64::from(first.X), f64::from(first.Y + first.Height / 2.0)));
+    }
+    Ok(out)
+}
 /// The reader of the system, in the languages the person has set. It knows no pictures beyond a certain size.
 fn letters(picture: &Bitmap) -> Result<String> {
     let engine = OcrEngine::TryCreateFromUserProfileLanguages()

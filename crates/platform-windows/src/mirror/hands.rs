@@ -26,6 +26,9 @@ pub enum Do {
     /// Its screen is here, in this window of the receiver, or is gone. A phone with a keyboard hides its own, so it only
     /// has this one meanwhile.
     On(Option<isize>),
+    /// To find the way to the mirroring on this phone, while it can be seen; and to go that way.
+    Learn,
+    Reach(Reach),
 }
 pub enum News {
     /// Whether the phone has taken the mouse.
@@ -33,6 +36,71 @@ pub enum News {
     Model(String),
     /// How far its pointer goes, for how far that of others does. Everybody can set that at the phone.
     Pace(f64),
+    /// Where the button for the mirroring is and how high our name stands in its list; nothing where it was not found.
+    Learnt(Option<Reach>),
+}
+/// The way to the mirroring on one phone, in its points: the button in the control centre, and the line with our name.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reach {
+    pub button: (f64, f64),
+    pub row: f64,
+}
+/// Presses for the person what begins the mirroring. Siri and the shortcuts have no word for it.
+struct Walk<'a> {
+    hid: &'a Line,
+    way: &'a mut Way,
+}
+impl Walk<'_> {
+    fn go(&mut self, to: (f64, f64), buttons: u8) {
+        let mut rested = true;
+        loop {
+            let known = self.way.known();
+            let Some((dx, dy)) = self.way.next(to, rested) else { break };
+            rested = !known;
+            self.hid.mouse(buttons, dx, dy, 0);
+            std::thread::sleep(if known { BEAT } else { ARRIVE });
+        }
+    }
+    fn press(&mut self, at: (f64, f64)) {
+        self.go(at, 0);
+        std::thread::sleep(Duration::from_millis(260));
+        self.hid.mouse(1, 0, 0, 0);
+        std::thread::sleep(Duration::from_millis(70));
+        self.hid.mouse(0, 0, 0, 0);
+    }
+    fn key(&self, media: u16) {
+        self.hid.say(&Say::Media(media));
+        std::thread::sleep(Duration::from_millis(80));
+        self.hid.say(&Say::Media(0));
+    }
+    /// From the home screen into the list of the mirroring.
+    fn list(&mut self, button: (f64, f64)) {
+        let (w, h) = self.way.screen;
+        self.key(HOME);
+        std::thread::sleep(Duration::from_millis(900));
+        self.way.lose();
+        self.go((w - 18.0, 17.0), 0);
+        std::thread::sleep(Duration::from_millis(200));
+        self.hid.mouse(1, 0, 0, 0);
+        std::thread::sleep(Duration::from_millis(60));
+        self.go((w - 18.0, h * 0.5), 1);
+        self.hid.mouse(0, 0, 0, 0);
+        std::thread::sleep(Duration::from_millis(1100));
+        self.way.lose();
+        self.press(button);
+        std::thread::sleep(Duration::from_millis(1400));
+    }
+}
+const HOME: u16 = 0x0223;
+/// Where the button stands as long as nobody has moved it, as shares of the screen.
+const BUTTON: (f64, f64) = (0.385, 0.406);
+/// Our name in the picture: how high it stands, in points of the phone.
+fn our_line(video: isize, screen: (f64, f64)) -> Option<f64> {
+    let l = super::look(windows::Win32::Foundation::HWND(video as _))?;
+    let r = super::glass::part(f64::from(l.wide), f64::from(l.tall), screen.0 / screen.1);
+    let k = f64::from(r.right - r.left) / screen.0;
+    let all = crate::media::lines(&l.px, l.wide, l.tall).ok()?;
+    all.into_iter().find(|t| t.0.to_lowercase().contains("wildchak")).map(|t| (t.2 - f64::from(r.top)) / k)
 }
 /// How often the phone is told of a movement.
 const BEAT: Duration = Duration::from_millis(8);
@@ -74,27 +142,40 @@ pub struct Way {
     pub pace: f64,
     /// Where it was known to be last.
     sure: Option<(f64, f64)>,
+    /// How far the last long ways went for how far they were to go.
+    shares: [f64; 3],
 }
 impl Way {
     pub fn new(screen: (f64, f64), pace: f64) -> Self {
-        Self { at: None, screen, pace: if pace.is_finite() { pace.clamp(0.3, 4.0) } else { 1.0 }, sure: None }
+        Self {
+            at: None,
+            screen,
+            pace: if pace.is_finite() { pace.clamp(0.3, 4.0) } else { 1.0 },
+            sure: None,
+            shares: [0.0; 3],
+        }
     }
-    /// It has been seen there. What it went too far or too short on a long way is learnt, a part of it each time.
-    /// Says whether that has changed much.
+    /// It has been seen there. Three long ways in a row that were too far or too short by the same share are no chance:
+    /// that is how this phone is set. Says whether that has changed.
     fn seen(&mut self, real: (f64, f64)) -> bool {
-        let was = self.pace;
+        let mut learnt = false;
         if let (Some(from), Some(at)) = (self.sure, self.at) {
             let far = |p: (f64, f64)| (p.0 - from.0).hypot(p.1 - from.1);
-            let ratio = far(real) / far(at).max(1.0);
             // At an edge it stops, whatever it was told.
-            let free = self.within((real.0 + 9.0, real.1 + 9.0)) == (real.0 + 9.0, real.1 + 9.0)
-                && self.within((real.0 - 9.0, real.1 - 9.0)) == (real.0 - 9.0, real.1 - 9.0);
-            if far(at) > 110.0 && free && (0.3..3.0).contains(&ratio) {
-                self.pace = (self.pace * (1.0 + 0.4 * (ratio - 1.0))).clamp(0.3, 4.0);
+            let free = |v: f64, most: f64| (30.0..most - 30.0).contains(&v);
+            if far(at) > 110.0 && free(real.0, self.screen.0) && free(real.1, self.screen.1) {
+                self.shares.rotate_left(1);
+                self.shares[2] = far(real) / far(at);
+                let mean = self.shares.iter().sum::<f64>() / 3.0;
+                if self.shares.iter().all(|s| (s / mean - 1.0).abs() < 0.05) && (mean - 1.0).abs() > 0.04 {
+                    self.pace = (self.pace * mean).clamp(0.3, 4.0);
+                    self.shares = [0.0; 3];
+                    learnt = true;
+                }
             }
         }
         (self.at, self.sure) = (Some(real), Some(real));
-        (self.pace - was).abs() > 0.01
+        learnt
     }
     /// It is not known any more.
     pub fn lose(&mut self) {
@@ -145,8 +226,6 @@ struct Eye {
     /// As it was at the last rest, and where the pointer was then.
     before: Option<super::Look>,
     was: Option<(f64, f64)>,
-    /// How often it was found. Until it is known how far it goes, it is looked for everywhere.
-    found: u32,
 }
 /// The picture is a moment behind.
 const LOOK: Duration = Duration::from_millis(230);
@@ -160,14 +239,14 @@ impl Eye {
         let at = |p: (f64, f64)| (f64::from(r.left) + p.0 * k, f64::from(r.top) + p.1 * k);
         let found = old.and_then(|old| {
             let (x, y) = at(near);
-            let reach = if self.found < 3 { 2000.0 } else { 95.0 } * k;
+            let reach = 120.0 * k;
             let part = super::find::Part {
                 left: (x - reach) as i32,
                 top: (y - reach) as i32,
                 right: (x + reach) as i32,
                 bottom: (y + reach) as i32,
             };
-            let all = super::find::spots(super::find::differs(&old, &now, &part), 15.0 * k..=42.0 * k);
+            let all = super::find::spots(super::find::differs(&old, &now, &part), 18.0 * k..=32.0 * k);
             // It has gone from one place and come to another; the one it has gone from is known.
             let all = all.into_iter().map(|p| ((p.0 - f64::from(r.left)) / k, (p.1 - f64::from(r.top)) / k));
             let was = self.was;
@@ -175,7 +254,6 @@ impl Eye {
             let [one] = new[..] else { return None };
             Some(one)
         });
-        self.found += u32::from(found.is_some());
         self.was = Some(found.unwrap_or(near));
         self.before = Some(now);
         found
@@ -267,7 +345,7 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
         };
         if let Some(Do::On(on)) = next {
             wanted = on.is_some();
-            eye = on.map(|video| Eye { video, before: None, was: None, found: 0 });
+            eye = on.map(|video| Eye { video, before: None, was: None });
             line = if wanted { Line::new(device, &tell) } else { None };
             tried = Instant::now();
             continue;
@@ -275,6 +353,42 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
         if let Some(Do::Screen(w, h)) = next {
             way.lose();
             way.screen = (w, h);
+            continue;
+        }
+        if let Some(Do::Learn) = next {
+            if let (Some(hid), Some(eye)) = (line.as_ref().filter(|_| heard), eye.as_ref()) {
+                let mut walk = Walk { hid, way: &mut way };
+                let button = (walk.way.screen.0 * BUTTON.0, walk.way.screen.1 * BUTTON.1);
+                walk.list(button);
+                // Longer than the picture is behind.
+                std::thread::sleep(Duration::from_millis(600));
+                let row = our_line(eye.video, walk.way.screen);
+                walk.key(HOME);
+                way.lose();
+                tell(News::Learnt(row.map(|row| Reach { button, row })));
+            } else {
+                tell(News::Learnt(None));
+            }
+            continue;
+        }
+        if let Some(Do::Reach(r)) = next {
+            // The phone has no mouse of ours while nothing is seen of it: for this way only.
+            let own = if line.is_none() { Line::new(device, &tell) } else { None };
+            if let Some(hid) = line.as_ref().or(own.as_ref()) {
+                let began = Instant::now();
+                while !hid.there() && began.elapsed() < Duration::from_secs(8) {
+                    std::thread::sleep(Duration::from_millis(60));
+                }
+                if hid.there() {
+                    std::thread::sleep(Duration::from_millis(400));
+                    let mut walk = Walk { hid, way: &mut way };
+                    walk.list(r.button);
+                    walk.press((walk.way.screen.0 * 0.5, r.row));
+                    std::thread::sleep(Duration::from_millis(1200));
+                    walk.key(HOME);
+                }
+                way.lose();
+            }
             continue;
         }
         let next = match (next, eye.as_mut().filter(|_| sure < 2 && buttons == 0 && heard)) {
@@ -302,7 +416,7 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
         match what {
             Do::Enter if left.elapsed() > KEEPS => way.lose(),
             Do::Enter => {}
-            Do::Screen(..) | Do::On(_) => {}
+            Do::Screen(..) | Do::On(_) | Do::Learn | Do::Reach(_) => {}
             Do::Aim { x, y, buttons: b } => {
                 let mut to = (x, y);
                 let mut rested = left.elapsed() > REST;
@@ -371,9 +485,7 @@ mod tests {
         let mut w = Way::new((390.0, 844.0), 1.0);
         let mut real = DISC;
         w.next((195.0, 420.0), true);
-        for to in
-            [(60.0, 150.0), (300.0, 600.0), (90.0, 300.0), (320.0, 500.0), (60.0, 200.0), (300.0, 640.0)].repeat(3)
-        {
+        for to in [(150.0, 300.0), (230.0, 440.0), (140.0, 330.0), (240.0, 460.0)].repeat(3) {
             let mut first = true;
             while let Some((x, y)) = w.next(to, first) {
                 let g = (gain(f64::from(x).hypot(f64::from(y))) + f64::from(u8::from(first))) * 1.5;

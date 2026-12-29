@@ -215,7 +215,7 @@ export interface DayEvent { uid: string; title: string; location: string | null;
 /** How things stand with a list of the Mac; null where there is none. */
 export interface AppleDevice { id: string; name: string; model: string; phone: boolean; near: boolean }
 export interface Iphone {
-  on: boolean; screen: boolean; receiver: boolean; seen: boolean; hands: boolean; words: boolean; name: string; battery: number | null; status: "off" | "missing" | "away" | "refused" | "on"; quiet: Record<string, string>;
+  on: boolean; screen: boolean; receiver: boolean; seen: boolean; hands: boolean; reach: boolean; words: boolean; name: string; battery: number | null; status: "off" | "missing" | "away" | "refused" | "on"; quiet: Record<string, string>;
   notices: { uid: number; app: string; name: string; title: string; text: string; date: string; rings: boolean; yes: string | null; no: string | null }[];
 }
 export type Link2Mac = "off" | "asking" | "on" | "refused" | null;
@@ -815,6 +815,8 @@ interface Commands {
   "iphone.get": [Record<string, never>, Iphone];
   "iphone.set": [{ on?: boolean; screen?: boolean; words?: boolean }, Iphone];
   "iphone.open": [Record<string, never>, null];
+  "iphone.learn": [Record<string, never>, null];
+  "iphone.later": [Record<string, never>, null];
   "iphone.hush": [{ app: string; name: string; quiet: boolean }, Iphone];
   "iphone.devices": [Record<string, never>, AppleDevice[]];
   "iphone.choose": [{ id: string }, Iphone];

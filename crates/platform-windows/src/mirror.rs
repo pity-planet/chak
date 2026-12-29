@@ -45,6 +45,8 @@ pub enum Said {
     Model(String),
     /// How far its pointer goes, for how far that of others does.
     Pace(f64),
+    /// The way to its mirroring, for `reach`; nothing where it was not found.
+    Learnt(Option<[f64; 3]>),
     /// Somebody has pulled at a corner: how large it is now, for how large it is in the hand.
     Sized(f64),
 }
@@ -109,6 +111,11 @@ pub fn start(device: Option<&str>, model: &str, pace: f64, caps: bool, heard: Ar
                     kind::set(m);
                     Said::Model(m.to_owned())
                 }
+                ["learnt", x, y, row] => match (x.parse(), y.parse(), row.parse()) {
+                    (Ok(x), Ok(y), Ok(row)) => Said::Learnt(Some([x, y, row])),
+                    _ => continue,
+                },
+                ["learnt"] => Said::Learnt(None),
                 ["pace", n] => Said::Pace(n.parse().unwrap_or(1.0)),
                 ["sized", n] => Said::Sized(n.parse().unwrap_or(100.0) / 100.0),
                 ["hands", on] => Said::Hands(on == "1"),
@@ -223,6 +230,14 @@ pub fn ask(what: Ask) -> bool {
 fn say(word: &str) -> bool {
     let mut n = now();
     n.running.as_mut().is_some_and(|r| writeln!(r.to, "{word}").and_then(|()| r.to.flush()).is_ok())
+}
+/// Finds out where the phone, which is seen now, has its button for the mirroring.
+pub fn learn() -> bool {
+    say("learn")
+}
+/// Presses that button on a phone that is not seen, by what was learnt.
+pub fn reach([x, y, row]: [f64; 3]) -> bool {
+    say(&format!("reach {x} {y} {row}"))
 }
 /// The helper itself, which never becomes an app.
 pub fn serve() -> bool {

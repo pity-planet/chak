@@ -197,7 +197,9 @@ mod tests {
             match what {
                 "k" => {
                     let (with, key) = rest.split_once(':').unwrap_or(("0", "0"));
-                    h.keys(&[hex(with) as u8, 0, hex(key) as u8, 0, 0, 0, 0, 0]);
+                    // Two at once stand one after the other, as in `k00:2B0B`.
+                    let (first, second) = key.split_at(key.len().min(2));
+                    h.keys(&[hex(with) as u8, 0, hex(first) as u8, hex(second) as u8, 0, 0, 0, 0]);
                 }
                 "m" => drop(h.media(hex(rest))),
                 "w" => wait = rest.parse().unwrap_or(100),

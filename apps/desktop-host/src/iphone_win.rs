@@ -29,7 +29,11 @@ struct Prefs {
     size: f64,
     /// Which one it is and how far its pointer goes, as it was last.
     model: String,
+    #[serde(rename = "speed")]
     pace: f64,
+    /// The way to its mirroring, once it was found, and whether the person was asked for that.
+    reach: Option<[f64; 3]>,
+    asked: bool,
     /// Whether the drop shows the words, or only the app they are from.
     words: bool,
     /// The device that was chosen, where there are several.
@@ -45,6 +49,8 @@ impl Default for Prefs {
             size: 1.0,
             model: String::new(),
             pace: 1.0,
+            reach: None,
+            asked: false,
             words: true,
             device: None,
             quiet: BTreeMap::new(),
@@ -81,7 +87,7 @@ fn view(app: &AppHandle) -> Value {
     let phone = app.state::<Phone>();
     let s = phone.state();
     json!({ "on": p.on, "screen": p.screen, "receiver": mirror::receiver_there(), "seen": s.window.is_some(),
-            "hands": s.hands, "words": p.words, "quiet": p.quiet, "status": s.status.unwrap_or(Status::Off),
+            "hands": s.hands, "reach": p.reach.is_some(), "words": p.words, "quiet": p.quiet, "status": s.status.unwrap_or(Status::Off),
             "name": s.name, "battery": s.battery, "notices": s.notices })
 }
 fn changed(app: &AppHandle) {
@@ -123,7 +129,21 @@ fn came(app: &AppHandle, said: mirror::Said) {
         mirror::Said::Model(m) => return keep(app, |p| p.model = m),
         mirror::Said::Pace(n) => return keep(app, |p| p.pace = n),
         mirror::Said::Sized(size) => return keep_size(app, size),
-        mirror::Said::Hands(on) => app.state::<Phone>().state().hands = on,
+        mirror::Said::Learnt(way) => {
+            keep(app, |p| (p.reach, p.asked) = (way.or(p.reach), true));
+            let (title, text) = match way {
+                Some(_) => ("다음부터 저절로 연결합니다", "검색이나 알림에서 아이폰을 열면 됩니다"),
+                None => ("화면 미러링 단추를 찾지 못했습니다", "아이폰에서 직접 눌러 연결할 수 있습니다"),
+            };
+            return say(app, About::Phone, title, text, 6.0);
+        }
+        mirror::Said::Hands(on) => {
+            app.state::<Phone>().state().hands = on;
+            let p = prefs(&app.state::<Arc<App>>());
+            if on && p.reach.is_none() && !p.asked {
+                offer(app);
+            }
+        }
         mirror::Said::Gone => {
             let was = {
                 let phone = app.state::<Phone>();
@@ -170,6 +190,19 @@ pub fn resize(app: &AppHandle, larger: bool) -> AppResult<()> {
     }
     Ok(())
 }
+/// Asked once: finding the way moves the phone by itself for some seconds.
+fn offer(app: &AppHandle) {
+    let note = Note {
+        about: About::Phone,
+        title: "다음부터 저절로 연결할까요?".into(),
+        text: "아이폰이 5초쯤 스스로 움직입니다".into(),
+        buttons: vec![("좋아요", "iphone.learn", json!({})), ("나중에", "iphone.later", json!({}))],
+        hold: Some(20.0),
+        page: "today",
+        open: None,
+    };
+    alarm::say(app, note);
+}
 /// Brings the screen of the phone. While there is none, it says what is to be done at the phone, which alone can begin.
 fn open(app: &AppHandle) -> AppResult<()> {
     let a = app.state::<Arc<App>>().inner().clone();
@@ -185,7 +218,22 @@ fn open(app: &AppHandle) -> AppResult<()> {
         changed(app);
     }
     refresh_screen(app, &a);
-    say(app, About::Phone, "아이폰에서 화면 미러링을 누르세요", "제어 센터 › 화면 미러링 › .wildchak", 9.0);
+    let by_hand = |app: &AppHandle| {
+        say(app, About::Phone, "아이폰에서 화면 미러링을 누르세요", "제어 센터 › 화면 미러링 › .wildchak", 9.0);
+    };
+    let Some(way) = prefs(&a).reach else {
+        by_hand(app);
+        return Ok(());
+    };
+    say(app, About::Phone, "아이폰에 연결하는 중", "아이폰의 잠금이 풀려 있어야 합니다", 12.0);
+    mirror::reach(way);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        if app.state::<Phone>().state().window.is_none() {
+            by_hand(&app);
+        }
+    });
     Ok(())
 }
 fn drive_phone(app: &AppHandle) -> AppResult<()> {
@@ -438,6 +486,20 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
     r.register(CommandSpec { sources: UI_AND_HOTKEY, ..write("iphone.open") }, move |_, args| {
         parse_args::<NoArgs>(args)?;
         open(&h).map(|()| Value::Null)
+    });
+    let h = handle.clone();
+    r.register(write("iphone.learn"), move |_, args| {
+        parse_args::<NoArgs>(args)?;
+        keep(&h, |p| p.asked = true);
+        say(&h, About::Phone, "아이폰을 만지지 마세요", "화면 미러링 단추를 찾고 있습니다", 7.0);
+        mirror::learn();
+        Ok(Value::Null)
+    });
+    let h = handle.clone();
+    r.register(write("iphone.later"), move |_, args| {
+        parse_args::<NoArgs>(args)?;
+        keep(&h, |p| p.asked = true);
+        Ok(Value::Null)
     });
     let h = handle.clone();
     r.register(write("iphone.drive"), move |_, args| -> AppResult<Value> {

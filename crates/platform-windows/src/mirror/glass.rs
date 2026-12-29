@@ -774,6 +774,7 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
         let square = DWMWCP_DONOTROUND;
         let _ = DwmSetWindowAttribute(me, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const square).cast(), 4);
         let (hands, does) = channel();
+        let walks = hands.clone();
         let (again, asked) = channel();
         g(|g| {
             g.me.set(me);
@@ -797,11 +798,26 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
                     }
                 }
                 hands::News::Pace(p) => say(&format!("pace {p:.3}")),
+                hands::News::Learnt(Some(r)) => {
+                    say(&format!("learnt {:.1} {:.1} {:.1}", r.button.0, r.button.1, r.row))
+                }
+                hands::News::Learnt(None) => say("learnt"),
             });
         });
         // Nobody speaks any more: the app is gone, however it went.
         std::thread::spawn(move || {
             for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                if line == "learn" {
+                    let _ = walks.send(Do::Learn);
+                    continue;
+                }
+                if let Some(r) = line.strip_prefix("reach ") {
+                    let n: Vec<f64> = r.split(' ').filter_map(|n| n.parse().ok()).collect();
+                    if let [x, y, row] = n[..] {
+                        let _ = walks.send(Do::Reach(hands::Reach { button: (x, y), row }));
+                    }
+                    continue;
+                }
                 if let Some(n) = line.strip_prefix("size ").and_then(|n| n.parse().ok()) {
                     super::SIZE.store(n, SeqCst);
                     continue;

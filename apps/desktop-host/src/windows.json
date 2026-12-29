@@ -105,6 +105,7 @@
     "iphone.devices",
     "iphone.get",
     "iphone.hush",
+    "iphone.learn",
     "iphone.open",
     "iphone.set",
     "items.delete",
