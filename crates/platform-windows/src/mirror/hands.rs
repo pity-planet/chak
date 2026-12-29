@@ -37,6 +37,10 @@ pub enum Do {
     Carry(Order),
     /// To its home screen.
     Home,
+    /// The mouse and the keyboard are for this one from now on.
+    Device(String),
+    /// Two fingers on the trackpad: as one finger on the glass, so far in points of the phone.
+    Pan(f64, f64),
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Order {
@@ -66,21 +70,38 @@ pub enum News {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Reach {
     pub button: (f64, f64),
-    pub row: f64,
-    /// Where it is in the network.
+    pub row: (f64, f64),
+    /// Where it was in the network.
     pub at: std::net::IpAddr,
+    /// How it lay then: a tablet has its button somewhere else when it is turned.
+    pub screen: (f64, f64),
+}
+impl Reach {
+    /// The same on a device that has been turned. The control centre hangs in the upper right corner either way.
+    fn turned(self) -> Self {
+        let screen = (self.screen.1, self.screen.0);
+        let over = screen.0 - self.screen.0;
+        Self { button: (self.button.0 + over, self.button.1), row: (self.row.0 + over, self.row.1), screen, ..self }
+    }
 }
 impl std::fmt::Display for Reach {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "{:.1} {:.1} {:.1} {}", self.button.0, self.button.1, self.row, self.at)
+        let (b, r, s) = (self.button, self.row, self.screen);
+        write!(f, "{:.1} {:.1} {:.1} {:.1} {} {} {}", b.0, b.1, r.0, r.1, self.at, s.0, s.1)
     }
 }
 impl std::str::FromStr for Reach {
     type Err = ();
     fn from_str(s: &str) -> Result<Self, ()> {
-        let [x, y, row, at] = s.split(' ').collect::<Vec<_>>()[..] else { return Err(()) };
+        let [x, y, rx, ry, at, w, h] = match s.split(' ').collect::<Vec<_>>()[..] {
+            // As it was written first.
+            [x, y, row, at] => [x, y, "156", row, at, "390", "844"],
+            [x, y, rx, ry, at, w, h] => [x, y, rx, ry, at, w, h],
+            _ => return Err(()),
+        };
         let n = |t: &str| t.parse::<f64>().ok().filter(|n| (0.0..5000.0).contains(n)).ok_or(());
-        Ok(Self { button: (n(x)?, n(y)?), row: n(row)?, at: at.parse().map_err(|_| ())? })
+        let (button, row, screen) = ((n(x)?, n(y)?), (n(rx)?, n(ry)?), (n(w)?, n(h)?));
+        Ok(Self { button, row, at: at.parse().map_err(|_| ())?, screen })
     }
 }
 /// Presses for the person what begins the mirroring. Siri and the shortcuts have no word for it.
@@ -150,27 +171,60 @@ impl Walk<'_> {
         self.hid.mouse(0, 0, -40, 0);
         self.way.lose();
     }
+    /// Whether the control centre is open, or the list in it, which lies over the button.
+    fn covered(&self, video: isize) -> bool {
+        button_seen(video, self.way.screen).is_some() || our_line(video, self.way.screen).is_some()
+    }
     /// Shuts the control centre, once it can be seen that it is open. A press beside everything does that; without it
     /// the same press could mean something to the app below.
     fn shut(&mut self) {
-        for _ in 0..25 {
-            std::thread::sleep(Duration::from_millis(120));
-            if let Some(v) = video().filter(|v| button_seen(*v, self.way.screen).is_some()) {
-                let above = (self.way.screen.0 * 0.5, 58.0);
-                self.way.lose();
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(100));
+            if let Some(v) = video().filter(|v| self.covered(*v)) {
                 // The list first, and then all of it.
-                while button_seen(v, self.way.screen).is_some() {
-                    self.press(above);
-                    std::thread::sleep(Duration::from_millis(700));
+                for _ in 0..4 {
+                    self.way.lose();
+                    self.press((self.way.screen.0 * 0.5, 52.0));
+                    std::thread::sleep(Duration::from_millis(650));
+                    if !self.covered(v) {
+                        break;
+                    }
                 }
+                note("the control centre is shut");
                 return;
             }
         }
+        note("the control centre was not seen");
+    }
+    /// To the home screen, as soon as the hand asks for it. Looked at, since a way of a finger may be lost.
+    fn leave(&mut self) {
+        let Some(v) = video() else { return self.home(2) };
+        if self.covered(v) {
+            for _ in 0..2 {
+                self.way.lose();
+                self.press((self.way.screen.0 * 0.5, 52.0));
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }
+        for n in 0..3 {
+            let Some(old) = Self::see(v) else { return };
+            self.flick();
+            for _ in 0..7 {
+                std::thread::sleep(Duration::from_millis(80));
+                if Self::see(v).is_some_and(|now| self.other(&old, &now) > 0.25) {
+                    note(&format!("home, {n}"));
+                    return;
+                }
+            }
+        }
+        note("home: nothing has changed");
     }
     /// Opens the control centre.
-    fn open(&mut self) {
+    fn open(&mut self, from_home: bool) {
         let (w, h) = self.way.screen;
-        self.home(2);
+        if from_home {
+            self.home(2);
+        }
         self.way.lose();
         self.go((w - 18.0, 17.0), 0);
         std::thread::sleep(Duration::from_millis(200));
@@ -183,7 +237,7 @@ impl Walk<'_> {
     }
     /// Finds the button and our name while the phone can be seen, whatever the person has put where.
     fn learn(&mut self, video: isize) -> Option<Reach> {
-        self.open();
+        self.open(true);
         // The pointer may lie on it, and the picture is behind.
         std::thread::sleep(Duration::from_millis(500));
         let button = button_seen(video, self.way.screen)?;
@@ -191,7 +245,7 @@ impl Walk<'_> {
         for _ in 0..8 {
             std::thread::sleep(Duration::from_millis(500));
             if let Some(row) = our_line(video, self.way.screen) {
-                return Some(Reach { button, row, at: super::ask::shown()? });
+                return Some(Reach { button, row, at: super::ask::shown()?, screen: self.way.screen });
             }
         }
         None
@@ -447,15 +501,19 @@ impl Walk<'_> {
         self.hid.say(&Say::Keys([0; 8]));
         std::thread::sleep(Duration::from_millis(900));
         for (n, off) in [0.0, 0.0, 26.0].into_iter().enumerate() {
-            self.open();
+            // A tablet may have been turned since.
+            let r = if n == 1 && r.screen.0 > 600.0 { r.turned() } else { r };
+            self.way.screen = r.screen;
+            // It comes over everything. Only when it did not, the way begins at the home screen.
+            self.open(n > 0);
             ears.forget();
             self.press(r.button);
-            if ears.wait(Some(r.at), Duration::from_millis(1800)).is_none() {
+            if ears.wait(r.at, Duration::from_millis(1800)).is_none() {
                 note(&format!("try {n}: the list did not open"));
                 continue;
             }
             std::thread::sleep(Duration::from_millis(800));
-            self.press((self.way.screen.0 * 0.4, r.row + off));
+            self.press((r.row.0, r.row.1 + off));
             let began = Instant::now();
             while began.elapsed() < Duration::from_secs(6) {
                 std::thread::sleep(Duration::from_millis(200));
@@ -518,6 +576,8 @@ fn downloads() -> std::path::PathBuf {
     }
     std::env::temp_dir()
 }
+/// So long nothing comes from the trackpad once the fingers are off it.
+const LIFT: Duration = Duration::from_millis(70);
 /// Long enough in the corner that nothing of what follows is lost, from wherever it came.
 const SETTLE: Duration = Duration::from_millis(320);
 /// How far something got, for whoever looks for what went wrong. Never what was typed, copied or seen.
@@ -536,13 +596,15 @@ fn button_seen(video: isize, screen: (f64, f64)) -> Option<(f64, f64)> {
     let r = super::glass::part(f64::from(l.wide), f64::from(l.tall), screen.0 / screen.1);
     super::find::button(&l, f64::from(r.left), f64::from(r.right - r.left) / screen.0, screen)
 }
-/// Our name in the picture: how high it stands, in points of the phone.
-fn our_line(video: isize, screen: (f64, f64)) -> Option<f64> {
+/// Our name in the picture, a little into the word, in points of the phone.
+fn our_line(video: isize, screen: (f64, f64)) -> Option<(f64, f64)> {
     let l = super::look(windows::Win32::Foundation::HWND(video as _))?;
     let r = super::glass::part(f64::from(l.wide), f64::from(l.tall), screen.0 / screen.1);
     let k = f64::from(r.right - r.left) / screen.0;
     let all = crate::media::lines(&l.px, l.wide, l.tall).ok()?;
-    all.into_iter().find(|t| t.0.to_lowercase().contains("wildchak")).map(|t| (t.2 - f64::from(r.top)) / k)
+    all.into_iter()
+        .find(|t| t.0.to_lowercase().contains("wildchak"))
+        .map(|t| ((t.1 - f64::from(r.left)) / k + 36.0, (t.2 - f64::from(r.top)) / k))
 }
 /// How often the phone is told of a movement.
 const BEAT: Duration = Duration::from_millis(8);
@@ -774,6 +836,7 @@ impl Line {
 pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(News)) {
     // SAFETY: this thread is ours and ends with its work.
     let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+    let mut device = device.map(str::to_owned);
     let (mut line, mut wanted) = (None, false);
     let mut told = Some(false);
     let mut tried = Instant::now();
@@ -785,6 +848,8 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
     // Where it is to be, and how often that was made sure of since.
     let (mut goal, mut sure) = ((0.0, 0.0), 2);
     let mut waiting: Option<Do> = None;
+    // Where a finger of the trackpad began, and whether it is on the glass.
+    let (mut pan, mut down): (Option<(f64, f64)>, _) = (None, false);
     // A page of ours that the person has to do with, and until when.
     let (mut open, mut over): (Option<(Page, Instant)>, _) = (None, false);
     loop {
@@ -798,13 +863,14 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
         if wanted && !heard && tried.elapsed() > Duration::from_secs(12) {
             // The phone was away, or its Bluetooth was off.
             drop(line.take());
-            line = Line::new(device, &tell);
+            line = Line::new(device.as_deref(), &tell);
             tried = Instant::now();
         }
         let next = match waiting.take() {
             Some(d) => Some(d),
             None => match from.recv_timeout(match (wanted, heard) {
                 (false, _) => Duration::from_secs(3600),
+                (_, true) if pan.is_some() => LIFT,
                 (_, true) if sure < 2 && buttons == 0 => LOOK,
                 (_, true) => Duration::from_secs(1),
                 _ => Duration::from_millis(300),
@@ -814,13 +880,33 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
                 Err(RecvTimeoutError::Disconnected) => return,
             },
         };
+        if pan.is_some() && !matches!(next, Some(Do::Pan(..))) {
+            // The fingers are off the trackpad. The pointer goes back to where the hand has it.
+            if let Some(hid) = line.as_ref() {
+                hid.mouse(0, 0, 0, 0);
+                if let Some(start) = pan {
+                    Walk { hid, way: &mut way, before: None }.go(start, 0);
+                }
+            }
+            (pan, down) = (None, false);
+        }
         if let Some(Do::On(on)) = next {
             wanted = on.is_some();
             eye = on.map(|video| Eye { video, before: None, was: None });
             if !wanted {
                 line = None;
             } else if line.is_none() {
-                line = Line::new(device, &tell);
+                line = Line::new(device.as_deref(), &tell);
+            }
+            tried = Instant::now();
+            continue;
+        }
+        if let Some(Do::Device(id)) = next {
+            note("another device");
+            device = Some(id);
+            line = None;
+            if wanted {
+                line = Line::new(device.as_deref(), &tell);
             }
             tried = Instant::now();
             continue;
@@ -834,7 +920,7 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
             if let (Some(hid), Some(eye)) = (line.as_ref().filter(|_| heard), eye.as_ref()) {
                 let mut walk = Walk { hid, way: &mut way, before: None };
                 let found = walk.learn(eye.video);
-                walk.home(2);
+                walk.shut();
                 way.lose();
                 tell(News::Learnt(found));
             } else {
@@ -892,7 +978,7 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
             // The phone has no mouse of ours while nothing is seen of it. The one made here stays for what follows: a phone
             // holds on to the first keyboard it is given, and is deaf to another one that comes right after it.
             if line.is_none() {
-                line = Line::new(device, &tell);
+                line = Line::new(device.as_deref(), &tell);
                 tried = Instant::now();
             }
             let there = line.as_ref().is_some_and(|hid| {
@@ -936,10 +1022,48 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
         match what {
             Do::Enter if left.elapsed() > KEEPS => way.lose(),
             Do::Enter => {}
-            Do::Screen(..) | Do::On(_) | Do::Learn | Do::Reach(_) | Do::Carry(_) => {}
+            Do::Screen(..) | Do::On(_) | Do::Learn | Do::Reach(_) | Do::Carry(_) | Do::Device(_) => {}
             Do::Home => {
-                Walk { hid, way: &mut way, before: None }.home(2);
+                Walk { hid, way: &mut way, before: None }.leave();
                 way.lose();
+            }
+            Do::Pan(mut dx, mut dy) => {
+                left = Instant::now();
+                // What has come meanwhile goes along: the finger never lags behind the hand.
+                while waiting.is_none() {
+                    match from.try_recv() {
+                        Ok(Do::Pan(x, y)) => (dx, dy) = (dx + x, dy + y),
+                        Ok(other) => waiting = Some(other),
+                        Err(_) => break,
+                    }
+                }
+                let start = *pan.get_or_insert(goal);
+                let mut walk = Walk { hid, way: &mut way, before: None };
+                let (w, h) = walk.way.screen;
+                let at = walk.way.at.unwrap_or(start);
+                let mut to = (at.0 + dx, at.1 + dy);
+                let inside = |p: (f64, f64)| (14.0..w - 14.0).contains(&p.0) && (24.0..h - 40.0).contains(&p.1);
+                if !down {
+                    walk.go(start, 0);
+                } else if !inside(to) {
+                    // The finger has come to an end of the glass: it is lifted and begins anew.
+                    hid.mouse(0, 0, 0, 0);
+                    std::thread::sleep(BEAT);
+                    let mid = (w * 0.5, if dy < 0.0 { h * 0.75 } else { h * 0.25 });
+                    walk.go(
+                        if dx.abs() > dy.abs() { (if dx < 0.0 { w * 0.8 } else { w * 0.2 }, start.1) } else { mid },
+                        0,
+                    );
+                    down = false;
+                }
+                if !down {
+                    let at = walk.way.at.unwrap_or(start);
+                    hid.mouse(1, 0, 0, 0);
+                    std::thread::sleep(BEAT);
+                    down = true;
+                    to = (at.0 + dx, at.1 + dy);
+                }
+                walk.go(to, 1);
             }
             Do::Aim { x, y, buttons: b } => {
                 let mut to = (x, y);
@@ -1096,7 +1220,9 @@ mod tests {
             use windows::Win32::UI::HiDpi::*;
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         }
-        super::super::kind::set("iPhone14,7");
+        let model = std::env::var("OL_MODEL").unwrap_or_else(|_| "iPhone14,7".into());
+        super::super::kind::set(&model);
+        let id = crate::iphone::devices().into_iter().find(|d| d.model == model).map(|d| d.id);
         let (to, from) = std::sync::mpsc::channel();
         match std::env::var("OL_WAY") {
             Ok(way) => {
@@ -1113,60 +1239,60 @@ mod tests {
         }
         drop(to);
         let began = Instant::now();
-        run(&from, None, 1.0, |news| println!("{} ms: {news:?}", began.elapsed().as_millis()));
+        run(&from, id.as_deref(), 1.0, |news| match news {
+            News::Learnt(Some(way)) => println!("{} ms: way {way}", began.elapsed().as_millis()),
+            news => println!("{} ms: {news:?}", began.elapsed().as_millis()),
+        });
         println!("{} ms: done", began.elapsed().as_millis());
+    }
+    /// The one that is meant by `OL_MODEL`, and how large it is.
+    fn meant() -> (Option<String>, (f64, f64)) {
+        let model = std::env::var("OL_MODEL").unwrap_or_else(|_| "iPhone14,7".into());
+        super::super::kind::set(&model);
+        let id = crate::iphone::devices().into_iter().find(|d| d.model == model).map(|d| d.id);
+        (id, super::super::kind::now().points)
     }
     /// How far it goes from the corner for steps of one size, one after the other.
     #[test]
-    #[ignore = "needs an iPhone that shows its screen here, and moves its pointer"]
+    #[ignore = "needs a phone or a tablet that shows its screen here, and moves its pointer"]
     fn how_far_steps_go() {
-        // SAFETY: this thread is the test's own; plain questions.
-        let video = unsafe {
+        // SAFETY: this thread is the test's own; it tells how it counts pixels.
+        unsafe {
             let _ = RoInitialize(RO_INIT_MULTITHREADED);
-            use windows::Win32::UI::{HiDpi::*, WindowsAndMessaging::FindWindowW};
+            use windows::Win32::UI::HiDpi::*;
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            FindWindowW(None, windows::core::w!("AirPlay Video Stream")).unwrap()
-        };
-        let hid = Line::new(None, &|_| {}).unwrap();
+        }
+        let ((id, screen), video) = (meant(), video().unwrap());
+        let hid = Line::new(id.as_deref(), &|_| {}).unwrap();
         while !hid.there() {
             std::thread::sleep(Duration::from_millis(50));
         }
-        std::thread::sleep(Duration::from_millis(500));
-        for _ in 0..4 {
-            hid.say(&Say::Media(HOME));
-            std::thread::sleep(Duration::from_millis(80));
-            hid.say(&Say::Media(0));
-            std::thread::sleep(Duration::from_millis(800));
-        }
         let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
-        for (x, y, beat) in
-            [(1, 2, 8), (2, 4, 8), (3, 7, 8), (3, 7, 15), (6, 13, 8), (6, 13, 15), (12, 26, 8), (12, 26, 15)]
-        {
+        pause(500);
+        for (x, y) in [(1, 2), (2, 4), (4, 7), (6, 13), (12, 26)] {
             for _ in 0..2 {
                 hid.mouse(0, -4000, -4000, 0);
-                pause(600);
-                let old = super::super::look(video).unwrap();
+                pause(700);
+                let old = Walk::see(video).unwrap();
                 let step = f64::from(x).hypot(f64::from(y));
-                let n = (330.0 / (step * gain(step))).round() as i32;
+                let n = (420.0 / (step * gain(step))).round() as i32;
                 for _ in 0..n {
-                    let at = Instant::now();
                     hid.mouse(0, x, y, 0);
-                    std::thread::sleep(Duration::from_millis(beat).saturating_sub(at.elapsed()));
+                    pause(8);
                 }
                 pause(600);
-                let now = super::super::look(video).unwrap();
-                let k = f64::from(now.tall) / 844.0;
-                let left = (f64::from(now.wide) - 390.0 * k) / 2.0;
+                let now = Walk::see(video).unwrap();
+                let r = super::super::glass::part(f64::from(now.wide), f64::from(now.tall), screen.0 / screen.1);
+                let k = f64::from(r.right - r.left) / screen.0;
                 let all = super::super::find::Part { left: 0, top: 0, right: now.wide, bottom: now.tall };
-                let found =
-                    super::super::find::spots(super::super::find::differs(&old, &now, &all), 14.0 * k..=36.0 * k);
+                let found = super::super::find::spots(super::super::find::differs(&old, &now, &all), 7.0..=40.0 * k);
                 let far: Vec<_> = found
                     .iter()
-                    .map(|p| ((p.0 - left) / k - DISC.0, p.1 / k - DISC.1))
-                    .filter(|p| p.0 > 20.0)
-                    .map(|p| format!("{:.0},{:.0} = {:.2} a count", p.0, p.1, p.0.hypot(p.1) / (f64::from(n) * step)))
+                    .map(|p| ((p.0 - f64::from(r.left)) / k, (p.1 - f64::from(r.top)) / k))
+                    .filter(|p| p.0 > 30.0 && p.1 > 60.0)
+                    .map(|p| format!("{:.0},{:.0} = {:.2}", p.0, p.1, p.0.hypot(p.1) / (f64::from(n) * step)))
                     .collect();
-                println!("step {step:.1} beat {beat} x{n}, thought {:.2}: {far:?}", gain(step));
+                println!("step {step:.1} x{n}, thought {:.2}: {far:?}", gain(step));
             }
         }
     }
@@ -1238,7 +1364,11 @@ mod tests {
     #[test]
     fn a_way_is_told_and_read_again() {
         let way = "312.5 269.0 271.3 192.168.0.7".parse::<Reach>().unwrap();
-        assert_eq!(way.to_string(), "312.5 269.0 271.3 192.168.0.7");
+        assert_eq!(way.to_string(), "312.5 269.0 156.0 271.3 192.168.0.7 390 844");
+        assert_eq!(way.to_string().parse(), Ok(way));
+        // The button of a tablet stays as far from the right side.
+        let way = "700.0 200.0 500.0 210.0 192.168.0.7 744 1133".parse::<Reach>().unwrap().turned();
+        assert_eq!((way.button, way.row, way.screen), ((1089.0, 200.0), (889.0, 210.0), (1133.0, 744.0)));
         assert!("312.5 269.0 271.3".parse::<Reach>().is_err() && "a b c d".parse::<Reach>().is_err());
     }
 }

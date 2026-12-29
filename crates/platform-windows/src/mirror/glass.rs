@@ -58,6 +58,12 @@ struct Glass {
     heard: Cell<bool>,
     buttons: Cell<u8>,
     turn: Cell<i32>,
+    /// Where the pointer is on the phone.
+    at: Cell<(f64, f64)>,
+    /// When the trackpad spoke last, how far its fingers have come together, and whether that has done something already.
+    touched: Cell<u64>,
+    going: Cell<i32>,
+    went: Cell<bool>,
     caps: Cell<bool>,
     held: RefCell<Held>,
     /// Something was copied on the phone, and is not here yet.
@@ -267,6 +273,9 @@ fn settle(me: HWND) {
         let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
         let _ = SetWindowPos(me, Some(HWND_BOTTOM), 0, 0, 0, 0, how);
         SetTimer(Some(me), LOOK, 1500, None);
+    }
+    if let Some(n) = look(video).and_then(|l| super::narrow(&l)) {
+        say(&format!("narrow {n:.3}"));
     }
     say(&format!("shown {} {}", me.0 as isize, u8::from(on_side)));
 }
@@ -531,7 +540,44 @@ fn aim(l: LPARAM) {
         let _ = unsafe { TrackMouseEvent(&mut t) };
         give(Do::Enter);
     }
+    g(|g| g.at.set(at));
     give(Do::Aim { x: at.0, y: at.1, buttons: g(|g| g.buttons.get()) });
+}
+/// Two fingers on a trackpad. They come in small pieces where a wheel comes in whole ones. On the phone they are a finger on
+/// the glass; brought together, or up from the lower edge, they lead to its home screen. Says whether that was it.
+fn fingers(m: u32, w: WPARAM) -> bool {
+    let turned = i32::from((w.0 >> 16) as i16);
+    // SAFETY: a plain question.
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let gone = now.saturating_sub(g(|g| g.touched.get()));
+    let pinch = w.0 & 8 != 0 && m == WM_MOUSEWHEEL;
+    if turned % 120 == 0 && gone > 700 && !pinch {
+        return false;
+    }
+    g(|g| g.touched.set(now));
+    if gone > 250 {
+        g(|g| {
+            g.going.set(0);
+            g.went.set(false);
+        });
+    }
+    if g(|g| g.went.get()) {
+        return true;
+    }
+    let (_, h) = points();
+    let low = m == WM_MOUSEWHEEL && g(|g| g.at.get().1) > h - 44.0;
+    if pinch || low {
+        let sum = g(|g| g.going.get()) + turned;
+        g(|g| g.going.set(sum));
+        if sum < -90 {
+            g(|g| g.went.set(true));
+            give(Do::Home);
+        }
+        return true;
+    }
+    let by = f64::from(turned) * 0.6;
+    give(if m == WM_MOUSEWHEEL { Do::Pan(0.0, by) } else { Do::Pan(-by, 0.0) });
+    true
 }
 fn press(button: u8, down: bool, l: LPARAM) {
     let me = g(|g| {
@@ -682,6 +728,8 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
             WM_RBUTTONUP => press(2, false, l),
             WM_MBUTTONDOWN => press(4, true, l),
             WM_MBUTTONUP => press(4, false, l),
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL if fingers(m, w) => return zero,
+            WM_MOUSEHWHEEL => return zero,
             WM_MOUSEWHEEL => {
                 let turned = g(|g| g.turn.get()) + i32::from((w.0 >> 16) as i16);
                 // The phone goes further for one than Windows does for a whole notch.
@@ -854,6 +902,13 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
         // Nobody speaks any more: the app is gone, however it went.
         std::thread::spawn(move || {
             for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                if let Some((id, model)) = line.strip_prefix("device\t").and_then(|d| d.split_once('\t')) {
+                    let _ = walks.send(Do::Device(id.to_owned()));
+                    if kind::set(model) {
+                        post(FORMED, 0);
+                    }
+                    continue;
+                }
                 if let Some(order) = match line.split_once('\t').map_or(line.as_str(), |l| l.0) {
                     "fetch" => Some(Order::Fetch),
                     "paste" => Some(Order::Paste),

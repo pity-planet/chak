@@ -43,6 +43,8 @@ pub enum Said {
     Gone,
     /// The mouse and the keyboard have reached the phone, or have not.
     Hands(bool),
+    /// How narrow its picture is: it tells a tablet from a phone, whichever one was chosen.
+    Narrow(f64),
     /// Which phone it is, as Apple counts them.
     Model(String),
     /// How far its pointer goes, for how far that of others does.
@@ -112,6 +114,7 @@ pub fn start(device: Option<&str>, model: &str, pace: f64, caps: bool, heard: Ar
             }
             let word: Vec<&str> = line.split(' ').collect();
             let said = match word[..] {
+                ["narrow", n] => Said::Narrow(n.parse().unwrap_or(0.0)),
                 ["shown", h, lies] => {
                     (n.window, n.lies) = (h.parse().unwrap_or(0), lies == "1");
                     Said::Shown(n.window)
@@ -261,6 +264,11 @@ pub fn learn() -> bool {
 pub fn reach(way: &str) -> bool {
     say(&format!("reach {way}"))
 }
+/// Another one shows itself than the one that was chosen: the mouse and the keyboard go to that from now on.
+pub fn change(device: &str, model: &str) -> bool {
+    kind::set(model);
+    say(&format!("device\t{device}\t{model}"))
+}
 /// What was copied on the phone comes here. That takes the phone to a page of this app for a moment.
 pub fn fetch() -> bool {
     say("fetch")
@@ -333,25 +341,39 @@ pub(crate) fn look(h: HWND) -> Option<Look> {
     }
 }
 
-/// Whether the phone lies on its side, in the square window of the receiver: what is beside the picture is black. Nothing
-/// where that cannot be told.
-fn lies(l: &Look) -> Option<bool> {
-    let lit = |x: (f64, f64), y: (f64, f64)| {
-        let at = |v: f64, all: i32| (v * f64::from(all)) as i32;
-        let (mut all, mut some) = (0u32, 0u32);
-        for j in (at(y.0, l.tall)..at(y.1, l.tall)).step_by(7) {
-            for i in (at(x.0, l.wide)..at(x.1, l.wide)).step_by(7) {
-                let p = ((j * l.wide + i) * 4) as usize;
-                all += 1;
-                some += u32::from(l.px[p..p + 3].iter().any(|c| *c > 10));
+/// How much of its square the picture fills, across and down. What is black beside it does not count.
+fn fills(l: &Look) -> (f64, f64) {
+    let (mut x, mut y) = ((l.wide, 0), (l.tall, 0));
+    for j in (0..l.tall).step_by(6) {
+        for i in (0..l.wide).step_by(6) {
+            let p = ((j * l.wide + i) * 4) as usize;
+            if l.px[p..p + 3].iter().any(|c| *c > 12) {
+                (x, y) = ((x.0.min(i), x.1.max(i)), (y.0.min(j), y.1.max(j)));
             }
         }
-        f64::from(some) / f64::from(all.max(1)) > 0.01
-    };
-    let middle = (0.30, 0.70);
-    let beside = lit((0.02, 0.24), middle) || lit((0.76, 0.98), middle);
-    let above = lit(middle, (0.02, 0.24)) || lit(middle, (0.76, 0.98));
-    (beside != above).then_some(beside)
+    }
+    let part = |v: (i32, i32), all: i32| f64::from((v.1 - v.0 + 6).max(0)) / f64::from(all.max(1));
+    (part(x, l.wide), part(y, l.tall))
+}
+/// Whether the phone or the tablet lies on its side: it fills its square in one direction only. Nothing where that cannot
+/// be told, as with a dark picture.
+fn lies(l: &Look) -> Option<bool> {
+    let (w, h) = fills(l);
+    match () {
+        () if h > 0.93 && w < 0.9 => Some(false),
+        () if w > 0.93 && h < 0.9 => Some(true),
+        () => None,
+    }
+}
+/// How narrow it is for how long it is, whichever way it lies.
+fn narrow(l: &Look) -> Option<f64> {
+    let (w, h) = fills(l);
+    lies(l).map(|on_side| if on_side { h / w } else { w / h })
+}
+/// Whether a picture so narrow can be of that model and not of the other one.
+pub fn is_of(narrow: f64, model: &str) -> bool {
+    let k = kind::of(model);
+    (narrow / (k.pixels.0 / k.pixels.1) - 1.0).abs() < 0.035
 }
 
 #[cfg(test)]

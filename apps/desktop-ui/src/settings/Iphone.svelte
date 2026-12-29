@@ -1,7 +1,7 @@
 <script lang="ts">
   /** An iPhone near this computer: its notices, as they come and as a list. Windows only; the Mac has this in the system. */
   import { onMount } from "svelte";
-  import { call, subscribe, type AppleDevice, type Iphone, type PadState } from "../lib/api";
+  import { call, subscribe, type AppleDevice, type DirectState, type Iphone, type PadState } from "../lib/api";
   import State from "../lib/State.svelte";
   import Switch from "../lib/Switch.svelte";
   import Pix from "../look/Pix.svelte";
@@ -9,15 +9,19 @@
   let { act }: { act: Act } = $props();
   let s = $state<Iphone | null>(null);
   let pad = $state.raw<PadState | null>(null);
+  let direct = $state.raw<DirectState | null>(null);
   /** All that are paired; asked for once, since it takes a moment. */
   let all = $state<AppleDevice[]>([]);
   onMount(() => {
     const load = () => void call("iphone.get", {}).then((v) => (s = v), () => {});
     load();
+    const near = () => { if (!document.hidden) void call("iphone.direct", {}).then((v) => (direct = v), () => {}); };
+    near();
+    const every = setInterval(near, 3000);
     void call("pad.get", {}).then((v) => (pad = v), () => {});
     void call("iphone.devices", {}).then((l) => (all = l), () => {});
     const stop = subscribe(({ type, payload }) => { if (type === "iphone.changed") s = payload as Iphone; else if (type === "pad.changed") pad = payload as PadState; }, load);
-    return () => void stop.then((f) => f());
+    return () => { clearInterval(every); void stop.then((f) => f()); };
   });
   const set = (to: { on?: boolean; screen?: boolean; words?: boolean }) => act(async () => { s = await call("iphone.set", to); });
   const put = (uid: number, yes: boolean) => act(async () => { await call("iphone.act", { uid, yes }); });
@@ -38,6 +42,15 @@
     {#if s.name || all.length}<div class="row"><span class="grow">연결할 기기<span class="note">{s.name ? `지금 ‘${s.name}’에 연결합니다` : "이 PC에 블루투스로 추가한 기기입니다"}</span></span>{#if all.length > 1}{#each all as d (d.id)}<button class="btn" type="button" aria-pressed={s.name === d.name} onclick={() => act(async () => { s = await call("iphone.choose", { id: d.id }); })}>{d.name}</button>{/each}{/if}</div>{/if}
     {#if s.on}<div class="row"><span class="grow">화면에 내용 표시<span class="why" id="why-words">끄면 앱 이름만 나옵니다</span></span><Switch checked={s.words} label="화면에 내용 표시" describedby="why-words" onchange={(words) => set({ words })} /></div>{/if}
   </div>
+  {#if direct}
+    <h2>직접 연결</h2>
+    <div class="group">
+      <div class="row"><span class="grow">공유기 없이 이 PC에 바로 연결<span class="note" id="why-direct">{!direct.on ? "PC가 5GHz 무선을 직접 만듭니다. 아이폰과 아이패드의 인터넷도 그대로 됩니다" : direct.guests ? "공유기를 거치지 않고 바로 이어져 있습니다" : "아이폰이나 아이패드의 카메라로 QR 코드를 비추고 연결을 누르세요. 처음 한 번만 하면 됩니다"}</span></span>
+        {#if direct.on}<State tone={direct.guests ? "good" : "wait"} text={direct.guests ? `${direct.guests}대 연결됨` : "기다리는 중"} />{/if}
+        <Switch checked={direct.on} label="공유기 없이 이 PC에 바로 연결" describedby="why-direct" onchange={(on) => act(async () => { direct = await call("iphone.set_direct", { on }); })} /></div>
+      {#if direct.on && !direct.guests}<div class="row"><span class="grow">연결할 Wi-Fi<span class="note">{direct.name}</span></span><img src={`data:image/svg+xml;utf8,${encodeURIComponent(direct.svg)}`} alt="이 PC의 무선에 연결하는 QR 코드" width="180" height="180" /></div>{/if}
+    </div>
+  {/if}
   <h2>화면과 조작</h2>
   <div class="group">
     <div class="row"><span class="grow">아이폰 화면 받기<span class="note" id="why-screen">{s.receiver ? "아이폰에서 제어 센터 › 화면 미러링 › .wildchak을 누르면 화면이 Slide Over로 나옵니다" : "화면을 받는 프로그램이 이 PC에 없습니다. 마우스와 키보드로 조작하는 것은 됩니다"}</span></span>

@@ -194,6 +194,8 @@
     return out;
   });
 
+  /** Whoever writes the name of the phone means the phone, and no window that has it in its title. */
+  const NAMES = /^\s*(아이폰|아이패드|i-?phone|i-?pad)\s*$/i;
   /** The way to its screen, and what it has told. A press on a notice opens the phone, as at the phone itself. */
   const open = async () => { await call("iphone.open", {}); };
   const calls = $derived.by((): Item[] => {
@@ -210,7 +212,7 @@
     if (look === "phone" && !query.trim()) return [...calls, ...told];
     if (!query.trim()) return [...calls, ...told.slice(0, 3), ...items];
     return [...(look === "phone" ? [] : items), ...calls, ...told]
-      .map((item, i) => ({ item, i, s: score(query, `${item.label} ${item.detail ?? ""}`) }))
+      .map((item, i) => ({ item, i, s: item.id === "iphone" && NAMES.test(query) ? -1e6 : score(query, `${item.label} ${item.detail ?? ""}`) }))
       .filter((x): x is { item: Item; i: number; s: number } => x.s !== null)
       .sort((a, b) => a.s - b.s || a.i - b.i)
       .slice(0, 60)

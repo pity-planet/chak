@@ -38,6 +38,10 @@ struct Prefs {
     words: bool,
     /// The device that was chosen, where there are several.
     device: Option<String>,
+    /// Whether this computer makes a network of its own for them.
+    direct: bool,
+    /// What is known of the others that were chosen before, by their identifiers.
+    known: BTreeMap<String, Known>,
     /// Identifier and name of apps that say nothing.
     quiet: BTreeMap<String, String>,
 }
@@ -53,8 +57,52 @@ impl Default for Prefs {
             asked: false,
             words: true,
             device: None,
+            direct: false,
+            known: BTreeMap::new(),
             quiet: BTreeMap::new(),
         }
+    }
+}
+/// What belongs to one phone or tablet and to no other.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Known {
+    model: String,
+    speed: f64,
+    size: f64,
+    reach: Option<String>,
+    asked: bool,
+}
+impl Default for Known {
+    fn default() -> Self {
+        Self { model: String::new(), speed: 1.0, size: 1.0, reach: None, asked: false }
+    }
+}
+impl Prefs {
+    /// Puts away what is known of the one before, and takes out what is known of this one.
+    fn turn_to(&mut self, id: &str, model: &str) {
+        // The first choice may only give its name to the one that was used all along.
+        let same = self.device.as_deref() == Some(id) || self.device.is_none() && self.model == model;
+        if !same {
+            let old = Known {
+                model: std::mem::take(&mut self.model),
+                speed: self.pace,
+                size: self.size,
+                reach: self.reach.take(),
+                asked: self.asked,
+            };
+            self.known.insert(self.device.clone().unwrap_or_default(), old);
+            // One that was used before it had a name.
+            let nameless = self.known.get("").is_some_and(|k| k.model == model);
+            let new = self.known.remove(id).or_else(|| if nameless { self.known.remove("") } else { None });
+            let new = new.unwrap_or_default();
+            (self.model, self.pace, self.size) = (model.to_owned(), new.speed, new.size);
+            (self.reach, self.asked) = (new.reach, new.asked);
+        }
+        self.device = Some(id.to_owned());
+    }
+    fn is_tablet(&self) -> bool {
+        self.model.starts_with("iPad")
     }
 }
 #[derive(Default)]
@@ -94,9 +142,10 @@ fn changed(app: &AppHandle) {
     app.state::<Arc<App>>().bus.publish("iphone.changed", None, view(app));
 }
 
+/// For which device the helper runs now.
+static RUNS: Mutex<Option<(Option<String>, bool)>> = Mutex::new(None);
 /// Waits for the screen of the phone as long as it is wanted. A demo has one that is made up, and only when it is given.
 fn refresh_screen(app: &AppHandle, a: &App) {
-    static RUNS: Mutex<Option<(Option<String>, bool)>> = Mutex::new(None);
     let p = prefs(a);
     let (p_size, model, pace) = (p.size, p.model.clone(), p.pace);
     let caps = a.store().setting("caps_hangul").ok().flatten().as_deref() == Some("1");
@@ -125,6 +174,12 @@ fn came(app: &AppHandle, said: mirror::Said) {
                 mirror::ask(mirror::Ask::Free);
             }
         }
+        mirror::Said::Narrow(n) => {
+            let app = app.clone();
+            // Asking for all of them takes a moment.
+            std::thread::spawn(move || meant(&app, n));
+            return;
+        }
         mirror::Said::Turned => return crate::over::phone_turned(app),
         mirror::Said::Model(m) => return keep(app, |p| p.model = m),
         mirror::Said::Pace(n) => return keep(app, |p| p.pace = n),
@@ -144,8 +199,8 @@ fn came(app: &AppHandle, said: mirror::Said) {
             if !there {
                 let note = Note {
                     about: About::Phone,
-                    title: "아이폰에 연결하지 못했습니다".into(),
-                    text: "아이폰의 잠금을 풀고 다시 누르세요".into(),
+                    title: "연결하지 못했습니다".into(),
+                    text: "잠금을 풀고 다시 누르세요".into(),
                     buttons: vec![("다시", "iphone.open", json!({}))],
                     hold: Some(12.0),
                     page: "today",
@@ -183,6 +238,26 @@ fn came(app: &AppHandle, said: mirror::Said) {
     }
     changed(app);
 }
+/// Another one shows itself than the one that was chosen last: a tablet, where it was a phone. The mouse goes to that one,
+/// and nobody has to choose anything.
+fn meant(app: &AppHandle, narrow: f64) {
+    let a = app.state::<Arc<App>>().inner().clone();
+    let mut p = prefs(&a);
+    if a.demo || mirror::is_of(narrow, &p.model) {
+        return;
+    }
+    let all = iphone::devices();
+    let Some(d) = all.iter().filter(|d| mirror::is_of(narrow, &d.model)).max_by_key(|d| d.near) else { return };
+    p.turn_to(&d.id, &d.model);
+    if let Err(e) = a.store().set_setting(PREFS, &json!(p).to_string()) {
+        eprintln!("phone: {}", e.message);
+    }
+    if let Some(r) = RUNS.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+        r.0 = Some(d.id.clone());
+    }
+    mirror::change(&d.id, &d.model);
+    changed(app);
+}
 fn keep(app: &AppHandle, f: impl FnOnce(&mut Prefs)) {
     let a = app.state::<Arc<App>>().inner().clone();
     let was = prefs(&a);
@@ -218,14 +293,37 @@ pub fn resize(app: &AppHandle, larger: bool) -> AppResult<()> {
 }
 /// What the person does at the phone when this app cannot.
 fn by_hand(app: &AppHandle) {
-    say(app, About::Phone, "아이폰에서 화면 미러링을 누르세요", "제어 센터 › 화면 미러링 › .wildchak", 9.0);
+    let tablet = prefs(&app.state::<Arc<App>>()).is_tablet();
+    let title = if tablet {
+        "아이패드에서 화면 미러링을 누르세요"
+    } else {
+        "아이폰에서 화면 미러링을 누르세요"
+    };
+    say(app, About::Phone, title, "제어 센터 › 화면 미러링 › .wildchak", 9.0);
+}
+/// The network of this computer for phones and tablets, with the code their camera reads to join it.
+fn direct() -> AppResult<Value> {
+    let d = ol_platform_windows::direct::now()?;
+    let svg = if d.on { crate::remote::qr(&d.code())? } else { String::new() };
+    Ok(json!({ "on": d.on, "guests": d.guests, "name": d.name, "svg": svg }))
+}
+/// As it was when the app ended.
+pub fn begin_direct(app: &AppHandle) {
+    let a = app.state::<Arc<App>>().inner().clone();
+    if prefs(&a).direct && !a.demo {
+        std::thread::spawn(|| {
+            if let Err(e) = ol_platform_windows::direct::set(true) {
+                eprintln!("direct: {}", e.message);
+            }
+        });
+    }
 }
 /// Asked once: finding the way moves the phone by itself for some seconds.
 fn offer(app: &AppHandle) {
     let note = Note {
         about: About::Phone,
         title: "다음부터 저절로 연결할까요?".into(),
-        text: "아이폰이 5초쯤 스스로 움직입니다".into(),
+        text: "화면이 5초쯤 스스로 움직입니다".into(),
         buttons: vec![("좋아요", "iphone.learn", json!({})), ("나중에", "iphone.later", json!({}))],
         hold: Some(20.0),
         page: "today",
@@ -252,7 +350,7 @@ fn open(app: &AppHandle) -> AppResult<()> {
         by_hand(app);
         return Ok(());
     };
-    say(app, About::Phone, "아이폰에 연결하는 중", "아이폰의 잠금이 풀려 있어야 합니다", 12.0);
+    say(app, About::Phone, "연결하는 중", "잠금이 풀려 있어야 합니다", 12.0);
     mirror::reach(&way);
     Ok(())
 }
@@ -466,7 +564,9 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             return Err(AppError::invalid("기기를 다시 고르세요."));
         }
         let a = h.state::<Arc<App>>().inner().clone();
-        let p = Prefs { device: Some(id), ..prefs(&a) };
+        let model = iphone::devices().into_iter().find(|d| d.id == id).map(|d| d.model).unwrap_or_default();
+        let mut p = prefs(&a);
+        p.turn_to(&id, &model);
         a.store().set_setting(PREFS, &json!(p).to_string())?;
         // Begins anew with the other one.
         iphone::stop();
@@ -506,6 +606,24 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
     r.register(CommandSpec { sources: UI_AND_HOTKEY, ..write("iphone.open") }, move |_, args| {
         parse_args::<NoArgs>(args)?;
         open(&h).map(|()| Value::Null)
+    });
+    r.register(read("iphone.direct"), move |_, args| -> AppResult<Value> {
+        parse_args::<NoArgs>(args)?;
+        direct()
+    });
+    let h = handle.clone();
+    r.register(write("iphone.set_direct"), move |_, args| -> AppResult<Value> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            on: bool,
+        }
+        let on = parse_args::<Args>(args)?.on;
+        if !h.state::<Arc<App>>().demo {
+            ol_platform_windows::direct::set(on)?;
+        }
+        keep(&h, |p| p.direct = on);
+        direct()
     });
     let h = handle.clone();
     r.register(write("iphone.learn"), move |_, args| {

@@ -349,6 +349,7 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
     #[cfg(windows)]
     {
         iphone::refresh(handle);
+        iphone::begin_direct(handle);
         hud::listen(handle);
         meter::listen(handle);
         media_keys::listen(handle);

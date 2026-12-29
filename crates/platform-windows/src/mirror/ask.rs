@@ -19,16 +19,21 @@ impl Ears {
         s.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, PORT)).into())?;
         let s: UdpSocket = s.into();
         s.join_multicast_v4(&GROUP, &Ipv4Addr::UNSPECIFIED)?;
+        // And in the network this computer makes itself, while it does.
+        let _ = s.join_multicast_v4(&GROUP, &Ipv4Addr::new(192, 168, 137, 1));
         Ok(Self(s))
     }
-    /// Who asks for receivers first within that time, of all or of one.
-    pub fn wait(&self, of: Option<IpAddr>, time: Duration) -> Option<IpAddr> {
+    /// Whether that one asks for receivers within that time, or somebody in the network of this computer itself.
+    pub fn wait(&self, of: IpAddr, time: Duration) -> Option<IpAddr> {
         let (began, mut b) = (Instant::now(), [0u8; 9000]);
         loop {
             let left = time.checked_sub(began.elapsed()).filter(|t| !t.is_zero())?;
             self.0.set_read_timeout(Some(left)).ok()?;
             let Ok((n, from)) = self.0.recv_from(&mut b) else { continue };
-            if asks(&b[..n]) && of.is_none_or(|ip| ip == from.ip()) {
+            if asks(&b[..n])
+                && (from.ip() == of
+                    || matches!(from.ip(), IpAddr::V4(v) if v.octets()[..3] == [192, 168, 137] && v.octets()[3] != 1))
+            {
                 return Some(from.ip());
             }
         }

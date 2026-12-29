@@ -524,4 +524,21 @@ mod tests {
         println!("states {:?}, notices {}, with a name {}, to put away {}, battery {power}", a.0, a.1, a.2, a.3);
         assert!(a.0.contains(&Status::On));
     }
+    /// What a phone and a tablet tell of themselves: only the versions are shown.
+    #[test]
+    #[ignore = "needs paired devices nearby"]
+    fn which_versions_they_have() {
+        // SAFETY: this thread is the test's own.
+        let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+        for (d, line) in super::all().unwrap() {
+            println!("{} near {}", d.model, d.near);
+            let Ok(Some(s)) = super::service(&line, super::INFORMATION, BluetoothCacheMode::Uncached) else { continue };
+            let l = s.GetCharacteristicsWithCacheModeAsync(BluetoothCacheMode::Uncached).unwrap().join().unwrap();
+            for c in l.Characteristics().unwrap() {
+                let v = c.ReadValueWithCacheModeAsync(BluetoothCacheMode::Uncached).ok().and_then(|o| o.join().ok());
+                let v = v.and_then(|v| v.Value().ok()).and_then(|v| super::bytes(&v).ok()).unwrap_or_default();
+                println!("  {:04X} {}", c.Uuid().unwrap().data1, String::from_utf8_lossy(&v));
+            }
+        }
+    }
 }

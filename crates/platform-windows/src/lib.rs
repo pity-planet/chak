@@ -56,6 +56,8 @@ pub mod copilot;
 #[cfg(windows)]
 pub mod dark;
 #[cfg(windows)]
+pub mod direct;
+#[cfg(windows)]
 pub mod dock;
 #[cfg(windows)]
 pub mod drag;
