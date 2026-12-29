@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub type Send = Arc<dyn Fn(String) + std::marker::Send + Sync>;
@@ -36,7 +36,12 @@ fn at_button() -> Option<HWND> {
         let place = LPARAM(((p.y as u16 as isize) << 16) | p.x as u16 as isize);
         let mut said = 0usize;
         SendMessageTimeoutW(h, WM_NCHITTEST, WPARAM(0), place, SMTO_ABORTIFHUNG, 120, Some(&mut said));
-        (said as u32 == HTMAXBUTTON).then_some(h)
+        // Apps that know nothing of fine screens count in other points; for them the place in the window has to do.
+        let mut r = RECT::default();
+        GetWindowRect(h, &mut r).ok()?;
+        let k = f64::from(GetDpiForSystem().max(96)) / 96.0;
+        let near = f64::from(p.y - r.top) < 48.0 * k && f64::from(r.right - p.x) < 170.0 * k;
+        (said as u32 == HTMAXBUTTON || near).then_some(h)
     }
 }
 unsafe extern "system" fn heard(_: HWINEVENTHOOK, e: u32, h: HWND, o: i32, _: i32, _: u32, _: u32) {
