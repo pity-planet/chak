@@ -12,6 +12,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 
+const SCREEN: &str = "com.apple.coredevice.displayservice";
 /// What went wrong, for the log only.
 type Fault = String;
 fn at<E: std::fmt::Debug>(what: &'static str) -> impl FnOnce(E) -> Fault {
@@ -71,6 +72,27 @@ impl Way {
         let c = line.connect(info.server_rsd_port).await.map_err(at("list"))?;
         let offers = RsdHandshake::new(c).await.map_err(at("offers"))?;
         Ok(Self { line, offers })
+    }
+    pub(crate) fn parts(&mut self) -> (&mut AdapterHandle, &mut RsdHandshake) {
+        (&mut self.line, &mut self.offers)
+    }
+    /// Opens it, and sees to it that the phone also serves its screen.
+    pub async fn ready(keys: &Keys, to: SocketAddr, dir: &std::path::Path) -> Result<Self, Fault> {
+        let mut way = Self::open(keys, to).await?;
+        if way.has(SCREEN) {
+            return Ok(way);
+        }
+        crate::image::put(&mut way, dir).await?;
+        // It takes a moment until all of it is offered.
+        for _ in 0..20 {
+            drop(way);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            way = Self::open(keys, to).await?;
+            if way.has(SCREEN) {
+                return Ok(way);
+            }
+        }
+        Err("the image is on, and still no screen".into())
     }
     pub fn has(&self, service: &str) -> bool {
         self.offers.services.contains_key(service)
@@ -251,7 +273,7 @@ impl Screen {
     }
 }
 /// How the phone can be reached, what it offers, and how its screen comes: for whoever looks what goes wrong.
-pub fn probe(keys: &Keys, to: Option<SocketAddr>) -> Result<(), IdeviceError> {
+pub fn probe(keys: &Keys, to: Option<SocketAddr>, dir: &std::path::Path) -> Result<(), IdeviceError> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     rt.block_on(async {
         let began = Instant::now();
@@ -266,7 +288,7 @@ pub fn probe(keys: &Keys, to: Option<SocketAddr>) -> Result<(), IdeviceError> {
             },
         };
         eprintln!("near: found after {} ms", began.elapsed().as_millis());
-        let mut way = match Way::open(keys, to).await {
+        let mut way = match Way::ready(keys, to, dir).await {
             Ok(w) => w,
             Err(e) => {
                 eprintln!("near: {e}");

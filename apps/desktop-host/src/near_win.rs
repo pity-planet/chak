@@ -29,6 +29,11 @@ fn now() -> MutexGuard<'static, Now> {
 fn vault() -> impl SecretVault {
     ol_platform_windows::CredentialVault::new("Operating Layer")
 }
+/// Where the image of Apple lies that the phone needs for its screen.
+fn image() -> std::path::PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    base.join("local.operatinglayer.desktop").join("iphone-image")
+}
 fn keys() -> AppResult<Option<Keys>> {
     Ok(vault().get(KEYS)?.and_then(|b| Keys::from_bytes(&b)))
 }
@@ -46,7 +51,7 @@ pub fn probe() -> bool {
         return false;
     }
     match keys() {
-        Ok(Some(k)) if k.paired() => drop(ol_near::link::probe(&k, args.get(1).and_then(|a| a.parse().ok()))),
+        Ok(Some(k)) if k.paired() => drop(ol_near::link::probe(&k, args.get(1).and_then(|a| a.parse().ok()), &image())),
         _ => eprintln!("near: no phone is paired"),
     }
     true
