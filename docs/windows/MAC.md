@@ -50,6 +50,7 @@
 | `Palette.svelte`, `Slide.svelte` | 검색 위쪽에 설정 단추가 생겼습니다. 앱 목록은 `over.list`의 `adding`이 참일 때 Slide Over로 엽니다(윈도우만). | 설정 단추, 앱 목록에서 앱 열기 |
 | `crates/modules/drop` | 에어드롭의 약속을 주고받는 새 모듈입니다. 윈도우에서만 씁니다. 실제 맥과 시험이 필요합니다: 맥에서 `BrowseAllInterfaces`를 켜고 윈도우의 설정 › 아이폰 › 에어드롭을 켠 뒤 서로 보이는지 봅니다. | 전체 빌드, 에어드롭 시험 |
 | `look/dots.ts`, `Slide.svelte`, `api.ts` | 배터리의 작은 점 숫자(`small`)가 생겼습니다. 창 화면의 아이폰 줄과 `over.list`의 `kept`는 윈도우만 씁니다. | 창 화면에 아이폰 줄이 나오지 않는지, Dock 배터리 |
+| `Cargo.toml`, `apps/air-helper` | 윈도우에서만 하는 일이 있는 새 프로그램입니다. 맥에서는 빈 프로그램으로 빌드됩니다. | 전체 빌드 |
 | `capabilities/main.json` | 윈도우 화면 이름이 늘었습니다. | 없음 |
 | `apps/desktop-host/Cargo.toml`, `.gitattributes` | 시험 기능이 윈도우 쪽도 켭니다. 글꼴 파일은 줄바꿈을 바꾸지 않습니다. | 맥에서 `selftest` 빌드가 되는지 |
 
