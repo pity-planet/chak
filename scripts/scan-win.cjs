@@ -2,7 +2,10 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { USERNAME, COMPUTERNAME } = process.env
 if (!USERNAME || !COMPUTERNAME) throw Error('Missing Windows identity')
-const needles = [USERNAME, COMPUTERNAME, 'C:\\Users\\' + USERNAME].map(s => s.toLowerCase())
+// A name of one or two letters stands in every file by itself; then only the folder that carries it tells anything.
+const alone = [USERNAME, COMPUTERNAME].filter(s => s.length > 2)
+const homes = ['C:\\Users\\' + USERNAME + '\\', 'C:/Users/' + USERNAME + '/', 'C:\\\\Users\\\\' + USERNAME + '\\\\']
+const needles = [...alone, ...homes].map(s => s.toLowerCase())
 function scan(file) {
   if (fs.statSync(file).isDirectory()) {
     for (const child of fs.readdirSync(file)) scan(path.join(file, child))
