@@ -15,7 +15,10 @@ pub struct Keys {
 }
 impl Keys {
     pub fn new(name: &str) -> Self {
-        Self { file: RpPairingFile::generate(name), own: PairableHostInfo::generate(name, "").alt_irk }
+        let mut file = RpPairingFile::generate(name);
+        // Made of the name otherwise, which is the same at every computer with this app.
+        file.identifier = crate::link::number().to_string().to_uppercase();
+        Self { file, own: PairableHostInfo::generate(name, "").alt_irk }
     }
     pub fn to_bytes(&self) -> Vec<u8> {
         [self.own.as_slice(), &self.file.to_bytes()].concat()
@@ -109,6 +112,7 @@ mod tests {
         let k = Keys::new("a");
         let again = Keys::from_bytes(&k.to_bytes()).unwrap();
         assert_eq!((again.own, again.file.identifier()), (k.own, k.file.identifier()));
+        assert_ne!(Keys::new("a").file.identifier(), k.file.identifier());
         assert!(!again.paired() && Keys::from_bytes(b"short").is_none());
     }
 }

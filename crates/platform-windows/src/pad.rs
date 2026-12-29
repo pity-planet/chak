@@ -83,6 +83,13 @@ impl Drop for Pad {
         let _ = TcpStream::connect_timeout(&([127, 0, 0, 1], self.port).into(), Duration::from_millis(200));
     }
 }
+/// The addresses of this computer in the networks it is in.
+pub(crate) fn own() -> Vec<std::net::Ipv4Addr> {
+    use std::net::ToSocketAddrs;
+    let name = std::env::var("COMPUTERNAME").unwrap_or_default();
+    let all = (name.as_str(), 0).to_socket_addrs().map(|a| a.collect::<Vec<_>>()).unwrap_or_default();
+    all.into_iter().filter_map(|a| if let IpAddr::V4(v) = a.ip() { Some(v) } else { None }).collect()
+}
 /// The system gives every hasher keys of its own by chance.
 fn number() -> u64 {
     use std::hash::{BuildHasher, Hasher};

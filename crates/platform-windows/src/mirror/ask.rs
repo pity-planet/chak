@@ -51,6 +51,30 @@ impl Ears {
         let _ = self.0.set_nonblocking(false);
     }
 }
+/// Tells for so long which questions about pairing others in the network ask: for whoever looks why a phone does not come.
+pub fn overhear(time: Duration) {
+    let Ok(e) = Ears::new() else { return eprintln!("near: cannot listen") };
+    for i in crate::pad::own() {
+        let _ = e.0.join_multicast_v4(&GROUP, &i);
+    }
+    let (began, mut b, mut told) = (Instant::now(), [0u8; 9000], std::collections::HashSet::new());
+    while began.elapsed() < time {
+        let _ = e.0.set_read_timeout(Some(Duration::from_millis(500)));
+        let Ok((n, from)) = e.0.recv_from(&mut b) else { continue };
+        let (d, has) = (&b[..n], |name: &[u8]| b[..n].windows(name.len()).any(|w| w == name));
+        let IpAddr::V4(ip) = from.ip() else { continue };
+        if crate::pad::own().contains(&ip) || d.len() < 12 {
+            continue;
+        }
+        for name in [&b"pairable-host"[..], b"_remotepairing", b"_airplay", b"_companion-link", b"_apple-pairable"] {
+            let ask = d[2] & 0x80 == 0;
+            if has(name) && told.insert((ip, name, ask)) {
+                let name = String::from_utf8_lossy(name);
+                eprintln!("near: .{} {} {name}", ip.octets()[3], if ask { "asks for" } else { "tells of" });
+            }
+        }
+    }
+}
 /// A question for receivers, and no answer of one.
 fn asks(d: &[u8]) -> bool {
     let has = |name: &[u8]| d.windows(name.len()).any(|w| w == name);

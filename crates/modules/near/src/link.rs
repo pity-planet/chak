@@ -88,7 +88,7 @@ impl Way {
         let mut client: show::DisplayServiceClient<Box<dyn idevice::ReadWrite>> =
             self.offers.connect(&mut self.line).await.map_err(at("display"))?;
         let ssrc = rand();
-        let session = idevice_uuid();
+        let session = number();
         let info = show::CallInfoBlob {
             call_id: rand(),
             client_version: 1,
@@ -125,7 +125,8 @@ fn rand() -> u32 {
     use std::hash::{BuildHasher, Hasher};
     std::hash::RandomState::new().build_hasher().finish() as u32
 }
-fn idevice_uuid() -> uuid::Uuid {
+/// One that nobody else has.
+pub(crate) fn number() -> uuid::Uuid {
     let n = (0..4).fold(0u128, |a, _| (a << 32) | u128::from(rand()));
     uuid::Builder::from_random_bytes(n.to_be_bytes()).into_uuid()
 }

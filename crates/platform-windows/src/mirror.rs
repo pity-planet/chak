@@ -269,6 +269,7 @@ pub fn change(device: &str, model: &str) -> bool {
     kind::set(model);
     say(&format!("device\t{device}\t{model}"))
 }
+pub use ask::overhear;
 /// What was copied on the phone comes here. That takes the phone to a page of this app for a moment.
 pub fn fetch() -> bool {
     say("fetch")

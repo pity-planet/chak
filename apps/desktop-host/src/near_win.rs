@@ -72,6 +72,7 @@ fn begin(app: &AppHandle) -> AppResult<()> {
             return Err(e);
         }
     };
+    std::thread::spawn(|| ol_platform_windows::mirror::overhear(Duration::from_secs(900)));
     let app = app.clone();
     std::thread::spawn(move || {
         let h = app.clone();
