@@ -337,17 +337,19 @@ impl Share {
         rx.source().set_read_timeout(limit).map_err(wire::gone)?;
         s.set_write_timeout(limit.or(Some(STILL))).map_err(wire::gone)?;
         let tx = Arc::new(tx);
+        let over = Arc::new(AtomicBool::new(false));
         if pulse {
+            let disconnected = over.clone();
             let weak = Arc::downgrade(&tx);
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_millis(250));
                 let Some(sender) = weak.upgrade() else { break };
                 if sender.send(&Hand::Pulse).is_err() {
+                    disconnected.store(true, Ordering::SeqCst);
                     break;
                 }
             });
         }
-        let over = Arc::new(AtomicBool::new(false));
         let ended = over.clone();
         std::thread::spawn(move || {
             while let Ok(reply) = rx.read::<Answer>() {
@@ -446,8 +448,11 @@ pub struct Reach {
     over: Arc<AtomicBool>,
 }
 impl Reach {
+    pub fn connected(&self) -> bool {
+        !self.over.load(Ordering::SeqCst)
+    }
     pub fn tell(&self, h: &Hand) -> bool {
-        !self.over.load(Ordering::SeqCst) && self.tx.send(h).is_ok()
+        self.connected() && self.tx.send(h).is_ok()
     }
 }
 impl Drop for Reach {

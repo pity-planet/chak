@@ -128,6 +128,9 @@ struct Window {
 /// How far the plan of one assistant is used.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 struct Plan {
+    #[cfg(windows)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tokens: Option<u64>,
     id: &'static str,
     name: &'static str,
     /// The five hours and the week. `None` is not known, and nothing is guessed.
@@ -163,6 +166,8 @@ fn plan(id: &'static str, s: [Option<Standing>; 2], need: Need, now: i64, offset
     let windows = [window(0), window(1)];
     let none = windows.iter().all(Option::is_none);
     Plan {
+        #[cfg(windows)]
+        tokens: None,
         id,
         name: if id == "claude" { "Claude" } else { "Codex" },
         age: s.iter().flatten().filter_map(|s| s.age).max().map(since),
@@ -336,6 +341,34 @@ fn count_up(app: &AppHandle, p: &Prefs) -> AppResult<(Vec<Plan>, Vec<Line>)> {
     #[cfg(not(windows))]
     let codex = plan("codex", records.standing(now, None), CODEX_NEEDS, now, offset);
     let plans = vec![codex, plan("claude", claude, claude_needs(crate::progress::status_line(app)), now, offset)];
+    #[cfg(windows)]
+    let plans = {
+        let mut cards = plans;
+        let shift = i64::from(offset) * 60;
+        let since = ((now + shift).div_euclid(86400) + 1 - p.days()) * 86400 - shift;
+        let tokens = if state.demo || state.is_paused() { None } else { ol_spend::gemini::total(&home, since) };
+        let installed = std::env::var_os("PATH").is_some_and(|paths| {
+            std::env::split_paths(&paths)
+                .filter(|d| d.is_absolute())
+                .any(|d| ["gemini.cmd", "gemini.exe"].iter().any(|name| d.join(name).is_file()))
+        });
+        let (action, hint) = match (tokens, installed) {
+            (Some(_), _) => ("refresh", None),
+            (None, true) => ("refresh", Some("터미널에서 gemini를 열고 로그인한 뒤 한 번 질문하세요.")),
+            (None, false) => ("geminiinstall", Some("Gemini CLI를 찾지 못했습니다.")),
+        };
+        cards.push(Plan {
+            id: "gemini",
+            name: "Gemini",
+            tokens,
+            windows: [None, None],
+            age: None,
+            state: None,
+            action: Some(action),
+            hint,
+        });
+        cards
+    };
     Ok((plans, lines(report, p)))
 }
 
@@ -373,7 +406,11 @@ mod shape {
                 #[cfg(windows)]
                 probe: p.id == "claude" && matches!(p.state, Some("wait" | "connect" | "theirs")),
                 note: p.hint.map(Into::into).or_else(|| p.age.clone()).unwrap_or_default(),
-                color: if p.id == "claude" { WARM[0] } else { COOL[1] },
+                color: match p.id {
+                    "claude" => WARM[0],
+                    "gemini" => COOL[0],
+                    _ => COOL[1],
+                },
             })
             .collect()
     }
@@ -384,6 +421,22 @@ mod shape {
             .into_iter()
             .zip(all)
             .map(|(says, p)| {
+                #[cfg(windows)]
+                if p.id == "gemini" {
+                    // Token counts have no known denominator. Show the value without a percentage.
+                    return Ring {
+                        name: p.name.into(),
+                        share: 0.,
+                        label: p.tokens.map_or_else(|| "–".into(), count),
+                        second: None,
+                        color: says.color,
+                        app: None,
+                        says: Says::Plan(meter::Plan {
+                            note: p.tokens.map_or(says.note, |n| format!("{n} 토큰 · Gemini CLI")),
+                            ..says
+                        }),
+                    };
+                }
                 let [five, week] = &p.windows;
                 Ring {
                     name: p.name.into(),
@@ -641,8 +694,11 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
                     crate::codex_win::login()?;
                     Ok(json!("로그인 창을 열었습니다"))
                 }
-                action @ (CodexAction::ClaudeInstall | CodexAction::GeminiInstall | CodexAction::ClaudeUsage |
-                    CodexAction::CodexUsage | CodexAction::GeminiUsage) => {
+                action @ (CodexAction::ClaudeInstall
+                | CodexAction::GeminiInstall
+                | CodexAction::ClaudeUsage
+                | CodexAction::CodexUsage
+                | CodexAction::GeminiUsage) => {
                     let url = match action {
                         CodexAction::ClaudeInstall => "https://code.claude.com/docs/en/setup",
                         CodexAction::GeminiInstall => "https://geminicli.com/docs/get-started/",
@@ -670,30 +726,16 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         let (plans, lines) = if p.on { count_up(&h, &p)? } else { Default::default() };
         #[cfg(windows)]
         let plans = {
-            let mut cards = serde_json::to_value(plans).map_err(|_| AppError::internal("사용량을 표시할 수 없습니다."))?;
+            let mut cards =
+                serde_json::to_value(plans).map_err(|_| AppError::internal("사용량을 표시할 수 없습니다."))?;
             if p.on {
                 let state = h.state::<Arc<App>>();
                 let home = h.path().home_dir().map_err(|_| AppError::internal("홈 폴더를 찾지 못했습니다."))?;
-                let now = crate::focus::unix();
-                let offset = i64::from(state.platform.local_offset(now)) * 60;
-                let since = ((now + offset).div_euclid(86400) + 1 - p.days()) * 86400 - offset;
-                let tokens = if state.demo || state.is_paused() { None } else { ol_spend::gemini::total(&home, since) };
-                if let Some(list) = cards.as_array_mut() {
-                    if let Some(c) = list.iter_mut().find(|c| c["id"] == "claude") {
-                        if !state.demo && probe::executable(home).is_none() && c["state"].is_string() {
-                            c["action"] = json!("claudeinstall");
-                            c["hint"] = json!("Claude Code 설치가 필요합니다.");
-                        }
+                if let Some(c) = cards.as_array_mut().and_then(|list| list.iter_mut().find(|c| c["id"] == "claude")) {
+                    if !state.demo && probe::executable(home).is_none() && c["state"].is_string() {
+                        c["action"] = json!("claudeinstall");
+                        c["hint"] = json!("Claude Code 설치가 필요합니다.");
                     }
-                    let installed = std::env::var_os("PATH").is_some_and(|paths| {
-                        std::env::split_paths(&paths).filter(|d| d.is_absolute())
-                            .any(|d| ["gemini.cmd", "gemini.exe"].iter().any(|name| d.join(name).is_file()))
-                    });
-                    let action = if installed || tokens.is_some() { "refresh" } else { "geminiinstall" };
-                    list.push(json!({"id":"gemini","name":"Gemini","tokens":tokens,"windows":[null,null],
-                        "age":null,"state":null,"action":action,"hint":if tokens.is_some() { None }
-                        else if installed { Some("이 기간에 Gemini CLI가 기록한 토큰 수가 없습니다.") }
-                        else { Some("Gemini CLI를 찾지 못했습니다.") }}));
                 }
             }
             cards
@@ -771,6 +813,26 @@ mod tests {
         assert!((lines(rows(), &Prefs { period: 1, ..p })[0].share - 6.0 / 35.0).abs() < 1e-9);
         assert_eq!(Prefs::default().on, cfg!(windows));
     }
+    #[cfg(windows)]
+    #[test]
+    fn gemini_tokens_are_not_a_plan_percentage() {
+        let card = Plan {
+            id: "gemini",
+            name: "Gemini",
+            windows: [None, None],
+            tokens: Some(31),
+            action: Some("refresh"),
+            age: None,
+            state: None,
+            hint: None,
+        };
+        let rings = shape::rings(&[card], &[], &Prefs { show: 0, ..Default::default() });
+        assert_eq!(rings.len(), 1);
+        assert_eq!(rings[0].label, "31");
+        assert!(rings[0].app.is_none());
+        assert!(rings[0].second.is_none());
+    }
+
     #[test]
     fn older_settings_still_load() {
         // As version 0.2.0 wrote it: percent was the first choice, and there was no height.

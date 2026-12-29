@@ -244,7 +244,7 @@
       <div class="find" onkeydown={onFindKey}><Pix name="search" size={13} /><input id="find" type="text" bind:value={query} placeholder="설정 검색" aria-label="설정 검색" spellcheck="false" autocomplete="off" /></div>
     </div>
     <div class="list">
-      {#if !mac && ((explore && unseen.length && !query.trim()) || (query.trim() && "둘러보기 처음 안내 다시 보기".includes(query.trim())))}
+      {#if !mac && ((explore && unseen.length && !query.trim()) || (unseen.length && query.trim() && "둘러보기 처음 안내 다시 보기".includes(query.trim())))}
         <button class="plate" type="button" onclick={() => step = 5}>둘러보기</button>
       {/if}
       {#if query.trim()}

@@ -569,9 +569,46 @@ unsafe extern "system" fn on_edge(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
 
 // ---- the mouse and the keyboard
 
+const DISCONNECT: usize = 413;
 fn aim(l: LPARAM) {
     let me = g(|g| g.me.get());
     let (r, (x, y)) = (frame_of(me), both(l));
+    // SAFETY: standard child button owned by this window.
+    unsafe {
+        let mut button = GetDlgItem(Some(me), DISCONNECT as i32).unwrap_or_default();
+        if y < 46 && g(|g| g.buttons.get() == 0) {
+            if button.is_invalid() {
+                button = CreateWindowExW(
+                    WINDOW_EX_STYLE::default(),
+                    w!("BUTTON"),
+                    w!("연결 끊기"),
+                    WS_CHILD,
+                    0,
+                    0,
+                    0,
+                    0,
+                    Some(me),
+                    Some(HMENU(DISCONNECT as _)),
+                    None,
+                    None,
+                )
+                .unwrap_or_default();
+            }
+            if !button.is_invalid() {
+                let _ = SetWindowPos(
+                    button,
+                    Some(HWND_TOP),
+                    (r.w as i32 - 104) / 2,
+                    6,
+                    104,
+                    34,
+                    SWP_SHOWWINDOW | SWP_NOACTIVATE,
+                );
+            }
+        } else if !button.is_invalid() {
+            let _ = ShowWindow(button, SW_HIDE);
+        }
+    }
     let (w, h) = points();
     let at = (f64::from(x) / r.w.max(1.0) * w, f64::from(y) / r.h.max(1.0) * h);
     if !g(|g| g.inside.replace(true)) {
@@ -887,6 +924,12 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
             }
             WM_MOUSEMOVE => aim(l),
             WM_MOUSELEAVE => {
+                if let Ok(button) = GetDlgItem(Some(h), DISCONNECT as i32) {
+                    let mut cursor = POINT::default();
+                    if GetCursorPos(&mut cursor).is_err() || WindowFromPoint(cursor) != button {
+                        let _ = ShowWindow(button, SW_HIDE);
+                    }
+                }
                 g(|g| g.inside.set(false));
                 hover(false);
             }
@@ -969,6 +1012,10 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
                 if !all.is_empty() {
                     give(Do::Carry(Order::Files(all)));
                 }
+                return zero;
+            }
+            WM_COMMAND if w.0 == DISCONNECT && l.0 != 0 => {
+                let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
                 return zero;
             }
             WM_CLOSE => {
@@ -1130,6 +1177,7 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
             hands::News::NotCarried => say("carried nothing"),
             hands::News::VideoFailed => say("video-failed"),
             hands::News::Fading => say("fading"),
+            hands::News::PairFailed => say("pair-failed"),
             hands::News::ImageFailed => say("image-failed"),
             hands::News::Reached(there) => say(if there { "reached 1" } else { "reached 0" }),
         };
@@ -1169,6 +1217,9 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
                     continue;
                 }
                 if line == "open" {
+                    if near && touch::opening() {
+                        continue;
+                    }
                     let _ = bring.as_ref().map(|b| b.send(()));
                     continue;
                 }

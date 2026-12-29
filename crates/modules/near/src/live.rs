@@ -66,6 +66,8 @@ fn fading_requires_three_consecutive_bad_windows() {
         assert_eq!(run, expected);
     }
     assert_eq!(loss_run(2, 1200, 5), 0);
+    assert_eq!(loss_run(2, 76, 4), 3);
+    assert_eq!(loss_run(2, 77, 4), 0);
 }
 
 pub enum Got<'a> {
@@ -126,25 +128,41 @@ async fn look(way: &mut Way) -> Option<Glass> {
 // marker must never stop a newly opened display.
 static SCREEN_OWNER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Retry only an interrupted session of this pairing. Called on a reconnect event.
-/// Never starts a display, installs an image, or opens an input device.
-pub fn finish_pending(keys: &Keys, dir: &Path) {
-    let Ok(_owner) = SCREEN_OWNER.try_lock() else { return };
-    let Ok(id) = uuid::Uuid::parse_str(&keys.file().identifier) else { return };
-    let pending = dir.join(format!("{id}.stream"));
-    if !pending.is_file() { return; }
-    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
-    rt.block_on(async {
-        let _ = tokio::time::timeout(Duration::from_secs(6), async {
-            let Some(to) = crate::link::find(keys, Duration::from_secs(2)).await else { return };
-            let Ok(mut way) = Way::open(keys, to).await else { return };
-            if let Ok(mut client) = way.service().await {
-                if pending.is_file() && crate::link::stop_display(&mut client).await {
-                    let _ = std::fs::remove_file(&pending);
-                }
+/// Lies there from the beginning of a screen until the phone has said that it sends no more.
+fn mark(keys: &Keys, dir: &Path) -> Option<std::path::PathBuf> {
+    uuid::Uuid::parse_str(&keys.file().identifier).ok().map(|id| dir.join(format!("{id}.stream")))
+}
+/// A phone that was never told to stop keeps its camera dark until it is started anew. So who left without its answer
+/// goes there once more, by a way of its own, only to say so. Not while a screen is looked at: it stops them all.
+pub fn settle(keys: &Keys, dir: &Path, tries: u32) -> bool {
+    let Ok(_owner) = SCREEN_OWNER.try_lock() else { return false };
+    let Some(pending) = mark(keys, dir).filter(|p| p.is_file()) else { return true };
+    let Ok(rt) = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build() else {
+        return false;
+    };
+    let done = rt.block_on(async {
+        for n in 0..tries {
+            if n > 0 {
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
-        }).await;
+            let ask = async {
+                let to = crate::link::find(keys, Duration::from_secs(5)).await?;
+                let mut way = Way::ready(keys, to, dir).await.ok()?;
+                let mut client = way.display().await.ok()?;
+                crate::link::stop_display(&mut client).await.then_some(())
+            };
+            if matches!(tokio::time::timeout(Duration::from_secs(9), ask).await, Ok(Some(()))) {
+                return true;
+            }
+        }
+        false
     });
+    rt.shutdown_timeout(Duration::from_millis(300));
+    if done {
+        let _ = std::fs::remove_file(pending);
+    }
+    eprintln!("near: settled: {done}");
+    done
 }
 
 /// Until the phone goes away or `got` says that it is enough.
@@ -171,8 +189,7 @@ pub fn live(
         if !got(Got::Open(way.model(), to.ip(), form)) {
             return Ok(());
         }
-        let pairing = uuid::Uuid::parse_str(&keys.file().identifier).map_err(|_| "invalid pairing identifier")?;
-        let pending = dir.join(format!("{pairing}.stream"));
+        let pending = mark(keys, dir).ok_or("invalid pairing identifier")?;
         // stopAll can affect other viewers. Only retry for an interrupted session of this pairing.
         // Use a separate control stream: a late reply must not be mistaken for the start reply.
         if pending.is_file() {
@@ -206,6 +223,7 @@ pub fn live(
                 }
             }
         });
+        crate::latency::reset();
         let mut interval = Instant::now();
         let mut before = (0, 0);
         let mut bad = 0;
@@ -223,7 +241,7 @@ pub fn live(
                         before = count;
                         interval = Instant::now();
                         bad = loss_run(bad, received, missing);
-                        if bad == 3 && !got(Got::Fading) {
+                        if bad >= 3 && bad.is_multiple_of(3) && !got(Got::Fading) {
                             break Ok(());
                         }
                     }
@@ -318,8 +336,12 @@ async fn hands(
                     .filter(|f| f.touching)
                     .map(|f| TouchscreenContact { identity: f.identity, touching: false, x: f.x, y: f.y })
                     .collect();
-                crate::latency::input();
-                hid.send_multitouch(&all, None).await.map_err(|e| format!("touch: {e:?}"))
+                let started = crate::latency::input();
+                let sent = hid.send_multitouch(&all, None).await;
+                if sent.is_ok() {
+                    crate::latency::sent(started);
+                }
+                sent.map_err(|e| format!("touch: {e:?}"))
             }
             Give::Keys(k) => {
                 if keyboard.is_none() {

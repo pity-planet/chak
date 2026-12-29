@@ -13,8 +13,7 @@
   function visit(page: PageId) { close(); go(page); }
   onMount(() => {
     dialog.showModal();
-    const end = setTimeout(close, 29500);
-    return () => { clearTimeout(end); dialog.close(); };
+    return () => dialog.close();
   });
   $effect(() => {
     const current = step;
@@ -46,7 +45,7 @@
       <h1>다른 컴퓨터와 함께 쓸까요?</h1>
       <button class="btn strong" onclick={() => visit("share")}>기기 함께 쓰기</button>
     {:else if step === 4}
-      <button class="btn strong" onclick={close}>바로 쓰기</button>
+      <h1>준비됐습니다</h1>
     {:else}
       <h1>둘러보기</h1>
       {#each unseen as [id, line]}
@@ -57,7 +56,7 @@
   </div>
   <footer>
     {#if step < 4}<button class="btn" onclick={() => step++}>{step < 2 ? "다음" : "나중에"}</button>{/if}
-    <button class="btn" onclick={close}>{step === 5 ? "닫기" : "건너뛰기"}</button>
+    <button class="btn" onclick={close}>{step === 5 ? "닫기" : step === 4 ? "바로 쓰기" : "건너뛰기"}</button>
   </footer>
 </dialog>
 

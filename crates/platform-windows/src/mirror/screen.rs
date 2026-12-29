@@ -208,7 +208,11 @@ pub fn video_status() -> &'static str {
         match result {
             Ok(()) => "ready",
             Err(e) if e.code() == MF_E_TOPO_CODEC_NOT_FOUND => {
-                if super::software::Software::open().is_some() { "ready" } else { "missing" }
+                if super::software::Software::open().is_some() {
+                    "ready"
+                } else {
+                    "missing"
+                }
             }
             Err(_) => "failed",
         }
@@ -263,7 +267,19 @@ impl Screen {
             };
             let chain = factory.CreateSwapChainForHwnd(&device, window.0, &form, None, None)?;
             let (video, paint) = (device.cast()?, context.cast()?);
-            Ok(Self { device, context, video, paint, chain, manager, decoder: None, software: None, window, side, _media: media })
+            Ok(Self {
+                device,
+                context,
+                video,
+                paint,
+                chain,
+                manager,
+                decoder: None,
+                software: None,
+                window,
+                side,
+                _media: media,
+            })
         }
     }
     #[cfg(test)]

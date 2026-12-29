@@ -31,7 +31,8 @@
   /** Along the side and away from the screen's edge, as points of the page. */
   const place = (along: number, far: number) => [right ? v!.w - far : far, along] as const;
   const rows = $derived<[string, Pic, string][]>(!v ? [] : [
-    ["in", right ? "right" : "left", "넣기"], ["keep", "pin", kept ? "고정 풀기" : "고정"],
+    ["in", right ? "right" : "left", "넣기"],
+    ...(v.phone ? [["disconnect", "close", "연결 끊기"] as [string, Pic, string]] : []), ["keep", "pin", kept ? "고정 풀기" : "고정"],
     ...others.map((i) => [`slot ${i.slot}`, i.shown ? "ok" : "stack", i.appName] as [string, Pic, string]),
     ...(stack.phone && !v.phone ? [["phone", "phone", "아이폰"] as [string, Pic, string]] : []), ["add", "plus", "앱 추가"],
     ...(v.phone ? [["home", "phone", "홈 화면"], ["apps", "windows", "앱 전환"], ["fetch", "copy", "복사 가져오기"], ["choose", "down", "파일 받기"], ["size", "phone", "크기"]] as [string, Pic, string][] : [["width", v.wide ? "minus" : "plus", v.wide ? "좁게" : "넓게"] as [string, Pic, string]]), ["out", "out", "창으로 꺼내기"],

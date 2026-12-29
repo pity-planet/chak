@@ -48,13 +48,25 @@ pub struct Peer {
 #[serde(tag = "t", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Hand {
     Pulse,
-    Enter { side: u8, along: u16 },
+    Enter {
+        side: u8,
+        along: u16,
+    },
     /// The buttons that are down, how far it went in points, and the wheel, 120 for a notch.
-    Mouse { b: u8, x: i32, y: i32, w: i32 },
+    Mouse {
+        b: u8,
+        x: i32,
+        y: i32,
+        w: i32,
+    },
     /// What is held, in the form of a USB keyboard: the eight that go with others, nothing, and six more.
-    Keys { k: [u8; 8] },
+    Keys {
+        k: [u8; 8],
+    },
     /// A key for sound or music by its USB number, or zero when it is let go.
-    Media { m: u16 },
+    Media {
+        m: u16,
+    },
 }
 
 pub(crate) fn random<const N: usize>() -> ol_core::AppResult<[u8; N]> {

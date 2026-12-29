@@ -82,6 +82,20 @@ pub fn stop() {
 }
 
 impl Hands {
+    fn new(to: Sender<Out>, by: f64, caps: bool, whose: Whose) -> Self {
+        Hands {
+            to,
+            held: Held::default(),
+            buttons: 0,
+            down: HashSet::new(),
+            leaving: false,
+            rest: (0.0, 0.0),
+            turn: 0,
+            by,
+            caps,
+            whose,
+        }
+    }
     fn key(&mut self, e: &KBDLLHOOKSTRUCT) -> bool {
         let (up, extended) = (e.flags.0 & LLKHF_UP.0 != 0, e.flags.0 & LLKHF_EXTENDED.0 != 0);
         let place = (e.scanCode, extended);
@@ -91,11 +105,15 @@ impl Hands {
         if !up {
             self.down.insert(place);
         }
-        let Some(key) = keys::at(e.scanCode, extended, e.vkCode as u16, self.caps, self.whose) else { return true };
-        if !self.leaving {
-            for s in self.held.next(key, up) {
-                let _ = self.to.send(Out::Say(s));
+        if self.leaving {
+            if self.down.is_empty() {
+                let _ = self.to.send(Out::End);
             }
+            return true;
+        }
+        let Some(key) = keys::at(e.scanCode, extended, e.vkCode as u16, self.caps, self.whose) else { return true };
+        for s in self.held.next(key, up) {
+            let _ = self.to.send(Out::Say(s));
         }
         let held = |all: &[(u32, bool)]| all.iter().any(|k| self.down.contains(k));
         if held(&[(0x1D, false), (0x1D, true)])
@@ -104,9 +122,7 @@ impl Hands {
         {
             self.leaving = true;
         }
-        if self.leaving && self.down.is_empty() {
-            let _ = self.to.send(Out::End);
-        }
+
         true
     }
     fn mouse(&mut self, what: u32, e: &MSLLHOOKSTRUCT) -> bool {
@@ -175,18 +191,7 @@ impl Hooks {
     fn new(to: Sender<Out>, by: f64, caps: bool, whose: Whose) -> Option<Self> {
         let (ready, started) = channel();
         let thread = std::thread::spawn(move || {
-            let hands = Hands {
-                to,
-                held: Held::default(),
-                buttons: 0,
-                down: HashSet::new(),
-                leaving: false,
-                rest: (0.0, 0.0),
-                turn: 0,
-                by,
-                caps,
-                whose,
-            };
+            let hands = Hands::new(to, by, caps, whose);
             HANDS.set(Some(hands));
             // SAFETY: static functions; the hooks live as long as the loop of this thread and are taken away after it.
             unsafe {
@@ -289,7 +294,10 @@ fn run(
         }
     };
     let began = Instant::now();
-    while !ear.there() {
+    if matches!(ear, Ear::Far(_)) && (!ear.there() || crate::adapter::locked()) {
+        return Told::Lost;
+    }
+    while !matches!(ear, Ear::Far(_)) && !ear.there() {
         if began.elapsed() > PATIENCE {
             return Told::Refused;
         }
@@ -301,7 +309,11 @@ fn run(
     told(Told::Began);
     let mut last = Instant::now();
     let end = 'on: loop {
-        let mut next = match from.recv_timeout(if matches!(ear, Ear::Far(_)) { Duration::from_millis(100) } else { Duration::from_secs(1) }) {
+        let mut next = match from.recv_timeout(if matches!(ear, Ear::Far(_)) {
+            Duration::from_millis(100)
+        } else {
+            Duration::from_secs(1)
+        }) {
             Ok(o) => Some(o),
             Err(RecvTimeoutError::Disconnected) => break Told::Ended,
             Err(RecvTimeoutError::Timeout) => {
@@ -319,7 +331,7 @@ fn run(
         while let Some(mut now) = next.take() {
             // What has moved while the last one was on its way goes as one.
             if let Out::Mouse { buttons, dx, dy, wheel } = &mut now {
-                for o in from.try_iter() {
+                for o in from.try_iter().take(64) {
                     match o {
                         Out::Mouse { buttons: b, dx: x, dy: y, wheel: w } if b == *buttons => {
                             (*dx, *dy, *wheel) = (*dx + x, *dy + y, *wheel + w);
@@ -337,7 +349,7 @@ fn run(
             if matches!(ear, Ear::Far(_)) && crate::adapter::locked() {
                 break 'on Told::Ended;
             }
-            if !ear.tell(&now) && !ear.there() {
+            if !ear.tell(&now) && (matches!(ear, Ear::Far(_)) || !ear.there()) {
                 break 'on Told::Lost;
             }
         }
@@ -348,4 +360,26 @@ fn run(
         ear.tell(&o);
     }
     end
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn local_escape_waits_for_release_even_with_an_unmapped_key() {
+        let (to, from) = channel();
+        let mut hands = Hands::new(to, 1., false, Whose::Windows);
+        let key = |scan, flags| KBDLLHOOKSTRUCT { scanCode: scan, flags, ..Default::default() };
+        let plain = KBDLLHOOKSTRUCT::default().flags;
+        assert!(!hands.key(&key(0x1d, LLKHF_UP)));
+        assert!(hands.key(&key(0x1d, plain)));
+        assert!(hands.key(&key(0x38, plain)));
+        assert!(hands.leaving);
+        assert!(hands.key(&key(0xff, plain)));
+        assert!(hands.key(&key(0x38, LLKHF_UP)));
+        assert!(hands.key(&key(0x1d, LLKHF_UP)));
+        assert!(!from.try_iter().any(|out| matches!(out, Out::End)));
+        assert!(hands.key(&key(0xff, LLKHF_UP)));
+        assert!(matches!(from.try_recv(), Ok(Out::End)));
+    }
 }

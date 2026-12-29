@@ -60,7 +60,12 @@ impl Way {
         let mut file = keys.file().clone();
         let mut pair = RemotePairingClient::new(RpPairingSocket::new(c), "chak");
         pair.attempt_pair_verify().await.map_err(at("greet"))?;
-        pair.validate_pairing(&mut file).await.map_err(at("know"))?;
+        pair.validate_pairing(&mut file).await.map_err(|e| match e {
+            IdeviceError::RemotePairing(idevice::remote_pairing::errors::RemotePairingError::PairVerifyFailed) => {
+                "pair-refused".to_string()
+            }
+            _ => "validation interrupted".to_string(),
+        })?;
         let port = pair.create_tcp_listener().await.map_err(at("ask"))?;
         let c = TcpStream::connect(SocketAddr::new(to.ip(), port)).await.map_err(at("line"))?;
         let _ = c.set_nodelay(true);
@@ -123,6 +128,10 @@ impl Way {
     pub fn offers(&self) -> Vec<&str> {
         self.offers.services.keys().map(String::as_str).collect()
     }
+    /// Asks the service of the screen without beginning it.
+    pub(crate) async fn display(&mut self) -> Result<show::DisplayServiceClient<Box<dyn idevice::ReadWrite>>, Fault> {
+        self.offers.connect(&mut self.line).await.map_err(at("display"))
+    }
     /// Begins the screen. The pictures come at the place that is returned.
     pub async fn screen(&mut self) -> Result<Screen, Fault> {
         self.screen_of(1).await
@@ -169,7 +178,7 @@ impl Way {
     }
 }
 pub(crate) async fn stop_display(client: &mut show::DisplayServiceClient<Box<dyn idevice::ReadWrite>>) -> bool {
-    match tokio::time::timeout(Duration::from_millis(400), client.stop_media_stream()).await {
+    match tokio::time::timeout(Duration::from_millis(1500), client.stop_media_stream()).await {
         Ok(Ok(_)) => return true,
         Ok(Err(_)) => eprintln!("near: screen stop failed"),
         Err(_) => eprintln!("near: screen stop timed out"),

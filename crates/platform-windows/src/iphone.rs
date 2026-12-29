@@ -356,12 +356,19 @@ pub fn strength() -> Option<i32> {
     use windows::Devices::Enumeration::DeviceInformationKind;
     use windows::Foundation::IPropertyValue;
     let phone = CONNECTED.lock().ok()?.clone()?;
-    if phone.ConnectionStatus().ok()? != BluetoothConnectionStatus::Connected { return None; }
+    if phone.ConnectionStatus().ok()? != BluetoothConnectionStatus::Connected {
+        return None;
+    }
     let key = HSTRING::from("System.Devices.Aep.SignalStrength");
     let props: windows_collections::IIterable<HSTRING> = vec![key.clone()].into();
     let info = DeviceInformation::CreateFromIdAsyncWithKindAndAdditionalProperties(
-        &phone.DeviceId().ok()?, &props, DeviceInformationKind::AssociationEndpoint
-    ).ok()?.join().ok()?;
+        &phone.DeviceId().ok()?,
+        &props,
+        DeviceInformationKind::AssociationEndpoint,
+    )
+    .ok()?
+    .join()
+    .ok()?;
     let db = info.Properties().ok()?.Lookup(&key).ok()?.cast::<IPropertyValue>().ok()?.GetInt32().ok()?;
     (-126..=-1).contains(&db).then_some(db)
 }

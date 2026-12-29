@@ -91,8 +91,8 @@ fn at(s: &Share) -> SocketAddr {
 /// Two computers that have met.
 fn two() -> (Arc<Room>, Share, Arc<Room>, Share) {
     let (ra, rb) = (Room::new("거실"), Room::new("서재"));
-    let a = Share::start(Identity::new().unwrap(), ra.clone(), 0).unwrap();
-    let b = Share::start(Identity::new().unwrap(), rb.clone(), 0).unwrap();
+    let a = Share::start_for(Identity::new().unwrap(), ra.clone(), 0, true).unwrap();
+    let b = Share::start_for(Identity::new().unwrap(), rb.clone(), 0, true).unwrap();
     a.look(true);
     b.look(true);
     b.hint(at(&a));
@@ -224,8 +224,8 @@ fn comes_back_by_itself_and_stops_for_good() {
 #[test]
 fn no_one_is_met_unasked_and_a_no_counts() {
     let (ra, rb) = (Room::new("거실"), Room::new("서재"));
-    let a = Share::start(Identity::new().unwrap(), ra.clone(), 0).unwrap();
-    let b = Share::start(Identity::new().unwrap(), rb.clone(), 0).unwrap();
+    let a = Share::start_for(Identity::new().unwrap(), ra.clone(), 0, true).unwrap();
+    let b = Share::start_for(Identity::new().unwrap(), rb.clone(), 0, true).unwrap();
     // Not visible: it does not answer, and refuses to meet.
     b.look(true);
     b.hint(at(&a));
@@ -316,5 +316,6 @@ fn hands_reach_only_who_allows_them_and_let_go_at_the_end() {
     // The one that is used can end it as well.
     let r = a.reach(&to_b).unwrap();
     b.let_go();
-    until("stopped", || !r.tell(&said[0]));
+    until("stopped without local input", || !r.connected());
+    assert!(!r.tell(&said[0]));
 }

@@ -67,6 +67,7 @@ pub enum News {
     Reached(bool),
     VideoFailed,
     ImageFailed,
+    PairFailed,
     Carried(Heard),
     /// It did not go: the phone did not open the page, or nothing was copied.
     NotCarried,

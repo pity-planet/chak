@@ -308,7 +308,7 @@
   function onKey(e: KeyboardEvent) {
     // While a Korean syllable is being composed, Enter and arrows belong to the input method.
     if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === "Enter" && e.target instanceof HTMLButtonElement) return;
+    if ((e.key === "Enter" || e.key === " ") && e.target instanceof HTMLButtonElement) return;
     const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
     const tile = { ArrowDown: COLUMNS, ArrowRight: 1, ArrowUp: -COLUMNS, ArrowLeft: -1 }[e.key];
     if (round.length && step) at = (at + step + round.length) % round.length;

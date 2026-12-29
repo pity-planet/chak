@@ -15,6 +15,7 @@
     clearTimeout(clock);
     s = await call("spend.get", {}).catch(() => null);
     clearTimeout(clock);
+    if (s?.plans.find(p => p.id === "claude")?.windows.some(Boolean)) feedback = "";
     if (s?.prefs.on && visible && !document.hidden) clock = window.setTimeout(load, 60_000);
   };
   onMount(() => {
@@ -62,7 +63,7 @@
     pendingLogin = codex === "login";
     await load();
   });
-  const words = (p: Plan) => win && p.id === "claude" && (p.state === "wait" || p.state === "connect" || p.state === "theirs") ? feedback : (p.state === "connect" ? (p.hint ? "Claude 사용량을 보려면 연결하세요" : "새 숫자를 받으려면 다시 연결하세요") : p.state === "wait" ? "Claude Code에서 한 번 대화하세요" : p.state === "theirs" ? "Claude Code에 다른 상태 표시줄이 있어 숫자를 받을 수 없습니다" : p.state === "use" ? "Codex를 쓰면 숫자가 나타납니다" : "");
+  const words = (p: Plan) => p.state === "connect" ? (p.hint ? "Claude 사용량을 보려면 연결하세요" : "새 숫자를 받으려면 다시 연결하세요") : p.state === "wait" ? "Claude Code에서 한 번 대화하세요" : p.state === "theirs" ? "Claude Code에 다른 상태 표시줄이 있어 숫자를 받을 수 없습니다" : p.state === "use" ? "Codex를 쓰면 숫자가 나타납니다" : "";
   /** An older connection that cannot tell the numbers is made anew by the same press. */
   const connect = () => act(async () => { await call("agent.connect", { connected: true }); await load(); });
   /** The light of a card stands where its five hours are. */
@@ -75,11 +76,11 @@
     <b>AI 사용량</b><p>{win ? "기록에서 한도와 토큰 수를 읽고, 기록이 없거나 오래되면 Codex에 한도를 묻습니다." : "이 컴퓨터의 기록에서 한도와 토큰 수만 읽습니다"}</p>
     <button class="btn strong" type="button" aria-label="AI 사용량 보기" onclick={() => set({ on: true })}>보기</button>
   </section>
-{:else if s}
+{:else if s && (full || plans.some(p => !hidden.includes(p.id)))}
   <section class="spend" aria-label="AI 사용량">
     {#each plans.filter(p => !hidden.includes(p.id)) as p (p.id)}
       <div class="card" role="group" aria-label={p.name} {@attach light(() => glow(p))}>
-        <div class="line"><b class="grow">{p.id === "codex" ? "GPT (Codex)" : p.name}</b>{#if win}<button class="btn" type="button" onclick={() => hide(p.id,true)}>숨기기</button>{/if}{#if p.age}<small>{p.age}</small>{/if}</div>
+        <div class="line"><b class="grow">{p.id === "codex" ? "GPT (Codex)" : p.name}</b>{#if win && full}<button class="btn" type="button" onclick={() => hide(p.id,true)}>숨기기</button>{/if}{#if p.age}<small>{p.age}</small>{/if}</div>
         {#each p.windows.filter((w) => w !== null) as w (w.name)}
           <div class="window"><span>{w.name} <strong>{Math.round(w.used)}%</strong></span><small>{w.reset}</small>
             <i role="meter" aria-label={`${p.name} ${w.name} 사용량`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(w.used)} aria-valuetext={`${Math.round(w.used)}% ${w.reset}`}><b style:width={`${w.used}%`}></b></i></div>
@@ -88,7 +89,7 @@
           {#if p.tokens != null}<strong>{p.tokens.toLocaleString("ko-KR")} 토큰</strong>{/if}
           {#if p.action === "claudeinstall" || p.action === "geminiinstall" || p.action === "install"}
             <p role="status">{p.hint}</p>
-            <button class="btn strong" onclick={() => codexProbe(p.action as "install" | "geminiinstall" | "claudeinstall")}>설치</button>
+            <button class="btn strong" onclick={() => codexProbe(p.action as "install" | "geminiinstall" | "claudeinstall")}>설치 안내</button>
           {:else if p.id === "gemini"}
             {#if p.hint}<p role="status">{p.hint}</p>{/if}
             <button class="btn strong" onclick={load}>새로 고침</button>
@@ -98,11 +99,11 @@
             {:else if p.action === "retry" || p.age}<button class="btn strong" onclick={() => codexProbe("retry")}>{p.action ? "다시 시도" : "새로 고침"}</button>{/if}
           {:else if p.state || p.age}
             <p role="status">{feedback || p.hint || "최근 수치를 확인하세요."}</p>
-            <button class="btn strong" onclick={probe}>{p.age ? "새로 고침" : "다시 시도"}</button>
+            <button class="btn strong" onclick={probe}>{p.age ? "새로 고침" : "사용량 확인"}</button>
             <small>Claude Code 사용량을 조금 씁니다</small>
           {/if}
           <p>{p.id === "gemini" ? "이 PC의 Gemini CLI 대화별 토큰 합계입니다. 웹·앱 사용은 제외합니다." : p.id === "codex" ? "이 PC의 Codex 기록과 CLI가 알려 준 한도입니다." : "이 PC의 Claude Code 상태 표시줄에서 받습니다."}</p>
-          <button class="btn" onclick={() => usage(p.id)}>{p.id === "gemini" ? "공식 API 사용량" : "공식 사용량"}</button>
+          {#if p.windows.some(Boolean) || p.tokens != null}<button class="btn" onclick={() => usage(p.id)}>{p.id === "gemini" ? "API 사용량 페이지" : "공식 사용량"}</button>{/if}
         {:else if words(p)}<p role="status">{words(p)}</p>{/if}
         {#if !win}
         {#if p.state === "connect"}<button class="btn strong" type="button" aria-label="Claude 연결" onclick={connect}>연결</button>{/if}
@@ -110,7 +111,7 @@
         {/if}
       </div>
     {/each}
-    {#each plans.filter(p => hidden.includes(p.id)) as p (p.id)}
+    {#each plans.filter(p => full && hidden.includes(p.id)) as p (p.id)}
       <button type="button" class="btn" onclick={() => hide(p.id,false)}>{p.name} 다시 보기</button>
     {/each}
     <details>

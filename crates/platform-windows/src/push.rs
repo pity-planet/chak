@@ -205,14 +205,16 @@ fn watch(turn: u64) {
         let (dx, dy, moved) = MOVED.replace((0.0, 0.0, false));
         let (x, y, at) = (f64::from(p.x), f64::from(p.y), began.elapsed());
         let mut inside = false;
-        if !pressed && !crate::drive::is_on() {
+        if pressed || crate::drive::is_on() {
+            edge = None;
+        } else {
             if let Some((side, at_edge, scale, force, callback)) = crossing(p, dx, dy) {
                 inside = true;
                 if edge != Some(side) {
                     pressure = Pressure::default();
                     edge = Some(side);
                 }
-                if moved && pressure.cross(at, at_edge / scale, force, false) {
+                if moved && pressure.cross(at, at_edge / scale, force) {
                     pressure = Pressure::default();
                     callback(side, fraction(p, side));
                 }
@@ -287,17 +289,30 @@ static OTHER: Mutex<Vec<Neighbour>> = Mutex::new(Vec::new());
 /// Reuse the existing hook and message pump, including when ordinary edges are off.
 pub fn neighbours(peers: Vec<(u8, u8, Cross)>) {
     let mut other = OTHER.lock().unwrap_or_else(PoisonError::into_inner);
-    let same = peers.len() == other.len() && peers.iter().zip(other.iter()).all(|(a,b)| a.0 == b.0);
+    let same = peers.len() == other.len() && peers.iter().zip(other.iter()).all(|(a, b)| a.0 == b.0);
     *other = peers.into_iter().map(|(side, force, f)| (side, f64::from(force), f)).collect();
-    if same { return; }
+    if same {
+        return;
+    }
     let active = !other.is_empty();
     drop(other);
     let zones = if active {
-        crate::displays::list().unwrap_or_default().into_iter().map(|d| Zone {
-            screen: d.frame, area: Rect { w: 0., h: 0., ..d.frame },
-            place: Place::Top, scale: d.scale, second: true, click: false, in_full: true,
-        }).collect()
-    } else { Vec::new() };
+        crate::displays::list()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|d| Zone {
+                screen: d.frame,
+                area: Rect { w: 0., h: 0., ..d.frame },
+                place: Place::Top,
+                scale: d.scale,
+                second: true,
+                click: false,
+                in_full: true,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     set(Owner::Computer, zones, Arc::new(|_, _| {}));
 }
 
@@ -307,7 +322,9 @@ fn monitor(p: POINT) -> Option<(ol_core::window::Rect, f64)> {
     use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONULL};
     // SAFETY: a copied screen point.
     let h = unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONULL) };
-    if h.is_invalid() { return None; }
+    if h.is_invalid() {
+        return None;
+    }
     crate::displays::info(h).map(|d| (d.frame, d.scale.max(1.)))
 }
 fn edge_of(p: POINT, side: u8) -> Option<f64> {
@@ -328,14 +345,24 @@ fn fraction(p: POINT, side: u8) -> u16 {
     opposite(f64::from(v), start, len, 0., 65536.) as u16
 }
 fn signed(side: u8, dx: f64, dy: f64) -> f64 {
-    match side { 1 => -dx, 2 => -dy, 3 => dx, 4 => dy, _ => 0. }
+    match side {
+        1 => -dx,
+        2 => -dy,
+        3 => dx,
+        4 => dy,
+        _ => 0.,
+    }
 }
 fn crossing(p: POINT, dx: f64, dy: f64) -> Option<(u8, f64, f64, f64, Cross)> {
     let other = OTHER.lock().unwrap_or_else(PoisonError::into_inner);
-    if other.is_empty() || crate::adapter::locked() { return None; }
-    let (side, strength, cb) = other.iter().filter(|(s,..)| edge_of(p, *s).is_some())
-        .max_by(|a,b| signed(a.0,dx,dy).total_cmp(&signed(b.0,dx,dy)))?;
-    Some((*side, signed(*side,dx,dy), edge_of(p,*side)?, *strength, cb.clone()))
+    if other.is_empty() || crate::adapter::locked() {
+        return None;
+    }
+    let (side, strength, cb) = other
+        .iter()
+        .filter(|(s, ..)| edge_of(p, *s).is_some())
+        .max_by(|a, b| signed(a.0, dx, dy).total_cmp(&signed(b.0, dx, dy)))?;
+    Some((*side, signed(*side, dx, dy), edge_of(p, *side)?, *strength, cb.clone()))
 }
 
 #[derive(Default)]
@@ -347,12 +374,12 @@ pub struct ReturnEdge {
 impl ReturnEdge {
     pub fn arrive(&mut self, side: u8, along: u16) -> bool {
         let Some(p) = pointer() else { return false };
-        let Some((r,_)) = monitor(p) else { return false };
+        let Some((r, _)) = monitor(p) else { return false };
         let x = opposite(f64::from(along), 0., 65536., r.x, r.w) as i32;
         let y = opposite(f64::from(along), 0., 65536., r.y, r.h) as i32;
         let at = match side {
-            1 => ( (r.x+r.w) as i32 - 1, y),
-            2 => (x, (r.y+r.h) as i32 - 1),
+            1 => ((r.x + r.w) as i32 - 1, y),
+            2 => (x, (r.y + r.h) as i32 - 1),
             3 => (r.x as i32, y),
             4 => (x, r.y as i32),
             _ => return false,
@@ -369,7 +396,7 @@ impl ReturnEdge {
             self.pressure = Pressure::default();
             return false;
         }
-        self.pressure.cross(begin.elapsed(), into, WAY, false)
+        self.pressure.cross(begin.elapsed(), into, WAY)
     }
 }
 
@@ -379,12 +406,12 @@ struct Pressure {
     distance: f64,
 }
 impl Pressure {
-    fn cross(&mut self, now: Duration, into: f64, force: f64, dragging: bool) -> bool {
+    fn cross(&mut self, now: Duration, into: f64, force: f64) -> bool {
         if self.last.replace(now).is_none_or(|t| now.saturating_sub(t) > PAUSE) || into < 0. {
             self.distance = 0.;
         }
         self.distance += into.clamp(0., JERK);
-        into > 0. && (dragging || self.distance >= force.clamp(WAY, 240.))
+        into > 0. && self.distance >= force.clamp(WAY, 240.)
     }
 }
 fn opposite(point: f64, start: f64, length: f64, remote: f64, pixels: f64) -> f64 {
@@ -399,13 +426,16 @@ mod tests {
         ms(n)
     }
     #[test]
-    fn crossing_needs_continuous_motion_or_a_drag() {
+    fn crossing_needs_continuous_motion() {
         let mut pressure = Pressure::default();
         for t in [0, 20, 40] {
-            assert!(!pressure.cross(at(t), 100., 80., false));
+            assert!(!pressure.cross(at(t), 100., 80.));
         }
-        assert!(!pressure.cross(at(200), 20., 80., false));
-        assert!(pressure.cross(at(210), 1., 80., true));
+        assert!(!pressure.cross(at(200), 20., 80.));
+        assert!(!pressure.cross(at(210), 1., 80.));
+        assert!(!pressure.cross(at(220), -1., 80.));
+        assert!(!pressure.cross(at(230), 100., 80.));
+        assert!((1..=40).any(|i| pressure.cross(at(230 + i), 10., 80.)));
         assert_eq!(opposite(150., 100., 101., -200., 401.), 0.);
         assert_eq!(opposite(-1., 0., 1., 300., 20.), 300.);
     }

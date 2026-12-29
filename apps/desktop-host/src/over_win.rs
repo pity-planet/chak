@@ -626,15 +626,18 @@ fn hot(name: &'static str) -> CommandSpec {
 // The launcher may have hidden before Windows reports a failure.
 fn announce_error(app: &AppHandle, error: AppError) -> AppError {
     if !slide::is_visible(app) {
-        crate::alarm::say(app, crate::alarm::Note {
-            about: crate::alarm::About::Phone,
-            title: "Slide Over로 열지 못했습니다".into(),
-            text: error.message.clone(),
-            buttons: Vec::new(),
-            hold: Some(5.0),
-            page: "dock",
-            open: None,
-        });
+        crate::alarm::say(
+            app,
+            crate::alarm::Note {
+                about: crate::alarm::About::Phone,
+                title: "Slide Over로 열지 못했습니다".into(),
+                text: error.message.clone(),
+                buttons: Vec::new(),
+                hold: Some(5.0),
+                page: "dock",
+                open: None,
+            },
+        );
     }
     error
 }
@@ -681,7 +684,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         if slide::is_visible(&h) {
             slide::hide(&h)?;
         }
-        attach(&h, &w).map_err(|e| announce_error(&h,e))?;
+        attach(&h, &w).map_err(|e| announce_error(&h, e))?;
         Ok(of(&h).view())
     });
     let h = handle.clone();
@@ -711,7 +714,8 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
                     w = find().map_err(report)?;
                 }
             }
-            let w = w.ok_or_else(|| AppError::new(ErrorCode::NotFound, "이 앱의 창을 찾지 못했습니다.")).map_err(report)?;
+            let w =
+                w.ok_or_else(|| AppError::new(ErrorCode::NotFound, "이 앱의 창을 찾지 못했습니다.")).map_err(report)?;
             attach(&h, &w).map_err(report)?;
             Ok(over.view())
         },
@@ -755,6 +759,13 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             ("width", _) => widen(&h)?,
             ("keep", Some(slot)) => keep(&h, slot)?,
             ("out", Some(slot)) => remove(&h, slot)?,
+            ("disconnect", Some(slot)) => {
+                let windows = of(&h);
+                let current = windows.item(slot)?;
+                if mirror::is(&current.window) {
+                    windows.app.platform.close_window(&current.window)?;
+                }
+            }
             ("home", Some(_)) => drop(mirror::ask(mirror::Ask::Home)),
             ("fetch", Some(_)) => drop(mirror::fetch()),
             ("choose", Some(_)) => drop(mirror::choose()),

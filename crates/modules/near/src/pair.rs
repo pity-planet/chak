@@ -45,11 +45,8 @@ pub struct Phone {
     pub model: String,
 }
 
-fn failed(what: &str) -> impl FnOnce(String) -> AppError + '_ {
-    move |e| {
-        eprintln!("near: {what}: {e}");
-        AppError::new(ErrorCode::Internal, "아이폰을 페어링하지 못했습니다. 다시 하세요.")
-    }
+fn failed(_what: &str) -> impl FnOnce(String) -> AppError + '_ {
+    move |_| AppError::new(ErrorCode::Internal, "아이폰을 페어링하지 못했습니다. 다시 하세요.")
 }
 /// Waits so long for a phone whose person chooses this computer. `show` hears the six digits.
 pub fn wait(keys: &mut Keys, name: &str, time: Duration, show: impl Fn(String) + Send + Sync) -> AppResult<Phone> {
@@ -85,17 +82,16 @@ pub fn wait(keys: &mut Keys, name: &str, time: Duration, show: impl Fn(String) +
                 eprintln!("near: a phone has come");
                 let _ = c.set_nodelay(true);
                 let mut host = PairableHost::new(RpPairingSocket::new_device(c), info.clone());
-                match host
+                if let Ok(p) = host
                     .accept(&mut keys.file, |pin| {
                         show(pin);
                         std::future::ready(())
                     })
                     .await
                 {
-                    Ok(p) => return Ok(Phone { name: p.name, model: p.model }),
-                    // Wrong digits, or somebody who only looked: the phone may begin anew.
-                    Err(e) => eprintln!("near: not paired: {e:?}"),
+                    return Ok(Phone { name: p.name, model: p.model });
                 }
+                // A failed attempt can be retried within the same waiting period.
             }
         };
         let r = tokio::time::timeout(time, one).await.unwrap_or_else(|_| {

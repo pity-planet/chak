@@ -2,8 +2,8 @@
 //! those records only the model, the time and the token counts are taken. No text is kept, nothing is sent anywhere,
 //! and a part of a file that was read once is not read again.
 
-pub mod limits;
 pub mod gemini;
+pub mod limits;
 
 pub use limits::Limits;
 use serde::{Deserialize, Serialize};

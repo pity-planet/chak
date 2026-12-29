@@ -63,7 +63,7 @@
       {#if p.linked}<div class="line"><span class="grow dim">{over === p.id ? "놓으면 보냅니다" : "파일을 여기로 끌어 놓으세요"}</span><button class="btn" type="button" onclick={() => send(p.id, "pick")}>파일…</button><button class="btn" type="button" onclick={() => send(p.id, "pick_folder")}>폴더…</button></div>{/if}
       <div class="line"><span class="grow">클립보드 함께 쓰기<span class="note">글, 그림, 500MB까지의 파일을 복사하면 저쪽에서 바로 붙여 넣습니다</span></span><Switch checked={p.clipboard} label={`${josa(p.name, "과")} 클립보드 함께 쓰기`} onchange={(clipboard) => act(async () => { s = await call("share.set", { id: p.id, clipboard }); })} /></div>
       {#if hands && p.system === "Windows"}
-        <label class="line"><span class="grow">기기 위치<span class="note">상대 컴퓨터가 조작을 허용하면 그쪽으로 밀어 넘어갑니다</span></span>
+        <label class="line"><span class="grow">기기 위치 (시험 중)<span class="note">기본값은 수동입니다. 상대 컴퓨터가 조작을 허용하면 그쪽으로 밀어 넘어갑니다. Ctrl과 Alt를 함께 눌렀다 떼면 돌아옵니다</span></span>
           <select class="btn" value={p.side ?? 0} onchange={(e) => { const side = Number(e.currentTarget.value); void act(async () => { s = await call("share.set", { id: p.id, side }); }); }}>
             {#each ["수동", "왼쪽", "위", "오른쪽", "아래"] as name, side}
               <option value={side} disabled={!!side && s?.peers.some(q => q.id !== p.id && q.side === side)}>{name}</option>

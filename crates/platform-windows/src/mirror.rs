@@ -13,8 +13,8 @@ mod glass;
 mod hands;
 pub mod kind;
 mod receiver;
-mod software;
 mod screen;
+mod software;
 mod touch;
 pub mod valeria;
 
@@ -67,6 +67,7 @@ pub enum Said {
     Reached(bool),
     VideoFailed,
     ImageFailed,
+    PairFailed,
     Carried(Load),
     /// Somebody has pulled at a corner: how large it is now, for how large it is in the hand.
     Sized(f64),
@@ -159,6 +160,7 @@ pub fn start(device: Option<&str>, model: &str, pace: f64, caps: bool, heard: Ar
                 }),
                 ["video-failed"] => Said::VideoFailed,
                 ["fading"] => Said::Fading,
+                ["pair-failed"] => Said::PairFailed,
                 ["image-failed"] => Said::ImageFailed,
                 ["reached", there] => Said::Reached(there == "1"),
                 ["pace", n] => Said::Pace(n.parse().unwrap_or(1.0)),

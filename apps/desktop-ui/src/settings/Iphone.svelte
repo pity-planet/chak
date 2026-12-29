@@ -56,8 +56,8 @@
     <h2>무선으로 바로 연결 (iOS 27 이상)</h2>
     <div class="group">
       {#if near.issue}<div class="row" role="alert">{near.issue}</div>{/if}
-      <div class="row"><span class="grow">{near.pin ? "아이폰에 이 숫자를 넣으세요" : near.paired ? "아이폰을 페어링했습니다" : "아이폰 페어링"}<span class="note">{near.pin ? "아이폰에 나온 칸에 넣으면 끝납니다" : near.waits ? "Apple 기기 앱을 연 채 아이폰을 케이블로 한 번만 꽂고, 아이폰에서 ‘신뢰’를 누르세요. 페어링이 끝날 때까지 케이블을 꽂아 두세요" : near.paired ? "같은 네트워크에서 아이폰 잠금을 풀고 아래 ‘열기’를 누르세요" : "처음 한 번만 케이블로 합니다. 이 PC에 Apple 기기 앱이 있고, 아이폰의 개발자 모드가 켜져 있어야 합니다"}</span></span>
-        {#if near.pin}<b class="pin">{near.pin}</b>{:else if near.waits}<State tone="wait" text="아이폰을 기다리는 중" />{:else}<button class={["btn", { strong: !near.paired }]} type="button" onclick={() => act(async () => { near = await call("near.pair", {}); })}>{near.paired ? "다시 하기" : "시작"}</button>{/if}</div>
+      <div class="row"><span class="grow">{near.pin ? "아이폰에 이 숫자를 넣으세요" : near.paired ? "아이폰을 페어링했습니다" : "이 PC는 아직 페어링하지 않았습니다"}<span class="note">{near.pin ? "아이폰에 나온 칸에 넣으면 끝납니다" : near.waits ? "Apple 기기 앱을 연 채 아이폰을 케이블로 한 번만 꽂고, 아이폰에서 ‘신뢰’를 누르세요. 페어링이 끝날 때까지 케이블을 꽂아 두세요" : near.paired ? "같은 네트워크에서 아이폰 잠금을 풀고 아래 ‘열기’를 누르세요" : "아이폰 화면을 켜고 가까이 두세요"}</span></span>
+        {#if near.pin}<b class="pin">{near.pin}</b>{:else if near.waits}<State tone="wait" text="아이폰을 기다리는 중" />{:else}<button class={["btn", { strong: !near.paired }]} type="button" onclick={() => act(async () => { near = await call("near.pair", {}); })}>{near.paired ? "다시 페어링 시작" : "시작"}</button>{/if}</div>
     </div>
   {/if}
   <div class="group">

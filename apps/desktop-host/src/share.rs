@@ -255,14 +255,17 @@ impl Shares {
         let mut sides = Vec::new();
         if let Ok(s) = self.running() {
             let linked = s.status().linked;
-            for p in self.peers().into_iter().filter(|p| p.side != 0 && linked.contains(&p.id) && p.system == "Windows") {
+            for p in self.peers().into_iter().filter(|p| p.side != 0 && linked.contains(&p.id) && p.system == "Windows")
+            {
                 let weak = self.me.clone();
                 let (edge, force) = (p.side, p.pressure.max(46));
                 let go: push::Cross = Arc::new(move |side, along| {
                     let Some(me) = weak.upgrade() else { return };
                     let peer = p.clone();
                     static CALLING: AtomicBool = AtomicBool::new(false);
-                    if drive::is_on() || CALLING.swap(true, Ordering::SeqCst) { return; }
+                    if drive::is_on() || CALLING.swap(true, Ordering::SeqCst) {
+                        return;
+                    }
                     std::thread::spawn(move || {
                         let try_go = || -> AppResult<()> {
                             let share = me.running()?;
@@ -270,21 +273,40 @@ impl Shares {
                                 return Ok(());
                             }
                             let line = share.reach(&peer.id)?;
-                            if !line.edges || !me.wanted() || me.app.platform.is_locked() ||
-                                !me.peers().iter().any(|p| p.key == peer.key && p.side == side) ||
-                                !share.status().linked.contains(&peer.id) {
+                            if drive::is_on()
+                                || share.receiving_input()
+                                || !line.edges
+                                || !me.wanted()
+                                || me.app.platform.is_locked()
+                                || !me.peers().iter().any(|p| p.key == peer.key && p.side == side)
+                                || !share.status().linked.contains(&peer.id)
+                            {
                                 return Ok(());
                             }
-                            if !line.tell(&ol_share::Hand::Enter { side, along }) { return Err(gone()); }
-                            if crate::slide::is_visible(&me.handle) { let _ = crate::slide::hide(&me.handle); }
-                            if crate::over::is_out(&me.handle) { crate::over::put_aside(&me.handle); }
+                            if !line.tell(&ol_share::Hand::Enter { side, along }) {
+                                return Err(gone());
+                            }
+                            if crate::slide::is_visible(&me.handle) {
+                                let _ = crate::slide::hide(&me.handle);
+                            }
+                            if crate::over::is_out(&me.handle) {
+                                crate::over::put_aside(&me.handle);
+                            }
                             far::begin(&me.handle, &peer, line)
                         };
                         if let Err(e) = try_go() {
-                            crate::alarm::say(&me.handle, crate::alarm::Note {
-                                about: crate::alarm::About::Phone, title: "건너가지 못했습니다".into(),
-                                text: e.message, buttons: Vec::new(), hold: Some(4.), page: "share", open: None,
-                            });
+                            crate::alarm::say(
+                                &me.handle,
+                                crate::alarm::Note {
+                                    about: crate::alarm::About::Phone,
+                                    title: "건너가지 못했습니다".into(),
+                                    text: e.message,
+                                    buttons: Vec::new(),
+                                    hold: Some(4.),
+                                    page: "share",
+                                    open: None,
+                                },
+                            );
                         }
                         CALLING.store(false, Ordering::SeqCst);
                     });
@@ -679,9 +701,9 @@ mod far {
 
     struct Line(Reach);
     impl Far for Line {
-        /// Asked every second, so the other side also hears that this one is still there.
+        /// Reach monitors replies independently of mouse and keyboard traffic.
         fn there(&self) -> bool {
-            self.0.tell(&Hand::Media { m: 0 })
+            self.0.connected()
         }
         fn tell(&self, o: &Out) -> bool {
             self.0.tell(&match o {
@@ -733,27 +755,35 @@ mod far {
         let mut finished = false;
         Ok(Box::new(move |h| {
             let _ = &sign;
-            if finished { return; }
+            if finished {
+                return;
+            }
             if state.app.platform.is_locked() || !state.wanted() {
                 finished = true;
-                if let Ok(s) = state.running() { s.let_go(); }
+                if let Ok(s) = state.running() {
+                    s.let_go();
+                }
                 return;
             }
             match h {
-                Hand::Pulse => {},
-                _ if paper => {},
+                Hand::Pulse => {}
+                _ if paper => {}
                 Hand::Enter { side, along } => {
                     if !edge.arrive(side, along) {
                         finished = true;
-                        if let Ok(s) = state.running() { s.let_go(); }
+                        if let Ok(s) = state.running() {
+                            s.let_go();
+                        }
                     }
                 }
                 Hand::Mouse { b, x, y, w } => {
                     if b == 0 && edge.back(x, y) {
                         finished = true;
-                        if let Ok(s) = state.running() { s.let_go(); }
+                        if let Ok(s) = state.running() {
+                            s.let_go();
+                        }
                     } else {
-                        hands.mouse(b,x,y,w);
+                        hands.mouse(b, x, y, w);
                     }
                 }
                 Hand::Keys { k } => hands.keys(k),

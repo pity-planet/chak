@@ -20,22 +20,45 @@ fn record(work: impl FnOnce(&mut Trace, Instant, u64)) {
     let Some(lock) = MODE.get_or_init(|| {
         (std::env::var_os("CHAK_TIMING").as_deref() == Some(std::ffi::OsStr::new("1")))
             .then(|| Mutex::new(Trace::default()))
-    }) else { return };
+    }) else {
+        return;
+    };
     if let Ok(mut t) = lock.lock() {
         let now = Instant::now();
         let us = now.duration_since(*t.first.get_or_insert(now)).as_micros() as u64;
         work(&mut t, now, us);
     }
 }
-pub fn packet() {
-    record(|t, now, _| { t.packet.get_or_insert(now); });
+pub fn reset() {
+    record(|t, _, _| {
+        t.packet = None;
+        t.frames.clear();
+        t.samples.clear();
+    });
 }
-pub fn input() {
-    record(|_, _, us| eprintln!("timing input_us={us}"));
+pub fn packet() {
+    record(|t, now, _| {
+        t.packet.get_or_insert(now);
+    });
+}
+pub fn input() -> Option<Instant> {
+    let mut started = None;
+    record(|_, now, us| {
+        started = Some(now);
+        eprintln!("timing input_us={us}");
+    });
+    started
+}
+pub fn sent(started: Option<Instant>) {
+    if let Some(start) = started {
+        record(|_, now, us| eprintln!("timing sent_us={us} touch_send_us={}", now.duration_since(start).as_micros()));
+    }
 }
 pub fn submit(pts: i64) {
     record(|t, now, us| {
-        if t.frames.len() == 64 { t.frames.pop_front(); }
+        if t.frames.len() == 64 {
+            t.frames.pop_front();
+        }
         let arrived = t.packet.take().unwrap_or(now);
         eprintln!("timing arrival_us={} submit_us={us}", us - now.duration_since(arrived).as_micros() as u64);
         t.frames.push_back((pts, arrived, now));
@@ -59,11 +82,11 @@ pub fn present(pair: Option<(Instant, Instant)>, decoded: Instant) {
         eprintln!("timing present_us={us}");
         let Some((a, b)) = pair else { return };
         let micros = |start, end: Instant| end.saturating_duration_since(start).as_micros() as u64;
-        t.samples.push([micros(a,b), micros(b,decoded), micros(decoded,now)]);
+        t.samples.push([micros(a, b), micros(b, decoded), micros(decoded, now)]);
         if t.samples.len() == 120 {
             for (i, stage) in ["assembly", "decode", "present"].iter().enumerate() {
                 let mut v: Vec<_> = t.samples.iter().map(|s| s[i]).collect();
-                eprintln!("timing {stage} us median={} p95={}", percentile(&mut v,50), percentile(&mut v,95));
+                eprintln!("timing {stage} us median={} p95={}", percentile(&mut v, 50), percentile(&mut v, 95));
             }
             t.samples.clear();
         }

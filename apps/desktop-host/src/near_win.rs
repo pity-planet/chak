@@ -14,6 +14,12 @@ use tauri::{AppHandle, Manager};
 
 /// As the phone lists this computer.
 const NAME: &str = ".wildchak";
+fn pairing_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .filter(|n| !n.trim().is_empty())
+        .map_or_else(|| NAME.to_owned(), |n| format!("{NAME} ({n})"))
+}
 const WAITS: Duration = Duration::from_secs(1800);
 
 #[derive(Default)]
@@ -31,7 +37,7 @@ pub fn probe() -> bool {
     let args: Vec<String> = std::env::args().skip(1).take(2).collect();
     if args.first().is_some_and(|a| a == "--near-cable") {
         let mut k = keys().ok().flatten().unwrap_or_else(|| Keys::new(NAME));
-        if cable::try_now(&mut k, NAME) {
+        if cable::try_now(&mut k, &pairing_name()) {
             eprintln!("near: kept: {}", keep(&k).is_ok());
         }
         return true;
@@ -72,16 +78,32 @@ pub fn watch_cable(app: &AppHandle) {
     std::thread::spawn(move || {
         let a = app.state::<Arc<App>>();
         loop {
-            if a.store().setting("tour.cable").ok().flatten().is_some() || keys().map_or(true, |k| k.is_some_and(|k| k.paired())) {
+            if a.store().setting("tour.cable").ok().flatten().is_some()
+                || keys().map_or(true, |k| k.is_some_and(|k| k.paired()))
+            {
                 break;
             }
-            if !a.is_paused() && !a.platform.is_locked() && !mirror::cable::phones().is_empty() {
-                if !view()["paired"].as_bool().unwrap_or(true) && !now().waits {
-                    if a.store().set_setting("tour.cable", "yes").is_ok() {
-                        say(&app, "???? ??????", "???? ???? ?? ???? ?????.", 6.);
-                    }
-                    break;
+            if !a.is_paused()
+                && !a.platform.is_locked()
+                && !mirror::cable::phones().is_empty()
+                && !view()["paired"].as_bool().unwrap_or(true)
+                && !now().waits
+            {
+                if a.store().set_setting("tour.cable", "yes").is_ok() {
+                    alarm::say(
+                        &app,
+                        Note {
+                            about: About::Phone,
+                            title: "아이폰을 연결할까요?".into(),
+                            text: "아이폰 화면을 켜고 가까이 두세요".into(),
+                            buttons: vec![("시작", "near.pair", json!({}))],
+                            hold: Some(20.0),
+                            page: "today",
+                            open: None,
+                        },
+                    );
                 }
+                break;
             }
             std::thread::sleep(std::time::Duration::from_secs(12));
         }
@@ -107,7 +129,7 @@ fn begin(app: &AppHandle) -> AppResult<()> {
     // Some phones look for this computer by themselves, others have to be at the cable once. Whichever comes first.
     let (h, mut own, tell) = (app.clone(), k.clone(), to.clone());
     std::thread::spawn(move || {
-        let r = pair::wait(&mut own, NAME, WAITS, |pin| {
+        let r = pair::wait(&mut own, &pairing_name(), WAITS, |pin| {
             say(&h, &format!("아이폰에 {pin} 입력"), "아이폰에 나온 칸에 이 숫자를 넣으세요", 90.0);
             now().pin = Some(pin);
             changed(&h);
@@ -116,7 +138,7 @@ fn begin(app: &AppHandle) -> AppResult<()> {
     });
     let (h, mut own) = (app.clone(), k);
     std::thread::spawn(move || {
-        let r = cable::once(&mut own, NAME, WAITS, |s| {
+        let r = cable::once(&mut own, &pairing_name(), WAITS, |s| {
             let (title, text) = match s {
                 Step::Trust => ("아이폰에서 ‘신뢰’를 누르세요", "아이폰 암호를 넣으면 끝납니다"),
                 Step::Unlock => ("아이폰의 잠금을 푸세요", "케이블은 그대로 두세요"),

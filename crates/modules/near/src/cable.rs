@@ -33,8 +33,7 @@ fn text(v: Option<plist::Value>) -> String {
 }
 /// Waits so long for a phone at the cable, and pairs with it for the air.
 pub fn once(keys: &mut Keys, name: &str, time: Duration, step: impl Fn(Step)) -> AppResult<Phone> {
-    let no = |e: String| {
-        eprintln!("near: cable: {e}");
+    let no = |_: String| {
         AppError::new(ErrorCode::Internal, "케이블로 아이폰을 페어링하지 못했습니다. 케이블을 뺐다가 다시 꽂으세요.")
     };
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -50,7 +49,7 @@ pub fn once(keys: &mut Keys, name: &str, time: Duration, step: impl Fn(Step)) ->
                     Ok(Some(p)) => return Some(p),
                     Ok(None) => {}
                     Err(IdeviceError::Socket(_)) => break,
-                    Err(e) => eprintln!("near: cable: {e:?}"),
+                    Err(_) => {}
                 }
                 tokio::time::sleep(Duration::from_millis(1500)).await;
             }
@@ -58,17 +57,13 @@ pub fn once(keys: &mut Keys, name: &str, time: Duration, step: impl Fn(Step)) ->
             while let Some(e) = plugged.next().await {
                 let device = match e {
                     Ok(UsbEvent::Connected { device: Device::Usb(d), .. }) => d,
-                    Ok(_) => continue,
-                    Err(e) => {
-                        eprintln!("near: cable: {e:?}");
-                        continue;
-                    }
+                    _ => continue,
                 };
                 eprintln!("near: something is at the cable");
                 match one(&device, keys, name, &step).await {
                     Ok(Some(p)) => return Some(p),
                     Ok(None) => eprintln!("near: no phone"),
-                    Err(e) => eprintln!("near: cable: {e:?}"),
+                    Err(_) => {}
                 }
             }
             None
@@ -161,9 +156,6 @@ pub fn try_now(keys: &mut Keys, name: &str) -> bool {
             eprintln!("near: paired {:?}", p.as_ref().map(|p| &p.model));
             p.is_some()
         }
-        Err(e) => {
-            eprintln!("near: cable: {e:?}");
-            false
-        }
+        Err(_) => false,
     }
 }

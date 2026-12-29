@@ -234,10 +234,16 @@ fn refresh_screen(app: &AppHandle, a: &App) {
 static FADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[derive(Debug, PartialEq)]
-enum Distance { Wait, Warn, Release }
+enum Distance {
+    Wait,
+    Warn,
+    Release,
+}
 
 fn distance(weak: u8, losses: bool, visible: Option<bool>) -> Distance {
-    if weak < 4 && !losses { return Distance::Wait; }
+    if weak < 4 && !losses {
+        return Distance::Wait;
+    }
     match visible {
         Some(false) => Distance::Release,
         Some(true) => Distance::Warn,
@@ -245,7 +251,11 @@ fn distance(weak: u8, losses: bool, visible: Option<bool>) -> Distance {
     }
 }
 fn weak_run(previous: u8, signal: Option<i32>) -> u8 {
-    if signal.is_some_and(|db| db <= -85) { previous.saturating_add(1) } else { 0 }
+    if signal.is_some_and(|db| db <= -85) {
+        previous.saturating_add(1)
+    } else {
+        0
+    }
 }
 #[test]
 fn weak_signal_must_persist_and_visible_phone_is_never_closed() {
@@ -283,21 +293,23 @@ fn came(app: &AppHandle, said: mirror::Said) {
                             break;
                         }
                         run = weak_run(run, iphone::strength());
-                        if !mirror::is(id) { break; }
-                        let visible = crate::over::phone_visible(&h)
-                            .or_else(|| a.platform.window(id).ok().map(|w| !w.minimized));
+                        if !mirror::is(id) {
+                            break;
+                        }
+                        let visible =
+                            crate::over::phone_visible(&h).or_else(|| a.platform.window(id).ok().map(|w| !w.minimized));
                         let loss = FADING.swap(false, std::sync::atomic::Ordering::AcqRel);
                         hidden = if visible == Some(false) { hidden + 1 } else { 0 };
                         match distance(run, loss, visible) {
                             Distance::Warn if !warned => {
                                 warned = true;
-                                say(&h, About::Phone, "아이폰이 멀어지고 있습니다", "", 4.);
+                                say(&h, About::Phone, "아이폰 연결이 약합니다", "아이폰을 가까이 두세요", 4.);
                             }
                             Distance::Release => {
                                 let _ = a.platform.close_window(id);
                                 break;
                             }
-                            Distance::Wait if run == 0 => warned = false,
+                            Distance::Wait if run == 0 && !loss => warned = false,
                             _ => {}
                         }
                         if hidden >= PUT_ASIDE {
@@ -364,12 +376,13 @@ fn came(app: &AppHandle, said: mirror::Said) {
                 12.0,
             );
         }
+        mirror::Said::PairFailed => return pair_prompt(app, "아이폰에서 페어링이 해제됐습니다"),
         mirror::Said::Reached(there) => {
             if !there {
                 let note = Note {
                     about: About::Phone,
                     title: "연결하지 못했습니다".into(),
-                    text: "아이폰 잠금과 같은 네트워크 연결을 확인하세요. 설정 › 아이폰에서 연결 준비 상태를 볼 수 있습니다.".into(),
+                    text: "아이폰과 이 PC를 같은 Wi-Fi에 연결하세요".into(),
                     buttons: vec![("다시", "iphone.open", json!({}))],
                     hold: Some(12.0),
                     page: "today",
@@ -522,12 +535,35 @@ fn offer(app: &AppHandle) {
     alarm::say(app, note);
 }
 /// Brings the screen of the phone. While there is none, it says what is to be done at the phone, which alone can begin.
+fn pair_prompt(app: &AppHandle, title: &str) {
+    alarm::say(
+        app,
+        Note {
+            about: About::Phone,
+            title: title.into(),
+            text: "케이블로 아이폰을 연결하세요".into(),
+            buttons: vec![("시작", "near.pair", json!({}))],
+            hold: Some(20.0),
+            page: "today",
+            open: None,
+        },
+    );
+}
+
 fn open(app: &AppHandle) -> AppResult<()> {
     let a = app.state::<Arc<App>>().inner().clone();
     if app.state::<Phone>().state().window.is_some() {
         return crate::over::phone_show(app);
     }
     let near = spoken(&prefs(&a));
+    if !near
+        && !a.demo
+        && !prefs(&a).is_tablet()
+        && matches!(mirror::keys(), Ok(k) if k.as_ref().is_none_or(|k| !k.paired()))
+    {
+        pair_prompt(app, "이 PC는 아직 페어링하지 않았습니다");
+        return Ok(());
+    }
     if !near && !mirror::receiver_there() {
         return drive_phone(app);
     }
@@ -538,7 +574,7 @@ fn open(app: &AppHandle) -> AppResult<()> {
     }
     refresh_screen(app, &a);
     if near {
-        say(app, About::Phone, "연결하는 중", "아이폰을 가까이 두세요", 6.0);
+        say(app, About::Phone, "연결하는 중", "아이폰 화면을 켜고 가까이 두세요", 6.0);
         mirror::open();
         return Ok(());
     }
@@ -546,7 +582,7 @@ fn open(app: &AppHandle) -> AppResult<()> {
         by_hand(app);
         return Ok(());
     };
-    say(app, About::Phone, "연결하는 중", "잠금이 풀려 있어야 합니다", 12.0);
+    say(app, About::Phone, "연결하는 중", "아이폰 화면을 켜고 가까이 두세요", 12.0);
     mirror::reach(&way);
     Ok(())
 }
@@ -646,7 +682,7 @@ fn heard(app: &AppHandle, news: News) {
                 std::thread::spawn(|| {
                     if let Ok(Some(keys)) = mirror::keys() {
                         if keys.paired() && mirror::window().is_none() {
-                            ol_near::live::finish_pending(&keys, &mirror::image());
+                            ol_near::live::settle(&keys, &mirror::image(), 1);
                         }
                     }
                 });

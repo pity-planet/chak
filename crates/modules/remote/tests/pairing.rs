@@ -58,7 +58,7 @@ fn room() -> Room {
     let id = Identity::new().unwrap();
     let house = Arc::new(House::default());
     let key = id.public.clone();
-    Room { host: Arc::new(Host::start(id, house.clone(), 0).unwrap()), house, key }
+    Room { host: Arc::new(Host::start_for(id, house.clone(), 0, true).unwrap()), house, key }
 }
 impl Room {
     fn invite(&self) -> Invite {

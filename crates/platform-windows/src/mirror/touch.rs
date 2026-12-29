@@ -128,6 +128,9 @@ fn give(g: Give) -> bool {
     let line = LINE.lock().unwrap_or_else(PoisonError::into_inner);
     line.as_ref().is_some_and(|l| l.send(g).is_ok())
 }
+pub fn opening() -> bool {
+    WANTED.load(SeqCst)
+}
 /// Its window was closed: the phone is let go.
 pub fn enough() {
     WANTED.store(false, SeqCst);
@@ -143,7 +146,11 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
         unsafe { windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED) };
     // What came through here the last time. Whoever wanted it has it.
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join("chak-phone"));
+    // What an earlier run could not end, for example because the computer went to sleep.
+    settle(1);
     while asked.recv().is_ok() {
+        // Coalesce requests before opening. Do not discard a new open during stop/settle.
+        while asked.try_recv().is_ok() {}
         WANTED.store(true, SeqCst);
         let mut tries = 0;
         let mut failure = None;
@@ -212,6 +219,10 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
             std::thread::sleep(Duration::from_millis(60));
             drop(screen);
             if let Err(e) = end {
+                if e == "pair-refused" {
+                    failure = Some(News::PairFailed);
+                    break;
+                }
                 if e.starts_with("developer-image:") {
                     failure = Some(News::ImageFailed);
                     break;
@@ -226,7 +237,12 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
         if WANTED.swap(false, SeqCst) {
             tell(failure.unwrap_or(News::Reached(false)));
         }
-        while asked.try_recv().is_ok() {}
+        settle(3);
+    }
+}
+fn settle(tries: u32) {
+    if let Some(keys) = keys().ok().flatten().filter(Keys::paired) {
+        ol_near::live::settle(&keys, &image(), tries);
     }
 }
 
