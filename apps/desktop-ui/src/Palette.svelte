@@ -3,6 +3,7 @@
   import { call, CommandError, subscribe, type AirDrop, type AppInfo, type Found, type Iphone, type Link, type Preset, type SelectionContext, type SharePeer, type WindowInfo } from "./lib/api";
   import AppIcon from "./lib/AppIcon.svelte";
   import { picOf, way, when } from "./lib/places";
+  import { airActions, airScore } from "./lib/airdrop";
   import { score } from "./lib/search";
   import Ground from "./look/Ground.svelte";
   import { placeOf } from "./look/light.svelte";
@@ -71,7 +72,10 @@
       quiet(call("apps.recent", {}), []),
       quiet(call("links.list", {}), []),
     ]);
-    if (!MAC) [phone, air] = await Promise.all([call("iphone.get", {}).catch(() => null), call("airdrop.get", {}).catch(() => null)]);
+    if (!MAC) {
+      void call("airdrop.get", {}).then((v) => (air = v), () => {});
+      phone = await call("iphone.get", {}).catch(() => null);
+    }
     if (!phone && look === "phone") look = "list";
     peers = modules.some((m) => m.id === "share" && m.enabled) ? (await call("share.status", {}).then((s) => s.peers.filter((p) => p.linked), () => [])) : [];
     canFloat = windowModule && (await call("over.list", {}).then(() => true, () => false));
@@ -144,11 +148,15 @@
     } else if (selection.kind === "text") {
       out.push({ ...pick("count_text", "글자 수 세기"), detail: `${selection.characters}자 선택됨` }, pick("copy_plain_text", "줄바꿈 없이 복사"));
     }
-    if (air && air.air !== "ending") {
-      const on = air.air === "off" || air.air === "standby";
-      out.push({ id: "airdrop", group: "시스템", label: on ? "에어드롭 켜기" : "에어드롭 끄기", run: async () => {
-        if (!air?.ready) await call("surface.show", { page: "iphone" });
-        else air = await call("airdrop.air", { on });
+    if (!MAC) for (const { on, ...item } of airActions(air)) {
+      out.push({ ...item, group: "시스템", run: async () => {
+        const state = air ?? await call("airdrop.get", {});
+        if (!state.ready) {
+          await call("surface.show", { page: "iphone" });
+          return "아이폰 설정에서 에어드롭을 먼저 준비하세요.";
+        }
+        if (state.air === "ending") return "Wi-Fi를 복원하고 있습니다.";
+        air = await call("airdrop.air", { on });
       } });
     }
     const byId = new Map(apps.map((a) => [a.id, a]));
@@ -221,7 +229,7 @@
     if (look === "phone" && !query.trim()) return [...calls, ...told];
     if (!query.trim()) return [...calls, ...told.slice(0, 3), ...items];
     return [...(look === "phone" ? [] : items), ...calls, ...told]
-      .map((item, i) => ({ item, i, s: item.id === "iphone" && NAMES.test(query) ? -1e6 : score(query, `${item.label} ${item.detail ?? ""}${item.id === "airdrop" ? " airdrop 아이폰 에어드랍" : ""}`) }))
+      .map((item, i) => ({ item, i, s: item.id === "iphone" && NAMES.test(query) ? -1e6 : item.id.startsWith("airdrop-") ? airScore(query, item.label) : score(query, `${item.label} ${item.detail ?? ""}`) }))
       .filter((x): x is { item: Item; i: number; s: number } => x.s !== null)
       .sort((a, b) => a.s - b.s || a.i - b.i)
       .slice(0, 60)

@@ -149,9 +149,6 @@ pub fn unpack(packed: impl Read, into: &Path) -> Result<Vec<PathBuf>, Fault> {
         skip(&mut r, gap(head + name_long))?;
         let name = String::from_utf8_lossy(&name).trim_end_matches('\0').to_owned();
         if name == END {
-            // The rest belongs to it: the line is used again afterwards.
-            // An iPhone does not always say that it is over, so a line that falls silent now is no fault.
-            let _ = std::io::copy(&mut r, &mut std::io::sink());
             return Ok(all);
         }
         // What Apple's devices note beside a file for each other is no file of the person.

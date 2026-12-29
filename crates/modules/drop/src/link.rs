@@ -186,50 +186,76 @@ pub struct Near {
     ends: Arc<AtomicBool>,
     heard: Arc<Mutex<Heard>>,
     looks: Arc<AtomicBool>,
-    index: u32,
+    pub way: Way,
+    worker: std::thread::JoinHandle<()>,
+    sent: Arc<AtomicBool>,
 }
 impl Near {
     /// `port`: where this computer takes files, if it does.
     pub fn new(way: Way, id: &str, port: Option<u16>) -> Result<Self, Fault> {
         let (s, id) = (socket(way)?, id.to_lowercase());
-        let n = Self { ends: Arc::default(), heard: Arc::default(), looks: Arc::default(), index: way.index };
-        let (ends, heard, looks) = (n.ends.clone(), n.heard.clone(), n.looks.clone());
-        std::thread::spawn(move || {
-            let to = SocketAddrV6::new(ALL, PORT, 0, way.index);
-            let own = [KIND.to_owned(), format!("{id}.{KIND}"), format!("{id}.local")];
-            let say = |long| port.map(|p| s.send_to(&about(&id, way.own, p, long), to));
-            let long_ago = Instant::now().checked_sub(Duration::from_secs(9)).unwrap_or_else(Instant::now);
-            let (mut said, mut wanted, mut b) = (long_ago, long_ago, vec![0u8; 9000]);
-            while !ends.load(Ordering::SeqCst) {
-                let mut now = said.elapsed() > Duration::from_secs(2);
-                if let Ok((n, SocketAddr::V6(from))) = s.recv_from(&mut b) {
-                    if from.scope_id() == way.index && *from.ip() != way.own {
-                        // The same question comes several times within a moment.
-                        now |= said.elapsed() > Duration::from_millis(100)
-                            && asked(&b[..n]).iter().any(|a| own.contains(a));
-                        let _ = heard.lock().unwrap_or_else(PoisonError::into_inner).take(&b[..n], *from.ip());
+        let ends = Arc::new(AtomicBool::new(false));
+        let looks = Arc::new(AtomicBool::new(false));
+        let sent = Arc::new(AtomicBool::new(false));
+        let heard = Arc::new(Mutex::new(Heard::default()));
+        let worker = std::thread::spawn({
+            let (ends, heard, looks, sent) = (ends.clone(), heard.clone(), looks.clone(), sent.clone());
+            move || {
+                let to = SocketAddrV6::new(ALL, PORT, 0, way.index);
+                let own = [KIND.to_owned(), format!("{id}.{KIND}"), format!("{id}.local")];
+                let say = |long| port.map(|p| s.send_to(&about(&id, way.own, p, long), to));
+                let long_ago = Instant::now().checked_sub(Duration::from_secs(9)).unwrap_or_else(Instant::now);
+                let (mut said, mut wanted, mut b) = (long_ago, long_ago, vec![0u8; 9000]);
+                while !ends.load(Ordering::SeqCst) {
+                    let queried = match s.recv_from(&mut b) {
+                        Ok((n, SocketAddr::V6(from))) if from.scope_id() == way.index && *from.ip() != way.own => {
+                            let _ = heard.lock().unwrap_or_else(PoisonError::into_inner).take(&b[..n], *from.ip());
+                            asked(&b[..n]).iter().any(|a| own.contains(a))
+                        }
+                        Err(e)
+                            if !matches!(
+                                e.kind(),
+                                std::io::ErrorKind::TimedOut
+                                    | std::io::ErrorKind::WouldBlock
+                                    | std::io::ErrorKind::Interrupted
+                            ) =>
+                        {
+                            return
+                        }
+                        _ => false,
+                    };
+                    if queried || said.elapsed() >= Duration::from_millis(500) {
+                        if let Some(Err(_)) = say(4500) {
+                            return;
+                        }
+                        sent.store(true, Ordering::Release);
+                        said = Instant::now();
+                    }
+                    if looks.load(Ordering::SeqCst) && wanted.elapsed() > Duration::from_millis(500) {
+                        wanted = Instant::now();
+                        let q = question(&heard.lock().unwrap_or_else(PoisonError::into_inner).questions());
+                        if s.send_to(&q, to).is_err() {
+                            return;
+                        }
                     }
                 }
-                if now {
-                    said = Instant::now();
-                    say(4500);
-                }
-                if looks.load(Ordering::SeqCst) && wanted.elapsed() > Duration::from_millis(500) {
-                    wanted = Instant::now();
-                    let q = question(&heard.lock().unwrap_or_else(PoisonError::into_inner).questions());
-                    let _ = s.send_to(&q, to);
-                }
+                say(0);
             }
-            say(0);
         });
-        Ok(n)
+        Ok(Self { ends, heard, looks, sent, worker, way })
+    }
+    pub fn ended(&self) -> bool {
+        self.worker.is_finished()
+    }
+    pub fn announced(&self) -> bool {
+        self.sent.load(Ordering::Acquire)
     }
     /// Whether others are asked for. It wakes them, so only while somebody wants to see them.
     pub fn look(&self, on: bool) {
         self.looks.store(on, Ordering::SeqCst);
     }
     pub fn there(&self) -> Vec<SocketAddr> {
-        self.heard.lock().unwrap_or_else(PoisonError::into_inner).there(self.index)
+        self.heard.lock().unwrap_or_else(PoisonError::into_inner).there(self.way.index)
     }
 }
 impl Drop for Near {

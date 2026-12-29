@@ -16,6 +16,7 @@
     "ai.shown",
     "ai.status",
     "airdrop.air",
+    "airdrop.always",
     "airdrop.get",
     "airdrop.look",
     "airdrop.release",

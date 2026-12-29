@@ -140,7 +140,25 @@ pub fn setup(exe: &Path) -> AppResult<()> {
 }
 /// What an Apple device says over Bluetooth before an AirDrop. It names nobody, so only those answer that are there for all.
 pub struct Beacon(BluetoothLEAdvertisementPublisher);
+pub fn wifi_connected() -> bool {
+    use windows::Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation};
+    NetworkInformation::GetConnectionProfiles().is_ok_and(|profiles| {
+        profiles.into_iter().any(|p| {
+            p.IsWlanConnectionProfile().unwrap_or(false)
+                && p.GetNetworkConnectivityLevel().is_ok_and(|l| l == NetworkConnectivityLevel::InternetAccess)
+        })
+    })
+}
 impl Beacon {
+    pub fn started(&self) -> Option<bool> {
+        use windows::Devices::Bluetooth::Advertisement::BluetoothLEAdvertisementPublisherStatus as Status;
+        match self.0.Status().ok()? {
+            Status::Started => Some(true),
+            Status::Waiting | Status::Created => Some(false),
+            _ => None,
+        }
+    }
+
     pub fn new() -> Option<Self> {
         let make = || {
             let (p, w) = (BluetoothLEAdvertisementPublisher::new()?, DataWriter::new()?);
@@ -158,7 +176,7 @@ impl Beacon {
             p.Start()?;
             windows::core::Result::Ok(p)
         };
-        make().inspect_err(|e| eprintln!("airdrop beacon: {:08x}", e.code().0)).ok().map(Self)
+        make().ok().map(Self)
     }
 }
 impl Drop for Beacon {

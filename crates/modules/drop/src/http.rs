@@ -9,6 +9,7 @@ pub struct Head {
     pub chunked: bool,
     /// The other side waits for a word before it sends the body.
     pub waits: bool,
+    pub close: bool,
 }
 pub fn read_head(r: &mut impl BufRead) -> Option<Head> {
     let mut first = String::new();
@@ -26,6 +27,7 @@ pub fn fields(r: &mut impl BufRead) -> Option<Head> {
         match (k.to_ascii_lowercase().as_str(), v.trim()) {
             ("content-length", n) => h.long = n.parse().ok()?,
             ("transfer-encoding", v) => h.chunked = v.eq_ignore_ascii_case("chunked"),
+            ("connection", v) => h.close |= v.split(',').any(|s| s.trim().eq_ignore_ascii_case("close")),
             ("expect", v) => h.waits = v.to_ascii_lowercase().starts_with("100"),
             _ => {}
         }
@@ -41,6 +43,9 @@ pub struct Body<'a, R: BufRead> {
     first: bool,
 }
 impl<'a, R: BufRead> Body<'a, R> {
+    pub fn inner(&mut self) -> &mut R {
+        self.from
+    }
     pub fn new(from: &'a mut R, h: &Head) -> Self {
         let left = if h.chunked { 0 } else { h.long };
         Self { from, left, chunked: h.chunked, over: false, first: true }

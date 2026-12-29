@@ -1,0 +1,14 @@
+import type { AirDrop } from "./api";
+import { score } from "./search";
+
+export function airActions(air: Pick<AirDrop, "ready" | "air"> | null) {
+  return [true, false].map((on) => {
+    const same = air?.ready && (on ? air.air === "on" : air.air === "standby" || air.air === "off");
+    const detail = air && !air.ready ? "설정 › 아이폰에서 먼저 준비하세요" : same ? (on ? "이미 켜져 있습니다" : "이미 꺼져 있습니다") : air?.air === "starting" ? "연결 중" : "";
+    return { id: on ? "airdrop-on" : "airdrop-off", label: on ? "에어드롭 켜기" : "에어드롭 끄기", detail, on };
+  });
+}
+
+export function airScore(query: string, label: string) {
+  return score(query.normalize("NFC").replace(/airdrop|에어드랍/i, "에어드롭"), label);
+}

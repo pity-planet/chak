@@ -79,7 +79,9 @@ pub fn serve(l: TcpListener, name: &str, into: &Path, ask: Ask, came: Came) -> R
                 // What was welcome counts for this line only.
                 let mut welcome = false;
                 while let Some(head) = read_head(&mut line) {
-                    if one(&mut line, &head, &name, &into, &ask, &came, &mut welcome).is_none() {
+                    if one(&mut line, &head, &name, &into, &ask, &came, &mut welcome).is_none() || head.close {
+                        line.get_mut().conn.send_close_notify();
+                        let _ = line.get_mut().flush();
                         return;
                     }
                 }
@@ -89,11 +91,12 @@ pub fn serve(l: TcpListener, name: &str, into: &Path, ask: Ask, came: Came) -> R
     Ok(())
 }
 type Line = BufReader<StreamOwned<ServerConnection, TcpStream>>;
-fn reply(line: &mut Line, code: &str, body: &[u8]) -> Option<()> {
+fn reply(line: &mut Line, close: bool, code: &str, body: &[u8]) -> Option<()> {
     let out = line.get_mut();
     let head = format!(
-        "HTTP/1.1 {code}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
-        body.len()
+        "HTTP/1.1 {code}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: {}\r\n\r\n",
+        body.len(),
+        if close { "close" } else { "keep-alive" }
     );
     out.write_all(head.as_bytes()).and_then(|()| out.write_all(body)).and_then(|()| out.flush()).ok()
 }
@@ -111,7 +114,7 @@ fn one(line: &mut Line, h: &Head, name: &str, into: &Path, ask: &Ask, came: &Cam
     match (h.how.as_str(), h.path.as_str()) {
         ("POST", "/Discover") => {
             small(line)?;
-            reply(line, "200 OK", &bytes(who(name)))
+            reply(line, h.close, "200 OK", &bytes(who(name)))
         }
         ("POST", "/Ask") => {
             let asked = Value::from_reader(std::io::Cursor::new(small(line)?)).ok()?.into_dictionary()?;
@@ -126,21 +129,28 @@ fn one(line: &mut Line, h: &Head, name: &str, into: &Path, ask: &Ask, came: &Cam
             let yes = !(offer.files.is_empty() && offer.links.is_empty()) && ask(&offer);
             *welcome = yes && !offer.files.is_empty();
             if yes {
-                reply(line, "200 OK", &bytes(who(name)))
+                reply(line, h.close, "200 OK", &bytes(who(name)))
             } else {
-                reply(line, "401 Unauthorized", &[])
+                reply(line, h.close, "401 Unauthorized", &[])
             }
         }
         ("POST", "/Upload") if *welcome => {
             *welcome = false;
-            let packed = BufReader::new(Body::new(line, h));
-            let done = pack::unpack(packed, into);
+            let mut body = Body::new(line, h);
+            let done = pack::unpack(&mut body, into);
             let fine = done.is_ok();
+            // An iPhone may wait for our reply before ending the HTTP body.
+            let sent =
+                reply(body.inner(), h.close || !fine, if fine { "200 OK" } else { "500 Internal Server Error" }, &[]);
             came(done);
-            reply(line, if fine { "200 OK" } else { "500 Internal Server Error" }, &[])
+            sent.filter(|_| fine)?;
+            if !h.close {
+                std::io::copy(&mut body, &mut std::io::sink()).ok()?;
+            }
+            Some(())
         }
         _ => {
-            reply(line, "404 Not Found", &[]);
+            reply(line, true, "404 Not Found", &[]);
             None
         }
     }
@@ -290,6 +300,9 @@ fn turn() -> String {
 }
 /// Gives files to somebody. Says whether they were welcome.
 pub fn send(to: SocketAddr, name: &str, files: &[PathBuf]) -> Result<bool, Fault> {
+    transfer(&mut call(to)?, to, name, files)
+}
+fn transfer(line: &mut Out, to: SocketAddr, name: &str, files: &[PathBuf]) -> Result<bool, Fault> {
     let one = |p: &PathBuf| {
         let n = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
         Value::from(Dictionary::from_iter([
@@ -313,8 +326,7 @@ pub fn send(to: SocketAddr, name: &str, files: &[PathBuf]) -> Result<bool, Fault
         ("ConvertMediaFormats", Value::from(false)),
         ("Files", Value::from(files.iter().map(one).collect::<Vec<_>>())),
     ]);
-    let mut line = call(to)?;
-    match post(&mut line, to, "/Ask", offer)?.0 {
+    match post(line, to, "/Ask", offer)?.0 {
         200 => {}
         401 | 406 => return Ok(false),
         n => return Err(format!("asked: {n}")),
@@ -327,7 +339,7 @@ pub fn send(to: SocketAddr, name: &str, files: &[PathBuf]) -> Result<bool, Fault
     line.get_mut().write_all(head.as_bytes()).map_err(at("send"))?;
     let out = pack::pack(http::Chunks(line.get_mut()), files)?;
     out.end().map_err(at("send"))?;
-    match answer(&mut line)?.0 {
+    match answer(line)?.0 {
         200 => Ok(true),
         n => Err(format!("sent: {n}")),
     }
@@ -343,6 +355,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         p
+    }
+    #[test]
+    fn another_upload_after_refusal_and_disconnect() {
+        let into = folder("again");
+        let files = [folder("sent").join("a.txt")];
+        std::fs::write(&files[0], b"hello").unwrap();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let to = l.local_addr().unwrap();
+        let (tell, heard) = channel();
+        serve(l, "pc", &into, Arc::new(|o| o.from == "yes"), Arc::new(move |r| drop(tell.send(r)))).unwrap();
+        let received = || heard.recv_timeout(Duration::from_secs(5)).unwrap();
+        let mut line = call(to).unwrap();
+        for fresh in [false, true] {
+            assert!(transfer(&mut line, to, "yes", &files).unwrap());
+            assert_eq!(std::fs::read(&received().unwrap()[0]).unwrap(), b"hello");
+            assert!(!transfer(&mut line, to, "no", &files).unwrap());
+            if fresh {
+                line = call(to).unwrap();
+            }
+            assert!(transfer(&mut line, to, "yes", &files).unwrap());
+            assert!(received().is_ok());
+        }
+        let offer = Dictionary::from_iter([
+            ("SenderComputerName", Value::from("yes")),
+            ("Files", Value::from(vec![Value::from(Dictionary::from_iter([("FileName", Value::from("a"))]))])),
+        ]);
+        assert_eq!(post(&mut line, to, "/Ask", offer.clone()).unwrap().0, 200);
+        let packed = pack::pack(Vec::new(), &files).unwrap();
+        write!(line.get_mut(), "POST /Upload HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n", packed.len())
+            .unwrap();
+        line.get_mut().write_all(&packed).unwrap();
+        line.get_mut().flush().unwrap();
+        assert_eq!(answer(&mut line).unwrap().0, 200);
+        assert!(received().is_ok());
+        line.get_mut().write_all(b"\r\n0\r\n\r\n").unwrap();
+        assert_eq!(post(&mut line, to, "/Ask", offer).unwrap().0, 200);
+        line.get_mut().write_all(b"POST /Upload HTTP/1.1\r\nContent-Length: 100\r\n\r\n0707").unwrap();
+        line.get_mut().flush().unwrap();
+        drop(line);
+        assert!(received().is_err());
+        let mut last = call(to).unwrap();
+        last.get_mut().write_all(b"POST /Discover HTTP/1.1\r\nConnection: Close\r\nContent-Length: 0\r\n\r\n").unwrap();
+        last.get_mut().flush().unwrap();
+        assert_eq!(answer(&mut last).unwrap().0, 200);
+        assert_eq!(last.read(&mut [0]).unwrap(), 0);
+        assert!(send(to, "yes", &files).unwrap());
+        assert!(received().is_ok());
     }
     #[test]
     fn files_go_over_whole_when_they_are_welcome_and_not_at_all_otherwise() {

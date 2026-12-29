@@ -24,7 +24,7 @@ pub fn at<E: std::fmt::Display>(what: &'static str) -> impl FnOnce(E) -> String 
 /// The cards that were tried, and how the radio is begun on them.
 const CARDS: &[(&str, &str)] = &[("VEN_8086&DEV_A840", "149 --width 80 --he80 --aggregate --bz-block-ack")];
 /// How long the app may be silent before the card goes back.
-const SILENT: Duration = Duration::from_secs(30);
+const SILENT: Duration = Duration::from_secs(90);
 /// Where all of it lies. Never taken from outside.
 pub fn home() -> PathBuf {
     PathBuf::from(r"C:\Program Files\Chak AirDrop")
