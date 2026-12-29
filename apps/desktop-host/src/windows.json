@@ -258,6 +258,7 @@
     "agent.status",
     "airdrop.air",
     "airdrop.get",
+    "airdrop.give",
     "alarm.snooze",
     "alarm.state",
     "alarm.stop",

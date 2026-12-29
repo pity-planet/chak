@@ -4,6 +4,7 @@
   import AppIcon from "./lib/AppIcon.svelte";
   import { picOf, way, when } from "./lib/places";
   import Switch from "./lib/Switch.svelte";
+  import Give from "./Give.svelte";
   import { airActions, airScore, airSwitch } from "./lib/airdrop";
   import { score } from "./lib/search";
   import Ground from "./look/Ground.svelte";
@@ -14,7 +15,10 @@
 
   const PICS: Record<string, Pic> = { 창: "windows", 시스템: "settings", 타이머: "timer", "선택한 항목": "checks", 바로가기: "out", "복사 기록": "recall" };
 
+  type Hit = { turn: number; at: number };
+  let giving = $state<Hit | undefined>();
   interface Item {
+    hit?: Hit;
     id: string;
     group: string;
     label: string;
@@ -116,7 +120,7 @@
       if (type === "find.changed") again++;
       if (type === "airdrop.changed") air = payload as AirDrop;
       if (type === "iphone.changed") phone = payload as Iphone;
-      if (type === "slide.visibility") { if ((payload as { visible: boolean }).visible) void load(); else query = ""; }
+      if (type === "slide.visibility") { if ((payload as { visible: boolean }).visible) void load(); else { query = ""; giving = undefined; } }
     }, () => {});
     return () => void stop.then((f) => f());
   });
@@ -160,7 +164,7 @@
     if (!f.on) return [{ id: "files-on", group: "파일", label: "내 파일도 이름으로 찾기", detail: "켜기", run: async () => { await call("find.set", { on: true }); again++; return "파일 이름을 읽고 있습니다. 폴더 접근을 물으면 허용하세요."; } }];
     return f.hits.map((h, at): Item => {
       const open = (reveal: boolean) => call("find.open", { turn: f.turn ?? 0, at, reveal });
-      return { id: `file-${at}-${h.place}/${h.name}`, group: "파일", label: h.name.normalize("NFC"), detail: way(h.place.normalize("NFC")), pic: picOf(h.name, h.folder), facts: [h.size === null ? "" : bytes(h.size), when(h.changed)], run: async () => { await open(false); }, reveal: async () => { await open(true); } };
+      return { id: `file-${at}-${h.place}/${h.name}`, ...(MAC || h.folder ? {} : { hit: { turn: f.turn ?? 0, at } }), group: "파일", label: h.name.normalize("NFC"), detail: way(h.place.normalize("NFC")), pic: picOf(h.name, h.folder), facts: [h.size === null ? "" : bytes(h.size), when(h.changed)], run: async () => { await open(false); }, reveal: async () => { await open(true); } };
     });
   });
   const kindText: Record<string, string> = { image: "이미지", pdf: "PDF", video: "동영상", audio: "오디오", document: "문서", archive: "압축 파일", folder_or_other: "폴더·기타", other: "기타" };
@@ -320,7 +324,10 @@
 <svelte:window onkeydown={(e) => { if (e.key === "Escape" && !e.isComposing && e.target !== input) { e.preventDefault(); void call("palette.toggle", {}).catch(() => {}); } }} />
 <Ground hue="sky" x={spot.x} y={spot.y} rx={0.72} ry={0.7} rest={0.42} root={["top"]} />
 <!-- The field keeps the keyboard, whatever is pressed. -->
-<div class="palette" role="presentation" onmousedown={(e) => { if (e.target !== input) e.preventDefault(); }}>
+{#if giving}
+  <Give found={giving} close={() => { giving = undefined; queueMicrotask(() => input?.focus()); }} />
+{/if}
+<div class="palette" inert={!!giving} role="presentation" onmousedown={(e) => { if (e.target !== input) e.preventDefault(); }}>
   <div class={["head", { windows: !MAC }]}><input bind:this={input} bind:value={query} onkeydown={onKey} type="text" placeholder={look === "files" ? "파일 이름" : look === "phone" ? "아이폰 알림 검색" : "검색"} spellcheck="false" autocomplete="off"
     role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={active.length ? `${round.length ? "orb" : "opt"}-${at}` : undefined} aria-label="검색" />
     <div class="seg" role="radiogroup" aria-label="보기 방식">{#each LOOKS as [id, name, pic] (id)}<button type="button" role="radio" aria-checked={look === id} aria-label={name} title={name} onclick={() => setLook(id)}><Pix name={pic} size={16} /></button>{/each}</div>
@@ -352,7 +359,9 @@
         {#if item.appId}<AppIcon id={item.appId} name={item.label} size={24} />{:else}<span class="dot"><Pix name={item.pic ?? PICS[item.group] ?? "right"} size={16} /></span>{/if}
         <span class="label">{item.label}</span>
         {#if item.detail}<small>{item.detail}</small>{/if}
-        {#if item.facts && look === "files"}<small class="size">{item.facts[0]}</small><small class="date">{item.facts[1]}</small>{/if}
+        {#if item.hit && i === at}
+          <button class="give" type="button" onclick={(e) => { e.stopPropagation(); giving = item.hit; }}>에어드롭으로 보내기</button>
+        {:else if item.facts && look === "files"}<small class="size">{item.facts[0]}</small><small class="date">{item.facts[1]}</small>{/if}
       </div>
     {:else}
       <p class="dim">{look === "files" && !query.trim() ? "이름의 일부나 초성을 입력하세요. 폴더 이름을 함께 쓰면 좁혀집니다." : look === "phone" ? "이 말이 들어 있는 알림이 없습니다" : found?.failed ?? (found?.reading ? "파일 이름을 읽고 있습니다" : "검색 결과가 없습니다")}</p>
@@ -385,6 +394,7 @@
   .set { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; } .air:hover, .set:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
   .heading { padding: 12px 14px 5px; font-size: 14px; font-weight: 700; }
   .item { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 4px 14px; border-radius: 21px; }
+  .give { flex: none; border: 0; padding: 6px 10px; border-radius: 14px; color: inherit; background: #80808033; font-size: 12px; }
   .item::before { border-radius: 21px; }
   .item[aria-selected="true"] small { color: inherit; opacity: 0.75; }
   .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

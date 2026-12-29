@@ -219,7 +219,7 @@ export interface NearState { paired: boolean; waits: boolean; pin: string | null
 /** The network this computer makes for phones and tablets. Windows only. */
 export interface DirectState { on: boolean; guests: number; name: string; svg: string }
 /** Windows only. `air`: the Wi-Fi card lent to it, which takes the network away meanwhile; `left`: seconds until that ends by itself. */
-export interface AirDrop { on: boolean; always: boolean; ready: boolean; can: boolean; net: boolean; air: "off" | "starting" | "standby" | "on" | "ending"; left: number | null; around: { name: string; at: string }[] }
+export interface AirDrop { on: boolean; always: boolean; old: boolean; ready: boolean; can: boolean; net: boolean; air: "off" | "starting" | "standby" | "on" | "ending"; left: number | null; around: { name: string; at: string }[] }
 /** A screen of this computer on a tablet. Windows only. */
 export interface PadState { on: boolean; seen: boolean; address: string; svg: string }
 export interface Iphone {
@@ -839,6 +839,7 @@ interface Commands {
   "airdrop.air": [{ on?: boolean }, AirDrop];
   "airdrop.release": [Record<string, never>, AirDrop];
   "airdrop.look": [Record<string, never>, { name: string; at: string }[]];
+  "airdrop.give": [{ at: string; found?: { turn: number; at: number } }, null];
   "airdrop.send": [{ at: string }, { sent: boolean | null }];
   "iphone.direct": [Record<string, never>, DirectState];
   "iphone.set_direct": [{ on: boolean }, DirectState];
@@ -951,7 +952,7 @@ export type Corners = { on: boolean; rest: boolean; rests: string[] } & Record<"
 export type DialJob = "volume" | "brightness" | "timer" | "tracks" | "desktops";
 export interface RingView {
   prefs: { on: boolean; items: string[] };
-  about: { kind: "none" | "files" | "text"; count: number; name: string | null };
+  about: { folder?: boolean; kind: "none" | "files" | "text"; count: number; name: string | null };
   off: Record<"file" | "atlas" | "focus", boolean>;
   /** Other computers of the user that files could go to. */
   peers: { id: string; name: string; linked: boolean }[];

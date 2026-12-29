@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { airActions, airScore, airSwitch } from "./airdrop";
+import { airActions, airScore, airSearch, airSwitch } from "./airdrop";
 
 test("visibility, transitions and rollback of the palette switch", () => {
   for (const state of ["standby", "off", "on"] as const) {
@@ -20,4 +20,15 @@ test("both commands before setup, before a reply and while visible", () => {
   expect(airActions({ ready: true, air: "on" })[0]?.detail).toContain("이미");
   expect(airActions({ ready: true, air: "standby" })[1]?.detail).toContain("이미");
   expect(airActions({ ready: false, air: "off" })[0]?.detail).toContain("준비");
+});
+
+test("look for thirty seconds once the radio is on", () => {
+  expect(airSearch({ ready: false, air: "off" }, true, 0)).toBe("setup");
+  for (const air of ["off", "standby"] as const) {
+    expect(airSearch({ ready: true, air }, true, 0)).toBe("start");
+  }
+  expect(airSearch({ ready: true, air: "starting" }, false, 31000)).toBe("wait");
+  expect(airSearch({ ready: true, air: "on" }, false, 29999)).toBe("look");
+  expect(airSearch({ ready: true, air: "on" }, false, 30000)).toBe("done");
+  expect(airSearch({ ready: true, air: "off" }, false, 0)).toBe("failed");
 });

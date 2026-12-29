@@ -55,6 +55,8 @@ fn now() -> std::sync::MutexGuard<'static, Option<Now>> {
 #[serde(rename_all = "snake_case")]
 enum Deed {
     Airdrop,
+    #[cfg(windows)]
+    Share,
     /// To another computer of the user.
     Send,
     Convert,
@@ -92,7 +94,7 @@ fn view(app: &AppHandle) -> Value {
     let now = now();
     let about = match now.as_ref().map(|n| &n.about) {
         Some(Selected::Files(f)) => json!({
-            "kind": "files", "count": f.len(),
+            "kind": "files", "count": f.len(), "folder": cfg!(windows) && f.iter().any(|p| p.is_dir()),
             "name": f.first().and_then(|p| p.file_name()).map(|n| n.to_string_lossy()),
         }),
         Some(Selected::Text(t)) => json!({ "kind": "text", "count": t.chars().count(), "name": null }),
@@ -149,10 +151,22 @@ pub fn refresh(app: &AppHandle) {
     }
 }
 
+#[cfg(windows)]
+pub fn give(app: &AppHandle, at: &str) -> AppResult<()> {
+    act(app, Deed::Airdrop, Some(at))
+}
+
 fn act(app: &AppHandle, deed: Deed, to: Option<&str>) -> AppResult<()> {
     let Some(Now { about, at, .. }) = now().take() else {
         return Err(AppError::new(ErrorCode::NotFound, "링이 닫혔습니다. 다시 길게 누르세요."));
     };
+    #[cfg(windows)]
+    if deed == Deed::Airdrop {
+        if let (Selected::Files(files), true) = (about, slide::shows(app, "ring")) {
+            return crate::airdrop::give(app, to.unwrap_or_default(), &files);
+        }
+        return Err(AppError::invalid("보낼 파일을 선택하세요."));
+    }
     let _ = slide::hide(app);
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let call =
@@ -165,6 +179,9 @@ fn act(app: &AppHandle, deed: Deed, to: Option<&str>) -> AppResult<()> {
             std::thread::sleep(std::time::Duration::from_millis(260));
             hold::click(at.0, at.1)
         }
+        #[cfg(windows)]
+        (Deed::Share, Selected::Files(f)) => hold::airdrop(&f),
+        #[cfg(not(windows))]
         (Deed::Airdrop, Selected::Files(f)) => hold::airdrop(&f),
         (Deed::Send, Selected::Files(f)) => app.state::<Arc<crate::share::Shares>>().send(to.unwrap_or_default(), &f),
         (Deed::Convert | Deed::Zip, Selected::Files(f)) => {

@@ -213,7 +213,7 @@ impl Find {
             json!({ "on": true, "reading": n.reading && index.is_none(), "failed": n.failed, "turn": turn, "total": total, "hits": out }),
         )
     }
-    fn told(&self, turn: u32, at: usize) -> AppResult<PathBuf> {
+    pub(crate) fn told(&self, turn: u32, at: usize) -> AppResult<PathBuf> {
         let n = lock(&self.names);
         let found = n.told.iter().find(|(t, _)| *t == turn).and_then(|(_, p)| p.get(at));
         found.cloned().ok_or_else(|| AppError::new(ErrorCode::NotFound, "파일을 다시 찾아 주세요."))

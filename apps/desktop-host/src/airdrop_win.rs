@@ -161,27 +161,44 @@ fn set(app: &AppHandle, now: &'static str) {
     }
     told(app);
 }
+fn resume(air: Option<&mut Air>, automatic: bool) -> AppResult<bool> {
+    if let Some(a) = air {
+        if a.ends || a.now == "ending" {
+            return Err(AppError::invalid("Wi-Fi가 복원된 뒤 다시 켜세요."));
+        }
+        if !automatic {
+            a.visible = true;
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
 /// Lends the card to it and stays with it until it is over.
 fn fly(app: &AppHandle, automatic: bool) -> AppResult<()> {
     let previous;
     {
         let mut air = held(&AIR);
-        if let Some(a) = air.as_mut() {
-            if !automatic {
-                a.visible = true;
-            }
+        if resume(air.as_mut(), automatic)? {
             return Ok(());
         }
         previous = helper::changed();
         if automatic && !AUTO.load(Ordering::SeqCst) {
             return Ok(());
         }
-        if !(helper::state() == "on net" && helper::keep()) {
+        let state = helper::state();
+        if helper::keep() {
+            if state != "on net" {
+                return Err(AppError::invalid("에어드롭 도우미가 사용 중입니다. 잠시 뒤 다시 시도하세요."));
+            }
+        } else {
             if !helper::ready() {
                 return Err(AppError::new(
                     ErrorCode::Unsupported,
                     "설정의 아이폰 화면에서 에어드롭을 먼저 준비하세요.",
                 ));
+            }
+            if !helper::wifi_connected() {
+                return Err(AppError::invalid("인터넷에 연결된 Wi-Fi를 먼저 선택하세요."));
             }
             helper::begin()?;
         }
@@ -406,7 +423,9 @@ fn maintain(app: &AppHandle) {
         }
         if tries < 3 && helper::ready() && helper::wifi_connected() {
             tries += 1;
-            let _ = fly(app, true);
+            if let Err(e) = fly(app, true) {
+                say(app, "에어드롭을 켜지 못했습니다".into(), e.message.to_string(), Vec::new(), 5.0);
+            }
         }
     }
 }
@@ -426,6 +445,53 @@ pub fn begin(app: &AppHandle) {
         let _ = start(app);
     }
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Hit {
+    turn: u32,
+    at: usize,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Give {
+    at: String,
+    found: Option<Hit>,
+}
+
+fn check(files: &[std::path::PathBuf]) -> AppResult<()> {
+    if files.iter().any(|p| p.is_dir()) {
+        return Err(AppError::invalid("폴더는 아직 보낼 수 없습니다. ZIP으로 압축해 주세요."));
+    }
+    if files.is_empty() || !files.iter().all(|p| p.is_file()) {
+        return Err(AppError::invalid("보낼 파일을 찾을 수 없습니다."));
+    }
+    Ok(())
+}
+
+pub fn give(h: &AppHandle, at: &str, files: &[std::path::PathBuf]) -> AppResult<()> {
+    check(files)?;
+    let to = held(&AIR)
+        .as_ref()
+        .filter(|a| a.visible && a.now == "on" && !a.ends)
+        .and_then(|a| a.around.iter().find(|(_, addr)| addr.to_string() == at))
+        .map(|p| p.1)
+        .ok_or_else(|| AppError::invalid("받을 기기를 다시 고르세요."))?;
+    send(h, to, files).map(drop)
+}
+
+fn send(h: &AppHandle, to: SocketAddr, files: &[std::path::PathBuf]) -> AppResult<Value> {
+    let name = if to.is_ipv6() { NAME.to_owned() } else { h.state::<Arc<App>>().platform.host_name() };
+    let went = ol_drop::send(to, &name, files);
+    match went {
+        Ok(true) => Ok(json!({ "sent": true })),
+        Ok(false) => Err(AppError::new(ErrorCode::PermissionDenied, "상대가 받지 않았습니다.")),
+        Err(e) => {
+            eprintln!("airdrop: {e}");
+            Err(AppError::new(ErrorCode::Internal, "보내지 못했습니다. 기기가 가까이 있는지 보세요."))
+        }
+    }
+}
+
 pub fn register(r: &mut Router, handle: &AppHandle) {
     let h = handle.clone();
     r.register(read("airdrop.get"), move |_, args| {
@@ -458,6 +524,9 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         parse_args::<NoArgs>(args)?;
         let a = h.state::<Arc<App>>().inner().clone();
         let exe = helper::parts().filter(|_| !a.demo);
+        if held(&AIR).is_some() || helper::keep() {
+            return Err(AppError::invalid("원래 Wi-Fi로 되돌린 뒤 도우미를 업데이트하세요."));
+        }
         helper::setup(
             &exe.ok_or_else(|| AppError::new(ErrorCode::Unsupported, "이 앱에는 에어드롭 부품이 없습니다."))?,
         )?;
@@ -498,17 +567,17 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         }
         let on = parse_args::<Args>(args)?.on;
         let a = h.state::<Arc<App>>();
-        if a.demo || (on && !helper::ready()) {
+        if a.demo {
             return Err(AppError::invalid("먼저 에어드롭을 준비하세요."));
         }
-        a.store().set_setting(ALWAYS, if on { "1" } else { "0" })?;
-        AUTO.store(on, Ordering::SeqCst);
         if on {
             VISIBLE.store(true, Ordering::SeqCst);
-            if let Some(air) = held(&AIR).as_mut() {
-                air.visible = true;
-            }
+            fly(&h, false)?;
         }
+        a.store()
+            .set_setting(ALWAYS, if on { "1" } else { "0" })
+            .map_err(|_| AppError::internal("항상 켜 두기 설정을 저장하지 못했습니다."))?;
+        AUTO.store(on, Ordering::SeqCst);
         told(&h);
         Ok(view(&a))
     });
@@ -539,16 +608,23 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         if files.is_empty() {
             return Ok(json!({ "sent": null }));
         }
-        let name = if to.is_ipv6() { NAME.to_owned() } else { h.state::<Arc<App>>().platform.host_name() };
-        let went = ol_drop::send(to, &name, &files);
-        match went {
-            Ok(true) => Ok(json!({ "sent": true })),
-            Ok(false) => Err(AppError::new(ErrorCode::PermissionDenied, "상대가 받지 않았습니다.")),
-            Err(e) => {
-                eprintln!("airdrop: {e}");
-                Err(AppError::new(ErrorCode::Internal, "보내지 못했습니다. 기기가 가까이 있는지 보세요."))
-            }
+        send(&h, to, &files)
+    });
+    let h = handle.clone();
+    let give_files =
+        CommandSpec { module: Some(ol_core::ModuleId::System), allowed_when_paused: false, ..write("airdrop.give") };
+    r.register(give_files, move |_, args| {
+        let Give { at, found } = parse_args(args)?;
+        if found.is_some() && !crate::slide::shows(&h, "palette") {
+            return Err(AppError::invalid("보낼 파일을 다시 선택하세요."));
         }
+        if let Some(hit) = found {
+            let path = h.state::<Arc<crate::find::Find>>().told(hit.turn, hit.at)?;
+            give(&h, &at, &[path])?;
+        } else {
+            crate::ring::give(&h, &at)?;
+        }
+        Ok(Value::Null)
     });
     r.register(CommandSpec { sources: UI_AND_HOTKEY, ..write("airdrop.answer") }, move |_, args| {
         #[derive(Deserialize)]
@@ -562,4 +638,31 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         }
         Ok(Value::Null)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reuse_the_card_even_in_standby() {
+        assert!(!resume(None, false).unwrap());
+        for now in ["starting", "standby", "on"] {
+            let mut air = Air { now, visible: now == "on", ends: false, around: Vec::new() };
+            assert!(resume(Some(&mut air), false).unwrap());
+            assert!(air.visible && !air.ends);
+            assert_eq!(air.now, now);
+            air.ends = true;
+            assert!(resume(Some(&mut air), false).is_err());
+        }
+    }
+    #[test]
+    fn only_held_files() {
+        assert!(parse_args::<Give>(json!({"at":"x","paths":["file"]})).is_err());
+        assert!(parse_args::<Give>(json!({"at":"x","found":{"turn":1,"at":0}})).is_ok());
+        let here = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let file = here.join("Cargo.toml");
+        assert!(check(&[file.clone(), here.clone()]).is_err());
+        assert!(check(&[here.join("missing-file")]).is_err());
+        assert!(check(&[file, here.join("src/main.rs")]).is_ok());
+    }
 }

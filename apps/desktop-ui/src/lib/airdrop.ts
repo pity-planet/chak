@@ -21,3 +21,12 @@ export function airActions(air: Pick<AirDrop, "ready" | "air"> | null) {
 export function airScore(query: string, label: string) {
   return score(query.normalize("NFC").replace(/airdrop|에어드랍/i, "에어드롭"), label);
 }
+
+/** Allow time to start the radio separately from the search. */
+export function airSearch(air: Pick<AirDrop, "ready" | "air">, first: boolean, elapsed: number) {
+  if (!air.ready) return "setup";
+  if (first && (air.air === "off" || air.air === "standby")) return "start";
+  if (air.air === "ending" || air.air === "off") return "failed";
+  if (air.air !== "on") return "wait";
+  return elapsed >= 30000 ? "done" : "look";
+}
