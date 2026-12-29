@@ -63,10 +63,10 @@ function trace(steps: readonly Step[], place: Place): Piece {
 }
 
 /** What hangs on a side: from, to, how deep, and how much of a drop it still is, from 1 to 0. `room` is the length of the side. */
-export function hung(from: number, end: number, depth: number, drop: number, room: number, place: Place): Piece {
+export function hung(from: number, end: number, depth: number, drop: number, room: number, place: Place, corner = CORNER): Piece {
   const to = Math.max(end, from + 1), w = Math.max(0, depth), d = clamp(drop, 0, 1);
   const most = Math.min(w, (to - from) / 2), beside = Math.max(0, Math.min(from, room - to));
-  let r = Math.min(CORNER + Math.max(0, most - CORNER) * d, most);
+  let r = Math.min(corner + Math.max(0, most - corner) * d, most);
   let f = Math.min(CORNER + clamp(0.9 * w - CORNER, 0, 70) * d, w, beside);
   const over = (r + f) / Math.max(0.01, w);
   if (over > 1) { r /= over; f /= over; }

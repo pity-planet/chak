@@ -275,7 +275,64 @@ pub(crate) fn listen(h: HWND) -> bool {
     // SAFETY: one device of the size that is told.
     is_there() && unsafe { RegisterRawInputDevices(&[d], size_of::<RAWINPUTDEVICE>() as u32) }.is_ok()
 }
+pub type Aside = Arc<dyn Fn(bool) + Send + Sync>;
+static ASIDE: Mutex<Option<Aside>> = Mutex::new(None);
+/// Who hears of three fingers that go to a side; true is to the right. Counts from the next `watch` on.
+pub fn aside(tell: Option<Aside>) {
+    *ASIDE.lock().unwrap_or_else(PoisonError::into_inner) = tell;
+}
+/// Three fingers to a side. That is no matter of the Mac, whose system has it for itself.
+#[derive(Debug, Default)]
+struct Three {
+    from: Option<(f64, f64, Duration)>,
+    over: bool,
+}
+impl Three {
+    /// So far, in millimetres, so much more than up or down, and so soon.
+    const FAR: f64 = 11.0;
+    const CLEARLY: f64 = 1.7;
+    const SOON: Duration = Duration::from_millis(800);
+    fn next(&mut self, at: Duration, f: &[(usize, f64, f64)]) -> Option<bool> {
+        if f.is_empty() {
+            *self = Self::default();
+        }
+        // A fourth one means something else, until all are off.
+        self.over |= f.len() > 3 || self.from.is_some() && f.len() < 3;
+        if f.len() != 3 || self.over {
+            return None;
+        }
+        let (x, y) = (f.iter().map(|p| p.1).sum::<f64>() / 3.0, f.iter().map(|p| p.2).sum::<f64>() / 3.0);
+        let (from, side, began) = *self.from.get_or_insert((x, y, at));
+        let (dx, dy) = (x - from, (y - side).abs());
+        self.over = at.saturating_sub(began) > Self::SOON;
+        if self.over || dx.abs() < Self::FAR || dx.abs() < dy * Self::CLEARLY {
+            return None;
+        }
+        self.over = true;
+        Some(dx > 0.0)
+    }
+}
+/// Whether Windows does something of its own with three fingers that go to a side.
+pub fn is_taken() -> bool {
+    use windows::Win32::System::Registry::*;
+    let read = |name: PCWSTR| {
+        let (mut v, mut n) = (0u32, 4u32);
+        let at = w!("Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad");
+        // SAFETY: a number of the size that is told.
+        let r = unsafe {
+            RegGetValueW(HKEY_CURRENT_USER, at, name, RRF_RT_REG_DWORD, None, Some((&raw mut v).cast()), Some(&mut n))
+        };
+        r.is_ok().then_some(v)
+    };
+    match read(w!("ThreeFingerSlideEnabled")) {
+        Some(0) => false,
+        // Chosen one by one.
+        Some(0xffff) => [w!("ThreeFingerLeft"), w!("ThreeFingerRight")].into_iter().any(|n| read(n) != Some(0)),
+        _ => true,
+    }
+}
 struct State {
+    three: Three,
     reader: Reader<Click>,
     tell: Listener,
     unmeant: Sides,
@@ -306,6 +363,11 @@ impl State {
     fn report(&mut self, input: HRAWINPUT) -> Option<Swipe> {
         let mut out = None;
         for m in self.reports.read(input) {
+            if let Some(right) = self.three.next(self.began.elapsed(), &m.fingers) {
+                if let Some(tell) = ASIDE.lock().unwrap_or_else(PoisonError::into_inner).clone() {
+                    crate::later::run(move || tell(right));
+                }
+            }
             if m.pressed && !self.pressed {
                 self.clicked = Some(Instant::now());
             }
@@ -469,7 +531,7 @@ pub fn is_there() -> bool {
 /// nothing now. Nobody takes this right away on Windows, so `lost` is never called.
 pub fn watch(wanted: Wanted, unmeant: Sides, tell: Listener, _lost: impl FnOnce() + Send + 'static) -> AppResult<()> {
     stop();
-    if wanted == Wanted::default() {
+    if wanted == Wanted::default() && ASIDE.lock().unwrap_or_else(PoisonError::into_inner).is_none() {
         return Ok(());
     }
     if !is_there() {
@@ -509,6 +571,7 @@ pub fn watch(wanted: Wanted, unmeant: Sides, tell: Listener, _lost: impl FnOnce(
             }
             let pad = Pad { w: 119.0, h: 80.0, clicks: true };
             STATE.set(Some(State {
+                three: Three::default(),
                 reader: Reader::new(wanted, pad),
                 tell: tell.clone(),
                 unmeant,
@@ -599,6 +662,21 @@ mod tests {
         assert_eq!((f.begin(0, 2), f.done()), (2, false));
         assert_eq!((f.begin(0, 2), f.done()), (1, true));
         assert_eq!((f.begin(1, 5), f.done()), (1, true));
+    }
+    #[test]
+    fn three_to_a_side_are_told_once() {
+        let ms = Duration::from_millis;
+        let at = |x: f64, y: f64, n: usize| (0..n).map(|i| (i, x + 18.0 * i as f64, y)).collect::<Vec<_>>();
+        let go = |dx: f64, dy: f64, n: usize| {
+            let mut t = Three::default();
+            (0..20u32)
+                .filter_map(|i| {
+                    t.next(ms(8 * u64::from(i)), &at(40.0 + dx * f64::from(i), 40.0 + dy * f64::from(i), n))
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!((go(1.0, 0.1, 3), go(-1.0, 0.0, 3)), (vec![true], vec![false]));
+        assert!(go(0.2, 1.0, 3).is_empty() && go(1.0, 0.0, 2).is_empty() && go(1.0, 0.0, 4).is_empty());
     }
     #[test]
     fn two_from_the_right_side_are_a_swipe() {

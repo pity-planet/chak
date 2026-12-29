@@ -5,7 +5,6 @@
 use super::carry::{Heard, Page, What};
 use super::hands::{self, Do, News, Order};
 use super::screen::Screen;
-use super::three::Three;
 use crate::drive::keys::Say;
 use ol_core::vault::SecretVault;
 use ol_near::live::{live, Copied, Finger, Give, Got};
@@ -26,16 +25,51 @@ const PARTED: f64 = 3.0;
 /// A tap of the trackpad is over at once; for the phone it lasts at least so long. The other button is a finger that rests.
 const TAP: Duration = Duration::from_millis(45);
 const REST: Duration = Duration::from_millis(620);
-/// So high above the lower edge lies the bar that leads home. The phone only takes a swipe from there from its own glass, so
-/// a press on it and a swipe up from it are its home button here.
+/// So high above the lower edge lies the bar that leads home. What is pulled from there begins at the very edge of the
+/// glass, and the phone does what it does after a hand: home, the apps of before, or the next one.
 const BAR: f64 = 34.0;
+/// The line at the top, as a share of the height: under the clock its left part opens the notices, its right one the
+/// controls. The app before stands just below the clock, and in the middle a press leads to the top.
+const CLOCK: f64 = 0.037;
+const SIGNS: f64 = 0.052;
+/// So far a press may go and still be one.
+const STAYS: f64 = 8.0;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Home,
+    Notices,
+    Controls,
+}
+fn side(p: Spot, size: Spot) -> Option<Side> {
+    let (x, y) = (p.0 / size.0, p.1 / size.1);
+    if on_bar(p, size) {
+        Some(Side::Home)
+    } else if x < 0.32 && y < CLOCK {
+        Some(Side::Notices)
+    } else if x > 0.68 && y < SIGNS {
+        Some(Side::Controls)
+    } else {
+        None
+    }
+}
+pub fn is_edge(p: Spot, size: Spot) -> bool {
+    side(p, size).is_some()
+}
+/// Where a finger lands for a pull that begins here: at the very edge of the glass, if it is near one.
+fn from_edge(p: Spot, size: Spot) -> Spot {
+    if on_bar(p, size) {
+        (p.0, size.1)
+    } else if p.1 < size.1 * SIGNS {
+        (p.0, 0.0)
+    } else {
+        p
+    }
+}
 /// Beside the bar the lower edge belongs to the keyboard of the phone.
-fn on_bar(p: Spot, size: Spot) -> bool {
+pub fn on_bar(p: Spot, size: Spot) -> bool {
     let middle = (0.24..0.76).contains(&(p.0 / size.0));
     p.1 > size.1 - if middle { BAR } else { 8.0 }
 }
-/// How far up two fingers go for that, in millimetres.
-const UP: f64 = 4.0;
 /// So long a finger rests before it has taken something up.
 const HOLDS: Duration = Duration::from_millis(480);
 const BEAT: Duration = Duration::from_millis(8);
@@ -118,7 +152,10 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
             let (began, mut screen, mut seen) = (Instant::now(), None::<Screen>, false);
             let end = live(&keys, &image(), from, |got| {
                 match got {
-                    Got::Open(model, at) => {
+                    Got::Open(model, at, glass) => {
+                        if let Some(g) = glass {
+                            super::kind::learn(&model, g.pixels, g.by, g.long);
+                        }
                         *AT.lock().unwrap_or_else(PoisonError::into_inner) = Some(at);
                         eprintln!("phone: open after {} ms", began.elapsed().as_millis());
                         tell(News::Model(model));
@@ -187,8 +224,6 @@ enum Pair {
     Pan(Spot),
     /// Around where they were on the trackpad and on the glass.
     Zoom(Spot, Spot),
-    /// From the bar at the lower edge, and whether that has led home already.
-    Bar(Spot, bool),
 }
 /// The fingers on the glass, in points. Each call is one moment for the phone.
 struct Hand {
@@ -198,8 +233,6 @@ struct Hand {
     pair: Pair,
     /// Which two of the trackpad they are.
     ids: (usize, usize),
-    /// They have asked for the home screen.
-    home: bool,
     /// How many moments they were told in, and how often one of them was missing in between.
     frames: u32,
     gaps: u32,
@@ -212,7 +245,7 @@ impl Hand {
             out: Box::new(out),
             pair: Pair::Off,
             ids: (0, 0),
-            home: false,
+
             frames: 0,
             gaps: 0,
         }
@@ -269,7 +302,6 @@ impl Hand {
             let how = match was {
                 Pair::Pan(_) => "moved",
                 Pair::Zoom(..) => "zoomed",
-                Pair::Bar(..) => "home",
                 _ => "rested",
             };
             hands::note(&format!("two fingers {how}, {} moments, {} gaps", self.frames, self.gaps));
@@ -302,17 +334,14 @@ impl Hand {
                     self.pair = Pair::Zoom(mid(c, d), pointer);
                     return self.pad(f, pointer);
                 }
-                if gone > MEANT && on_bar(pointer, self.size) {
-                    self.pair = Pair::Bar(mid(c, d), false);
-                    return true;
-                }
                 if gone > MEANT && parted <= gone * 1.5 {
                     // What the system made of the same fingers may have begun already.
                     if self.on.is_empty() {
-                        self.put(&[(0, self.within(pointer))]);
+                        self.put(&[(0, from_edge(self.within(pointer), self.size))]);
                     }
                     self.pair = Pair::Pan(mid(c, d));
-                    return self.pad(f, pointer);
+                    // Where it begins has to be a moment of its own, above all at an edge.
+                    return true;
                 }
             }
             Pair::Pan(was) => {
@@ -326,11 +355,7 @@ impl Hand {
                 let both = [(0, one(a)), (1, one(b))];
                 self.put(&both);
             }
-            Pair::Bar(was, false) if was.1 - now.1 > UP => {
-                self.pair = Pair::Bar(was, true);
-                self.home = true;
-            }
-            Pair::Off | Pair::Bar(..) => {}
+            Pair::Off => {}
         }
         true
     }
@@ -345,32 +370,31 @@ fn home() {
     std::thread::sleep(TAP);
     button(0x0223, false);
 }
-/// Should Windows have shown all windows for the same fingers, they go again.
-fn all_windows_away() {
-    use windows::Win32::UI::Input::KeyboardAndMouse::*;
-    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
-    for _ in 0..14 {
-        std::thread::sleep(Duration::from_millis(60));
-        let mut b = [0u16; 64];
-        // SAFETY: a plain question into a buffer of ours.
-        let n = unsafe { GetClassNameW(GetForegroundWindow(), &mut b) }.max(0) as usize;
-        if String::from_utf16_lossy(&b[..n]) == "XamlExplorerHostIslandWindow" {
-            hands::note("all windows were shown as well");
-            let key = |up| INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: VK_ESCAPE,
-                        dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
-                        ..Default::default()
-                    },
-                },
-            };
-            // SAFETY: a sized list of inputs.
-            unsafe { SendInput(&[key(false), key(true)], size_of::<INPUT>() as i32) };
-            return;
-        }
+/// A finger that goes from here to there, as shares of the glass.
+fn swipe(from: Spot, to: Spot) {
+    for i in 0..=13 {
+        let k = f64::from(i) / 13.0;
+        touch(&[(from.0 + (to.0 - from.0) * k, from.1 + (to.1 - from.1) * k, true)]);
+        std::thread::sleep(Duration::from_millis(11));
     }
+    touch(&[(to.0, to.1, false)]);
+}
+/// What a press at an edge does, and what is open afterwards. The same press again closes it.
+fn edge(which: Side, opened: Option<Side>) -> Option<Side> {
+    if which == Side::Home {
+        home();
+        return None;
+    }
+    if opened.is_some() {
+        swipe((0.5, 1.0), (0.5, 0.45));
+        if opened == Some(which) {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(380));
+    }
+    let x = if which == Side::Notices { 0.2 } else { 0.9 };
+    swipe((x, 0.0), (x, 0.6));
+    Some(which)
 }
 fn stroke(with: u8, key: u8) {
     give(Give::Keys([with, 0, 0, 0, 0, 0, 0, 0]));
@@ -391,10 +415,10 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
     let mut held = 0u16;
     // Until when the fingers may still come back to the trackpad.
     let mut gone: Option<Instant> = None;
-    // Whether three fingers were there, which are followed by themselves.
-    let mut three = (false, Three::default());
-    // The bar at the lower edge is pressed.
-    let mut bar = false;
+    // Three fingers mean something else, and the last two of them nothing.
+    let mut three = false;
+    // What was pressed at an edge and is still where it was, and which of them that has opened.
+    let (mut pressed, mut opened): (Option<(Side, Spot)>, Option<Side>) = (None, None);
     // Whether the finger has rested where it landed, as it does to take something up.
     let (mut landed, mut lifted) = ((0.0, 0.0), false);
     loop {
@@ -431,31 +455,39 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
             continue;
         }
         if let Some(Do::Pad(f)) = &next {
-            let (ours, up) = three.1.next(f);
-            if ours && !three.0 {
+            if f.len() > 2 && !three {
+                three = true;
                 gone = None;
                 hand.off();
             }
-            three.0 = ours;
-            if up {
-                hands::note("three fingers up");
-                home();
-                std::thread::spawn(all_windows_away);
-            }
+            three &= !f.is_empty();
         }
         match next {
             None => {}
             Some(Do::Screen(w, h)) => hand.size = (w, h),
             Some(Do::Aim { x, y, buttons: b }) => {
                 pointer = (x, y);
-                if b == 1 && buttons == 0 && on_bar(pointer, hand.size) {
-                    bar = true;
-                } else if bar {
+                let at_edge = side(pointer, hand.size).filter(|_| b == 1 && buttons == 0);
+                if let Some(which) = at_edge {
+                    (until, gone, wheel, rested) = (None, None, 0.0, 0);
+                    hand.pair = Pair::Off;
+                    hand.lift();
+                    pressed = Some((which, pointer));
+                } else if let Some((which, from)) = pressed {
                     if b == 0 {
-                        bar = false;
-                        home();
+                        pressed = None;
+                        opened = edge(which, opened);
+                    } else if far(from, pointer) > STAYS {
+                        // It is pulled: from now on it is a finger like any other, only that it came from the edge.
+                        (pressed, opened) = (None, None);
+                        (landed, lifted, since) = (from, true, Instant::now());
+                        hand.put(&[(0, from_edge(from, hand.size))]);
+                        // Two places within one moment are only the last one for the phone.
+                        std::thread::sleep(Duration::from_millis(14));
+                        hand.put(&[(0, hand.within(pointer))]);
                     }
                 } else if b != 0 && buttons == 0 {
+                    opened = None;
                     (until, gone, wheel, rested) = (None, None, 0.0, 0);
                     hand.pair = Pair::Off;
                     hand.lift();
@@ -487,7 +519,7 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
                     gone = Some(Instant::now() + GAP);
                 }
             }
-            Some(Do::Pad(f)) if buttons == 0 && !three.0 => {
+            Some(Do::Pad(f)) if buttons == 0 && !three => {
                 if gone.take().is_some() {
                     hand.gaps += 1;
                 }
@@ -497,9 +529,6 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
                         until = None;
                         mark(&FELT);
                     }
-                }
-                if std::mem::take(&mut hand.home) {
-                    home();
                 }
             }
             Some(Do::Pan(x, y)) if buttons == 0 && matches!(hand.pair, Pair::Off | Pair::Landed(..)) => {
@@ -526,7 +555,7 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
             }
             Some(Do::Home) => home(),
             Some(Do::Free) => {
-                (buttons, wheel, rested, until, bar) = (0, 0.0, 0, None, false);
+                (buttons, wheel, rested, until, pressed) = (0, 0.0, 0, None, None);
                 hand.pair = Pair::Off;
                 hand.lift();
                 give(Give::Keys([0; 8]));
@@ -829,15 +858,19 @@ mod tests {
         assert_eq!(t[2].iter().map(|f| (f.id, f.down)).collect::<Vec<_>>(), [(1, true), (0, false)]);
     }
     #[test]
-    fn up_from_the_lower_edge_is_home() {
+    fn what_is_pulled_from_an_edge_begins_there() {
         let (mut h, told) = hand();
         for i in 0..8 {
-            h.pad(&two(50.0, 60.0 - f64::from(i), 20.0), (195.0, 838.0));
+            h.pad(&two(50.0, 60.0 - f64::from(i), 20.0), (195.0, 832.0));
         }
-        assert!(std::mem::take(&mut h.home) && told.borrow().is_empty());
-        // Once for each time.
-        h.pad(&two(50.0, 40.0, 20.0), (195.0, 838.0));
-        assert!(!h.home);
+        assert_eq!(told.borrow()[0], [Finger { id: 0, x: 0.5, y: 1.0, down: true }]);
+        let size = (390.0, 844.0);
+        assert_eq!(side((40.0, 24.0), size), Some(Side::Notices));
+        assert_eq!(side((350.0, 26.0), size), Some(Side::Controls));
+        // The way back to the app before, the middle, and what an app has at its top.
+        assert_eq!([(29.0, 37.0), (195.0, 20.0), (350.0, 60.0), (30.0, 830.0)].map(|p| side(p, size)), [None; 4]);
+        assert_eq!(side((195.0, 822.0), size), Some(Side::Home));
+        assert_eq!(from_edge((300.0, 20.0), size), (300.0, 0.0));
     }
     #[test]
     fn fingers_that_part_are_two() {

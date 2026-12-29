@@ -438,6 +438,12 @@ fn main() {
     if ol_platform_macos::dock_system::guard() {
         return;
     }
+    // Every window of ours is the same page, and each would get a program of its own to draw it. Two are enough: what moves
+    // beside the panel does not wait for it.
+    #[cfg(windows)]
+    if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--process-per-site --renderer-process-limit=2");
+    }
     let launched = Instant::now();
     let has = |flag: &str| std::env::args().any(|a| a == flag);
     let (demo, perf) = (has("--demo"), has("--perf"));

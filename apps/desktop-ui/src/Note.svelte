@@ -10,7 +10,9 @@
   import { follow } from "./look/paint";
   import Pix, { type Pic } from "./look/Pix.svelte";
 
-  const W = 520, H = 150, MIDDLE = W / 2, DEPTH = 82, WIDE = 196;
+  const W = 520, H = 150, MIDDLE = W / 2;
+  /** How deep it hangs and half how wide: what comes from the phone comes often, and is small. */
+  let DEPTH = 82, WIDE = 196;
   const LIVELY: Spring = [300, 25], CALM: Spring = [210, 28];
   let said = $state<Said | null>(null);
   let stage: HTMLElement, ground: HTMLElement;
@@ -71,6 +73,7 @@
     if (!next.title) { leave(); return; }
     stop();
     said = next;
+    [DEPTH, WIDE] = next.small ? [49, 138] : [82, 196];
     going = false;
     touched = false;
     beat = 0;
@@ -78,7 +81,7 @@
     form = new Form([MIDDLE - 26, MIDDLE + 26, 0]);
     if (lit()) { light = new DropLight(W, H, next.hue as Hue, { x: MIDDLE, y: -30, rx: 120, ry: 90, rest: 0 }, ["top"], 0.95); ground.append(light.canvas); }
     // First a drop falls out of the edge, and while it is still falling it spreads.
-    bend(58, 46, LIVELY);
+    if (next.small) bend(42, 32, LIVELY); else bend(58, 46, LIVELY);
     shine(MIDDLE, 40, 0.62, 120, 90);
     draw();
   }
@@ -95,11 +98,11 @@
   <div class="under" bind:this={ground}></div>
   {#if said}
     {#key said.turn}
-      <div class={["said", { going }]}>
+      <div class={["said", { going, small: said.small }]}>
         {#snippet what()}
-          <span class="sign"><Pix name={said!.icon as Pic} size={26} /></span>
+          <span class="sign"><Pix name={said!.icon as Pic} size={said!.small ? 17 : 26} /></span>
           <span class="words">
-            {#if figures(said!.title)}<Dots text={said!.title} size={25} />{:else}<b>{said!.title}</b>{/if}
+            {#if figures(said!.title)}<Dots text={said!.title} size={said!.small ? 15 : 25} />{:else}<b>{said!.title}</b>{/if}
             <span>{said!.text}</span>
           </span>
         {/snippet}
@@ -117,6 +120,10 @@
   .stage { position: fixed; inset: 0; clip-path: inset(50%); color: #fff; outline: 0; }
   .under { position: absolute; inset: 0; isolation: isolate; background: #000; }
   .said { position: absolute; left: 64px; width: 392px; height: 86px; display: flex; align-items: center; gap: 8px; padding: 2px 14px 0 24px; transition: opacity 100ms; }
+  .small { left: 122px; width: 276px; height: 51px; gap: 5px; padding: 0 9px 2px 17px; }
+  .small button.what { height: 41px; margin-left: -9px; padding-left: 9px; border-radius: 21px; }
+  .small .words { gap: 0; padding-left: 7px; } .small b { font-size: 12.5px; line-height: 16px; } .small .words span { font-size: 11px; line-height: 15px; }
+  .small > button:not(.what) { width: 46px; height: 26px; border-radius: 13px; font-size: 11.5px; }
   .going { opacity: 0; }
   .what { flex: 1; min-width: 0; display: flex; align-items: center; text-align: left; } button.what { width: auto; height: 62px; margin-left: -12px; padding: 0 0 0 12px; border-radius: 31px; background: none; font-weight: inherit; } button.what:hover { background: #ffffff1f; }
   .sign { flex: none; } .words { flex: 1; min-width: 0; display: grid; gap: 4px; padding-left: 8px; }

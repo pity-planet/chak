@@ -77,6 +77,13 @@ mod native {
     pub fn exists(id: &str) -> bool {
         crate::logic::Key::parse(id).is_some_and(|k| check(windows::Win32::Foundation::HWND(k.0 as _), id).is_ok())
     }
+    /// Where a window is seen, unless it is gone or minimized. Quick, for whoever asks again and again.
+    pub fn place_of(id: &str) -> Option<Rect> {
+        let h = windows::Win32::Foundation::HWND(crate::logic::Key::parse(id)?.0 as _);
+        // SAFETY: plain questions; one that is gone answers no.
+        let there = unsafe { IsWindow(Some(h)).as_bool() && IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() };
+        there.then(|| frames(h)).flatten().map(|f| f.1)
+    }
     /// Above the others again, without the keyboard.
     pub fn raise(id: &str) {
         if let Ok((h, _)) = lookup(id) {

@@ -28,13 +28,15 @@ struct Prefs {
     down: bool,
     /// Along the left side brightness, along the right one volume.
     sides: bool,
+    /// Three to a side: the next or the last app of Slide Over. Only on Windows, where that can be free.
+    aside: bool,
 }
 
 /// Both on: with fingers from the right taken for Slide Over, Notification Center needs another way in.
 impl Default for Prefs {
     fn default() -> Self {
         // Windows has three fingers down for itself: they put all windows away.
-        Self { outside: true, down: !cfg!(windows), sides: false }
+        Self { outside: true, down: !cfg!(windows), sides: false, aside: cfg!(windows) }
     }
 }
 
@@ -121,7 +123,7 @@ fn act(app: &AppHandle, s: Swipe) {
 }
 
 /// What is listened for at the moment.
-static NOW: Mutex<Option<Wanted>> = Mutex::new(None);
+static NOW: Mutex<Option<(Wanted, bool)>> = Mutex::new(None);
 
 /// Listens as long as something is wanted, the module is on and the app is not paused.
 pub fn refresh(app: &AppHandle) -> AppResult<()> {
@@ -142,10 +144,22 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
         let _ = crate::native::actions::keep_awake(false);
     }
     let mut now = NOW.lock().unwrap_or_else(PoisonError::into_inner);
-    if *now == Some(wanted) {
+    let aside = on && p.aside && cfg!(windows);
+    if *now == Some((wanted, aside)) {
         return Ok(());
     }
     *now = None;
+    #[cfg(windows)]
+    {
+        let h = app.clone();
+        swipe::aside(aside.then(|| -> swipe::Aside {
+            Arc::new(move |right| {
+                if let Err(e) = crate::over::pass(&h, right) {
+                    eprintln!("gesture failed: {}: {}", e.code.as_str(), e.message);
+                }
+            })
+        }));
+    }
     let h = app.clone();
     let along = Mutex::new(wanted.sides.then(|| media_keys::along(app)));
     let asked = app.clone();
@@ -186,7 +200,7 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
             std::thread::spawn(|| *NOW.lock().unwrap_or_else(PoisonError::into_inner) = None);
         },
     )?;
-    *now = Some(wanted);
+    *now = Some((wanted, aside));
     Ok(())
 }
 
@@ -203,6 +217,14 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
     r.register(on(read("gestures.get")), move |_, args| {
         parse_args::<NoArgs>(args)?;
         Ok(json!(load(&h.state::<Arc<App>>())))
+    });
+    // Whether the system has another use for three fingers to a side.
+    r.register(on(read("gestures.taken")), move |_, args| {
+        parse_args::<NoArgs>(args)?;
+        #[cfg(windows)]
+        return Ok(json!(swipe::is_taken()));
+        #[cfg(not(windows))]
+        Ok(json!(false))
     });
     let h = handle.clone();
     r.register(on(write("gestures.set")), move |_, args| {
@@ -246,7 +268,7 @@ mod tests {
     fn both_are_on_until_switched_off() {
         assert_eq!(
             serde_json::from_str::<Prefs>("{}").unwrap(),
-            Prefs { outside: true, down: !cfg!(windows), sides: false }
+            Prefs { outside: true, down: !cfg!(windows), sides: false, aside: cfg!(windows) }
         );
         let off: Prefs = serde_json::from_str(r#"{"outside":false}"#).unwrap();
         assert_eq!(off, Prefs { outside: false, ..Prefs::default() });

@@ -603,6 +603,7 @@ fn show(app: &AppHandle, n: Note, token: Option<u64>) {
                 buttons: labels.clone(),
                 hold: n.hold,
                 opens: n.open.is_some(),
+                small: matches!(n.about, About::Phone | About::Call),
             };
             let (h, actions) = (app.clone(), n.buttons.clone());
             let heard = Box::new(move |i: Option<usize>| {

@@ -51,14 +51,56 @@ pub enum Copied {
     Thing(String, Vec<u8>),
 }
 pub enum Got<'a> {
-    /// It can be used; which one it is, as Apple counts them, and where.
-    Open(String, IpAddr),
+    /// It can be used; which one it is, as Apple counts them, where, and how large its glass is, if it says so.
+    Open(String, IpAddr, Option<Glass>),
     /// Whole, as HEVC with its marks.
     Picture(&'a [u8]),
     /// Nothing has changed for a moment.
     Quiet,
     /// Somebody has copied this on the phone.
     Copied(Copied),
+}
+
+/// The glass of a phone as it is held upright: its pixels, how many of them make a point, and how high it is in millimetres.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glass {
+    pub pixels: (f64, f64),
+    pub by: f64,
+    pub long: f64,
+}
+fn glass(v: &plist::Value) -> Option<Glass> {
+    let number = |v: &plist::Value| v.as_real().or_else(|| v.as_signed_integer().map(|n| n as f64));
+    let two = |d: &plist::Dictionary, k: &str| {
+        let a = d.get(k)?.as_array()?;
+        Some((number(a.first()?)?, number(a.get(1)?)?)).filter(|p| p.0 > 0.0 && p.1 > 0.0)
+    };
+    let all: Vec<_> =
+        v.as_dictionary()?.get("displays")?.as_array()?.iter().filter_map(|d| d.as_dictionary()).collect();
+    let own = |d: &&&plist::Dictionary| d.get("external").and_then(|e| e.as_boolean()) == Some(false);
+    let lit = |d: &&&plist::Dictionary| d.get("backlightState").and_then(|b| b.as_string()).is_some_and(|b| b != "off");
+    // One that folds has two, and only one of them is lit.
+    let d = all.iter().filter(own).find(lit).or_else(|| all.iter().find(own))?;
+    let (w, h) = two(d, "nativeSize")?;
+    let inches = two(d, "physicalSize")?;
+    let by = d.get("pointScale").and_then(number).filter(|b| (1.0..=4.0).contains(b)).unwrap_or(3.0);
+    let long = inches.0.max(inches.1) * 25.4;
+    (100.0..=400.0).contains(&long).then_some(Glass { pixels: (w.min(h), w.max(h)), by, long })
+}
+struct Info(CoreDeviceServiceClient<Stream>);
+impl idevice::RsdService for Info {
+    fn rsd_service_name() -> std::borrow::Cow<'static, str> {
+        "com.apple.coredevice.deviceinfo".into()
+    }
+    async fn from_stream(stream: Stream) -> Result<Self, idevice::IdeviceError> {
+        Ok(Self(CoreDeviceServiceClient::new(stream).await?))
+    }
+}
+async fn look(way: &mut Way) -> Option<Glass> {
+    let ask = async {
+        let mut info: Info = way.service().await.ok()?;
+        info.0.invoke("com.apple.coredevice.feature.getdisplayinfo", None).await.ok()
+    };
+    glass(&tokio::time::timeout(Duration::from_millis(700), ask).await.ok()??)
 }
 
 /// Until the phone goes away or `got` says that it is enough.
@@ -95,7 +137,8 @@ pub fn live(
                 }
             }
         });
-        if !got(Got::Open(way.model(), to.ip())) {
+        let form = look(&mut way).await;
+        if !got(Got::Open(way.model(), to.ip(), form)) {
             return Ok(());
         }
         let end = loop {
@@ -360,6 +403,26 @@ mod tests {
         // Writing fast waits for nothing.
         let a = [0, 0, 4, 0, 0, 0, 0, 0];
         assert_eq!((steps(none, a), steps(a, a)), (vec![(0, a)], vec![]));
+    }
+    #[test]
+    fn the_glass_that_is_lit_counts() {
+        let one = |external: bool, lit: &str, w: f64| {
+            let mut d = plist::Dictionary::new();
+            d.insert("external".into(), external.into());
+            d.insert("backlightState".into(), lit.into());
+            d.insert("pointScale".into(), 3.into());
+            d.insert("nativeSize".into(), plist::Value::Array(vec![w.into(), 2532.0.into()]));
+            d.insert("physicalSize".into(), plist::Value::Array(vec![2.5.into(), 5.504.into()]));
+            plist::Value::from(d)
+        };
+        let all = |v: Vec<plist::Value>| {
+            plist::Value::from(plist::Dictionary::from_iter([("displays", plist::Value::Array(v))]))
+        };
+        let g =
+            glass(&all(vec![one(true, "activeOn", 960.0), one(false, "off", 1080.0), one(false, "activeOn", 1170.0)]))
+                .unwrap();
+        assert_eq!((g.pixels, g.by, g.long.round()), ((1170.0, 2532.0), 3.0, 140.0));
+        assert_eq!(glass(&all(vec![one(true, "off", 960.0)])), None);
     }
     #[test]
     fn a_report_becomes_the_keys_that_are_held() {

@@ -321,14 +321,22 @@ fn watch(app: &AppHandle, turn: u64) {
     let bar = app.state::<Bar>();
     let mut watch = dock::Watch::default();
     let (mut at, mut k) = place(app).map_or((Rect::new(0.0, 0.0, 0.0, 0.0), 1.0), |(at, k, _)| (at, k));
+    // What changes seldom is asked seldom: whether something fills the screen, and where the Dock belongs. A change of
+    // the screens begins all of this anew.
+    let (mut rounds, mut full) = (0u32, false);
     while bar.turn.load(Ordering::SeqCst) == turn {
         let p = bar.prefs();
+        let seldom = rounds % 12 == 0;
+        rounds = rounds.wrapping_add(1);
+        if seldom {
+            full = dock::full();
+        }
         let busy = bar.menu.load(Ordering::SeqCst)
             || bar.hold.load(Ordering::SeqCst)
             || crate::slide::tile_is_open(app)
             || overlay::pressed() && bar.visible.load(Ordering::SeqCst);
         // It hides by itself where the person wants that, and always over an app that fills the screen.
-        let shown = if p.auto_hide || dock::full() {
+        let shown = if p.auto_hide || full {
             watch.look(at, 8.0 * k, busy, p.over_full)
         } else {
             watch = dock::Watch::default();
@@ -343,10 +351,11 @@ fn watch(app: &AppHandle, turn: u64) {
                 sink(app, false);
             }
         }
-        if let Ok((now, scale, _)) = place(app) {
+        if let Some((now, scale, _)) = seldom.then(|| place(app).ok()).flatten() {
             (at, k) = (now, scale);
         }
-        std::thread::sleep(LOOK);
+        // One that always stands only has to make room now and then.
+        std::thread::sleep(if p.auto_hide || full { LOOK } else { LOOK * 4 });
     }
 }
 

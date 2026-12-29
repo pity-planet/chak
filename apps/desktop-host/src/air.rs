@@ -246,6 +246,8 @@ pub struct Said {
     pub hold: Option<f64>,
     /// Whether a press on it does something as well.
     pub opens: bool,
+    /// What comes often is small.
+    pub small: bool,
 }
 /// The number of that press, beside those of the buttons.
 pub const WHOLE: usize = 99;
@@ -260,7 +262,7 @@ pub fn say(app: &AppHandle, said: Said, answer: Answer, failed: impl FnOnce() + 
             let mut p = held(&me.note);
             p.turn += 1;
             p.now = json!({ "turn": p.turn, "icon": said.icon, "title": said.title, "text": said.text,
-                            "buttons": said.buttons, "hue": said.hue, "hold": said.hold, "opens": said.opens });
+                            "buttons": said.buttons, "hue": said.hue, "hold": said.hold, "opens": said.opens, "small": said.small });
             p.turn
         };
         *held(&me.answer) = Some((turn, answer));
@@ -270,7 +272,8 @@ pub fn say(app: &AppHandle, said: Said, answer: Answer, failed: impl FnOnce() + 
             let (w, tall) = (SIZE.0 * k, SIZE.1 * k);
             overlay::put(h, Rect::new(f.x + (f.w - w) / 2.0, f.y, w, tall)).ok()?;
             // Only the form itself takes clicks; the rest of the window is clear.
-            overlay::cut(h, &[Spot::Box(Rect::new(26.0 * k, 0.0, 468.0 * k, 92.0 * k))]);
+            let (wide, deep) = if said.small { (330.0, 58.0) } else { (468.0, 92.0) };
+            overlay::cut(h, &[Spot::Box(Rect::new((SIZE.0 - wide) / 2.0 * k, 0.0, wide * k, deep * k))]);
             overlay::show(h).ok()
         });
         if held(&me.note).turn != turn {

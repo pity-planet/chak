@@ -61,7 +61,7 @@ export interface AirDrop {
   glow: { hue: string; x: number; y: number; rx: number; ry: number; rest: number } | null;
 }
 /** Windows only. What is said at the upper edge; without a title, that it is over. */
-export interface Said { turn: number; icon: string; title: string; text: string; buttons: string[]; hue: string; hold: number | null; opens: boolean }
+export interface Said { turn: number; icon: string; title: string; text: string; buttons: string[]; hue: string; hold: number | null; opens: boolean; small?: boolean }
 export interface Status {
   version: string;
   os: string;
@@ -783,6 +783,7 @@ interface Commands {
   "ring.run": [{ slice: string | null; deed: string | null; to?: string }, null];
   "gestures.get": [Record<string, never>, Gestures];
   "gestures.set": [Gestures, Gestures];
+  "gestures.taken": [Record<string, never>, boolean];
   "pip.get": [Record<string, never>, { card: string | null; size: number; side?: "left" | "right" | null }];
   "pip.set": [{ card?: string; size?: number }, { card: string | null; size: number; side?: "left" | "right" | null }];
   "pip.flow": [Record<string, never>, Flow | null];
@@ -942,6 +943,6 @@ export interface RingView {
   /** Other computers of the user that files could go to. */
   peers: { id: string; name: string; linked: boolean }[];
 }
-export interface Gestures { outside: boolean; down: boolean; sides: boolean }
+export interface Gestures { outside: boolean; down: boolean; sides: boolean; aside: boolean }
 
 export interface TabReview { token: string; tabs: ProjectRef[]; warnings: string[] }

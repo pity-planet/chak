@@ -98,6 +98,16 @@ impl Way {
     pub async fn service<S: idevice::RsdService>(&mut self) -> Result<S, Fault> {
         S::connect_rsd(&mut self.line, &mut self.offers).await.map_err(at("service"))
     }
+    /// All it says it can do, each with the service it belongs to.
+    pub fn features(&self) -> Vec<String> {
+        let of = |(name, s): (&String, &idevice::rsd::RsdService)| {
+            let all = s.features.clone().unwrap_or_default();
+            all.into_iter().map(|f| format!("{name}: {f}")).collect::<Vec<_>>()
+        };
+        let mut all: Vec<_> = self.offers.services.iter().flat_map(of).collect();
+        all.sort();
+        all
+    }
     /// Which one it is, as Apple counts them.
     pub fn model(&self) -> String {
         let v = self.offers.properties.get("ProductType").and_then(|v| v.as_string());
@@ -115,6 +125,10 @@ impl Way {
     }
     /// Begins the screen. The pictures come at the place that is returned.
     pub async fn screen(&mut self) -> Result<Screen, Fault> {
+        self.screen_of(1).await
+    }
+    /// The same of another display, where the phone has one.
+    pub async fn screen_of(&mut self, display: i64) -> Result<Screen, Fault> {
         let at_here = self.line.bind_udp(0).await.map_err(at("place"))?;
         let mut client: show::DisplayServiceClient<Box<dyn idevice::ReadWrite>> =
             self.offers.connect(&mut self.line).await.map_err(at("display"))?;
@@ -131,7 +145,8 @@ impl Way {
         let offer =
             show::build_screen_video_offer(&session.to_string().to_uppercase(), &info, ssrc).map_err(at("offer"))?;
         let (host, peer) = (self.line.host_ip().to_string(), self.line.peer_ip().to_string());
-        let ask = show::build_start_video_parameters(&host, at_here.local_port(), &peer, 0, offer, 140, 1, session);
+        let ask =
+            show::build_start_video_parameters(&host, at_here.local_port(), &peer, 0, offer, 140, display, session);
         let answer = client.start_media_stream(ask).await.map_err(at("start"))?;
         let port = port_of(&answer);
         Ok(Screen {

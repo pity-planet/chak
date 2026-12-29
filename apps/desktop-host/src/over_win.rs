@@ -307,7 +307,8 @@ fn mind(app: &AppHandle, slot: u32, home: Rect) {
             }
             let near =
                 |r: &Rect| [r.x - home.x, r.y - home.y, r.w - home.w, r.h - home.h].iter().all(|v| v.abs() < 6.0);
-            if !o.app.platform.window(&i.window).is_ok_and(|w| !w.minimized && near(&w.bounds)) {
+            // Asked often, so only for its place: all that is known of a window takes a hundred times as long.
+            if !native::place_of(&i.window).is_some_and(|b| near(&b)) {
                 let _lock = o.moving.lock().unwrap_or_else(PoisonError::into_inner);
                 if TURN.load(std::sync::atomic::Ordering::SeqCst) == turn {
                     crate::rim::drop_it(&app);
@@ -706,6 +707,29 @@ pub fn is_out(app: &AppHandle) -> bool {
     let o = of(app);
     let s = o.state();
     s.wanted && !s.items.is_empty()
+}
+/// Three fingers to a side: the app before or after the one that is out. The one that waits comes out first.
+pub fn pass(app: &AppHandle, back: bool) -> AppResult<()> {
+    let o = of(app);
+    let to = {
+        let s = o.state();
+        let n = s.items.len();
+        let Some(at) = s.items.iter().position(|i| Some(i.slot) == s.current).or(n.checked_sub(1)) else {
+            return Ok(());
+        };
+        let to = if !s.wanted {
+            at
+        } else if back {
+            (at + n - 1) % n
+        } else {
+            (at + 1) % n
+        };
+        if s.wanted && to == at {
+            return Ok(());
+        }
+        s.items[to].slot
+    };
+    bring_in(app, to, true)
 }
 /// The following app of the stack; with a single one there is nothing to change.
 pub fn step(app: &AppHandle) -> AppResult<()> {

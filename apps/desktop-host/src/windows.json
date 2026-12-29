@@ -97,6 +97,7 @@
     "games.set",
     "gestures.get",
     "gestures.set",
+    "gestures.taken",
     "guard.set",
     "hotkeys.list",
     "hotkeys.set",

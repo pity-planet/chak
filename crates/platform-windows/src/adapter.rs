@@ -68,6 +68,7 @@ impl PlatformAdapter for WinAdapter {
             "accessibility" => return Err(AppError::unsupported("Windows에서는 필요하지 않은 권한입니다.")),
             "displays" => w!("ms-settings:display"),
             "bluetooth" => w!("ms-settings:bluetooth"),
+            "touchpad" => w!("ms-settings:devices-touchpad"),
             "startup_apps" => w!("ms-settings:startupapps"),
             _ => return Err(AppError::unsupported("시스템 설정에서 열 수 없는 항목입니다.")),
         };

@@ -14,7 +14,6 @@ mod hands;
 pub mod kind;
 mod receiver;
 mod screen;
-mod three;
 mod touch;
 pub mod valeria;
 

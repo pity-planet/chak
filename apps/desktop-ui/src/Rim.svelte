@@ -44,7 +44,8 @@
     if (!v) return;
     const now = seconds(), [from, to, far, drop] = body.now(now)[0] as [number, number, number, number], [half, reach] = bulge.now(now)[0] as [number, number];
     if (goal && from < goal[0]! + 4 && to > goal[1]! - 4 && far > goal[2]! - 4) { goal = null; void call("rim.covers", { turn: v.turn }).catch(() => {}); }
-    const outline = css([hung(from, to, far, drop, v.h, place)]);
+    // As round as what lies in it: two lines that run beside each other.
+    const outline = css([hung(from, to, far, drop, v.h, place, v.phone ? v.radius + RIM : undefined)]);
     form.style.clipPath = outline;
     ring.style.clipPath = !ringed ? "inset(50%)" : outline.replace('path("', 'path(evenodd,"').replace(/"\)$/, `${hole()}")`);
     const m = v.h / 2, foot = v.card[2] + RIM - 0.5;

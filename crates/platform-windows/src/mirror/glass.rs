@@ -3,7 +3,7 @@
 
 use super::carry::Heard;
 use super::hands::{self, Do, Order};
-use super::{kind, lies, look, radius, receiver, three, touch};
+use super::{kind, lies, look, radius, receiver, touch};
 use crate::drive::keys::{self, Held, Say, Whose};
 use crate::shade::{self, outside, Form};
 use ol_core::window::Rect;
@@ -32,8 +32,11 @@ pub const STAND_IN: &str = "--phone-stand-in";
 const EDGE: f64 = 9.0;
 const GRIP: f64 = 40.0;
 
-/// The middle, and two slices above and below.
-const PICTURES: usize = 5;
+/// The middle, and so many slices above and below.
+const SLICES: usize = 3;
+const PICTURES: usize = 1 + 2 * SLICES;
+/// How much of what holds it in Slide Over is seen around it, in points.
+const RIM: f64 = 6.0;
 
 const BEGAN: u32 = WM_APP + 1;
 const ASKED: u32 = WM_APP + 2;
@@ -81,6 +84,9 @@ struct Glass {
     pads: RefCell<crate::swipe::Reports>,
     /// How often in a row it was looked for and not to be seen, once in one and a half seconds.
     waited: Cell<u32>,
+    /// The bar at the lower edge that leads home, and whether the pointer is on it.
+    bar: Cell<HWND>,
+    on_bar: Cell<bool>,
     /// When fingers were last written down for whoever looks for what went wrong.
     told: Cell<u64>,
 }
@@ -149,13 +155,18 @@ pub fn part(wide: f64, tall: f64, ratio: f64) -> RECT {
 }
 /// The system draws the picture as a square, whatever form the window has. Where it stands by itself it is laid in slices,
 /// each so far in that its ends lie under the edge: how far in, from where, and to where, of a corner so round.
-fn slices(round: f64, edge: f64) -> [(f64, f64, f64); 2] {
+fn slices(round: f64, edge: f64) -> [(f64, f64, f64); SLICES] {
     let outer = |y: f64| (round - ((round + edge).powi(2) - (round - y).powi(2)).max(0.0).sqrt()).max(0.0);
     let until = |deep: f64| round - (round.powi(2) - (round - deep).powi(2)).max(0.0).sqrt();
-    let first = outer(0.0) + edge * 0.15;
-    let one = until(first);
-    let second = outer(one) + edge * 0.15;
-    [(first, 0.0, one), (second, one, until(second).max(one))]
+    let mut from = 0.0;
+    std::array::from_fn(|_| {
+        // Where nothing would stick out any more there is nothing to cut.
+        let deep = if outer(from) > 0.0 { outer(from) + edge * 0.15 } else { 0.0 };
+        let to = if deep > 0.0 { until(deep).max(from) } else { from };
+        let one = (deep, from, to);
+        from = to;
+        one
+    })
 }
 /// What of the window each picture fills: left, top, right, bottom. An empty one is not shown.
 fn places(w: f64, h: f64, by_itself: Option<f64>) -> [[f64; 4]; PICTURES] {
@@ -165,12 +176,12 @@ fn places(w: f64, h: f64, by_itself: Option<f64>) -> [[f64; 4]; PICTURES] {
         return all;
     };
     let cut = slices(radius(w, h), edge);
-    let deep = cut[1].2.round();
+    let deep = cut[SLICES - 1].2.round();
     all[0] = [0.0, deep, w, h - deep];
     for (i, (x, from, to)) in cut.into_iter().enumerate() {
         let (x, from, to) = (x.round(), from.round(), to.round());
         all[1 + i] = [x, from, w - x, to];
-        all[3 + i] = [x, h - to, w - x, h - from];
+        all[1 + SLICES + i] = [x, h - to, w - x, h - from];
     }
     all
 }
@@ -186,7 +197,7 @@ fn lay() {
     let part = part(f64::from(from.right), f64::from(from.bottom), ratio());
     let (pw, ph) = (f64::from(part.right - part.left), f64::from(part.bottom - part.top));
     let whole = |[l, t, r, b]: [f64; 4]| RECT { left: l as i32, top: t as i32, right: r as i32, bottom: b as i32 };
-    let all = places(w, h, (!card).then(|| EDGE * scale(me)));
+    let all = places(w, h, Some(if card { RIM } else { EDGE } * scale(me)));
     for (picture, at) in g(|g| g.pictures.borrow().clone()).into_iter().zip(all) {
         let [l, t, r, b] = at;
         let source = [l / w * pw, t / h * ph, r / w * pw, b / h * ph].map(f64::round);
@@ -248,6 +259,7 @@ fn lose() {
         give(Do::On(None));
         say("gone");
         by_itself(false);
+        bar();
         // SAFETY: our own window.
         unsafe {
             let _ = ShowWindow(me, SW_HIDE);
@@ -381,7 +393,7 @@ fn by_itself(on: bool) {
             corners(me);
             SetTimer(Some(me), REST, 120, None);
         } else {
-            SetWindowRgn(me, None, true);
+            corners(me);
         }
     }
     lay();
@@ -563,11 +575,9 @@ fn aim(l: LPARAM) {
         // SAFETY: a structure of the size that is told.
         let _ = unsafe { TrackMouseEvent(&mut t) };
         give(Do::Enter);
-        if g(|g| g.near.get()) {
-            three::rest();
-        }
     }
     g(|g| g.at.set(at));
+    hover(touch::on_bar(at, (w, h)));
     give(Do::Aim { x: at.0, y: at.1, buttons: g(|g| g.buttons.get()) });
 }
 /// Two fingers on a trackpad. They come in small pieces where a wheel comes in whole ones. On the phone they are a finger on
@@ -605,6 +615,93 @@ fn fingers(m: u32, w: WPARAM) -> bool {
     let by = f64::from(turned) * 0.6;
     give(if m == WM_MOUSEWHEEL { Do::Pan(0.0, by) } else { Do::Pan(-by, 0.0) });
     true
+}
+/// The bar gets a little larger under the pointer.
+fn hover(on: bool) {
+    if g(|g| g.near.get() && g.on_bar.replace(on) != on) {
+        bar();
+    }
+}
+/// Draws the bar where the phone has its own, so that the two are one where it shows that, and there is always one.
+fn bar() {
+    let (me, bar, shown, on) = g(|g| (g.me.get(), g.bar.get(), g.shown.get(), g.on_bar.get()));
+    if bar.is_invalid() {
+        return;
+    }
+    let r = frame_of(me);
+    // SAFETY: plain questions, and a window of ours.
+    unsafe {
+        if !shown || !IsWindowVisible(me).as_bool() {
+            let _ = ShowWindow(bar, SW_HIDE);
+            return;
+        }
+    }
+    let k = r.w.min(r.h) / 390.0;
+    let (long, thick) = if on { (150.0 * k, 7.0 * k) } else { (134.0 * k, 5.0 * k) };
+    let air = (3.0 * k).ceil();
+    let (wide, tall) = ((long + 2.0 * air).ceil(), (thick + 2.0 * air).ceil());
+    let at = Rect::new((r.x + (r.w - wide) / 2.0).round(), (r.y + r.h - 8.0 * k - thick - air).round(), wide, tall);
+    let whole = Rect::new(0.0, 0.0, wide, tall);
+    let form = Form { at: Rect::new(air, air, long, thick), radius: thick / 2.0, within: whole, scale: k };
+    paint(bar, at, |x, y| {
+        let out = outside(&form, x, y);
+        let white = (0.5 - out).clamp(0.0, 1.0) * if on { 1.0 } else { 0.9 };
+        // A soft dark rim, so that it is seen on white as well.
+        let dark = (1.0 - out.max(0.0) / air).clamp(0.0, 1.0).powi(2) * 0.4;
+        let a = white + dark * (1.0 - white);
+        (a, white)
+    });
+    // SAFETY: a window of ours that never takes the keyboard.
+    let _ = unsafe { ShowWindow(bar, SW_SHOWNOACTIVATE) };
+}
+/// Gives a layered window its picture: how much of it covers, and how much of that is white, for each point.
+fn paint(to: HWND, at: Rect, f: impl Fn(f64, f64) -> (f64, f64)) {
+    let (wide, tall) = (at.w as i32, at.h as i32);
+    if wide < 1 || tall < 1 {
+        return;
+    }
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: wide,
+            biHeight: -tall,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // SAFETY: every handle is given back here; the picture has room for all that is written into it.
+    unsafe {
+        let paper = CreateCompatibleDC(None);
+        let mut bits = std::ptr::null_mut();
+        if let Ok(picture) = CreateDIBSection(Some(paper), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
+            let all = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (wide * tall) as usize);
+            for (i, p) in all.iter_mut().enumerate() {
+                let (a, white) = f(f64::from(i as i32 % wide) + 0.5, f64::from(i as i32 / wide) + 0.5);
+                let c = (white * 255.0) as u32;
+                *p = ((a * 255.0) as u32) << 24 | c << 16 | c << 8 | c;
+            }
+            let old = SelectObject(paper, picture.into());
+            let blend = BLENDFUNCTION { SourceConstantAlpha: 255, AlphaFormat: 1, ..Default::default() };
+            let (size, from) = (SIZE { cx: wide, cy: tall }, POINT::default());
+            let place = POINT { x: at.x as i32, y: at.y as i32 };
+            let _ = UpdateLayeredWindow(
+                to,
+                None,
+                Some(&place),
+                Some(&size),
+                Some(paper),
+                Some(&from),
+                COLORREF(0),
+                Some(&blend),
+                ULW_ALPHA,
+            );
+            SelectObject(paper, old);
+            let _ = DeleteObject(picture.into());
+        }
+        let _ = DeleteDC(paper);
+    }
 }
 fn press(button: u8, down: bool, l: LPARAM) {
     let me = g(|g| {
@@ -670,6 +767,11 @@ fn asked(what: usize) {
     }
 }
 
+/// The bar only shows itself: what is pressed there goes to the phone below it.
+unsafe extern "system" fn on_bar(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: handed on as it came.
+    unsafe { DefWindowProcW(h, m, w, l) }
+}
 unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let zero = LRESULT(0);
     // SAFETY: windows of this thread, and what the system hands over for the length of the call.
@@ -702,6 +804,12 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
                 let p = &*(l.0 as *const WINDOWPOS);
                 if !p.flags.contains(SWP_NOSIZE) {
                     lay();
+                    if g(|g| g.card.get()) {
+                        corners(h);
+                    }
+                }
+                if g(|g| g.near.get()) {
+                    bar();
                 }
                 let (card, edge) = g(|g| (g.card.get(), g.edge.get()));
                 if !card && IsWindowVisible(edge).as_bool() {
@@ -742,7 +850,13 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
                 }
                 return zero;
             }
-            WM_SETCURSOR if (l.0 & 0xFFFF) as u32 == HTCLIENT && g(|g| g.heard.get() && !g.near.get()) => {
+            // What can be pressed at the edges of the phone says so.
+            WM_SETCURSOR if (l.0 & 0xFFFF) as u32 == HTCLIENT && g(|g| g.near.get()) => {
+                let hand = touch::is_edge(g(|g| g.at.get()), points());
+                SetCursor(LoadCursorW(None, if hand { IDC_HAND } else { IDC_ARROW }).ok());
+                return LRESULT(1);
+            }
+            WM_SETCURSOR if (l.0 & 0xFFFF) as u32 == HTCLIENT && g(|g| g.heard.get()) => {
                 // The phone has a pointer of its own.
                 SetCursor(None);
                 return LRESULT(1);
@@ -750,7 +864,7 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
             WM_MOUSEMOVE => aim(l),
             WM_MOUSELEAVE => {
                 g(|g| g.inside.set(false));
-                three::back();
+                hover(false);
             }
             WM_LBUTTONDOWN => press(1, true, l),
             WM_LBUTTONUP => press(1, false, l),
@@ -904,10 +1018,7 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
                 }
                 return zero;
             }
-            OVER => {
-                three::back();
-                PostQuitMessage(0);
-            }
+            OVER => PostQuitMessage(0),
             _ => {}
         }
         DefWindowProcW(h, m, w, l)
@@ -938,6 +1049,7 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
     }
     class(w!("ChakPhone"), Some(on_glass));
     class(w!("ChakPhoneEdge"), Some(on_edge));
+    class(w!("ChakPhoneBar"), Some(on_bar));
     // SAFETY: windows of this thread, which has the loop they need.
     unsafe {
         let make = |ex, name, title, owner| {
@@ -947,6 +1059,9 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
         OWNER.store(me.0 as isize, SeqCst);
         let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         let Ok(edge) = make(ex, w!("ChakPhoneEdge"), w!(""), Some(me)) else { return };
+        let ex = ex | WS_EX_TRANSPARENT;
+        let bar =
+            if near { make(ex, w!("ChakPhoneBar"), w!(""), Some(me)).unwrap_or_default() } else { HWND::default() };
         // The phone has its own way to write Hangul.
         ImmAssociateContext(me, Default::default());
         // Its corners are ours.
@@ -958,6 +1073,7 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
         g(|g| {
             g.me.set(me);
             g.edge.set(edge);
+            g.bar.set(bar);
             g.caps.set(caps);
             g.near.set(near);
             let _ = g.hands.set(hands);
@@ -1176,16 +1292,18 @@ mod tests {
     }
     #[test]
     fn the_slices_end_under_the_edge() {
-        let (round, edge) = (94.0, 18.0);
-        let cut = slices(round, edge);
-        assert!(cut[0].2 == cut[1].1 && cut[1].2 < round);
-        for (deep, from, to) in cut {
+        // By itself, in Slide Over in two sizes, and one without round corners.
+        for (round, edge) in [(94.0, 18.0), (94.0, 12.0), (63.0, 8.0), (0.0, 12.0)] {
+            let cut = slices(round, edge);
             let inset = |r: f64, y: f64| round - (r * r - (round - y).powi(2)).max(0.0).sqrt();
-            assert!(deep >= inset(round + edge, from) - 0.01, "it shows outside at {from}");
-            assert!(deep <= inset(round, to) + 0.01, "there is a gap at {to}");
+            for (n, (deep, from, to)) in cut.into_iter().enumerate() {
+                assert!(n == 0 || cut[n - 1].2 == from);
+                assert!(deep >= inset(round + edge, from) - 0.01, "it shows outside at {from}");
+                assert!(from == to || deep <= inset(round, to) + 0.01, "there is a gap at {to}");
+            }
+            // Below them the whole width lies under the edge.
+            assert!(inset(round + edge, cut[SLICES - 1].2) <= 0.0, "{round} {edge}: {cut:?}");
         }
-        // Below them the whole width lies under the edge.
-        assert!(round - ((round + edge).powi(2) - (round - cut[1].2).powi(2)).sqrt() <= 0.0);
     }
     #[test]
     fn it_keeps_its_form() {

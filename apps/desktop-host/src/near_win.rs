@@ -35,6 +35,13 @@ pub fn probe() -> bool {
         }
         return true;
     }
+    if args.first().is_some_and(|a| a == "--near-try") {
+        let steps: Vec<String> = std::env::args().skip(2).collect();
+        if let Ok(Some(k)) = keys() {
+            ol_near::trial::run(&k, &image(), &steps);
+        }
+        return true;
+    }
     if args.first().is_none_or(|a| a != "--near-probe") {
         return false;
     }

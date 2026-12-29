@@ -54,10 +54,36 @@ pub fn of(model: &str) -> Kind {
     ALL.iter().find(|k| k.0.contains(&n)).map_or(USUAL, |k| k.1)
 }
 
+/// What a device that stands in no list here has said of itself.
+static LEARNT: Mutex<Option<(String, Kind)>> = Mutex::new(None);
+fn listed(model: &str) -> bool {
+    let within = |all: &[(&[&str], Kind)], n: &str| all.iter().any(|k| k.0.contains(&n));
+    match (model.strip_prefix("iPhone"), model.strip_prefix("iPad")) {
+        (Some(n), _) => within(ALL, n),
+        (_, Some(n)) => within(TABLETS, n),
+        _ => false,
+    }
+}
+/// How large the glass of a device is, in its own words. Those that are listed are known better: also how round they are.
+pub fn learn(model: &str, pixels: (f64, f64), by: f64, long: f64) {
+    if listed(model) {
+        return;
+    }
+    let points = (pixels.0 / by, pixels.1 / by);
+    // The long ones have round corners, in about this measure; the others have a button below, or are tablets.
+    let radius = match pixels.1 / pixels.0 {
+        r if r > 1.9 => points.0 * 0.145,
+        _ if model.starts_with("iPad") => 18.0,
+        _ => 0.0,
+    };
+    let kind = Kind { pixels, points, long, radius };
+    *LEARNT.lock().unwrap_or_else(PoisonError::into_inner) = Some((model.to_owned(), kind));
+}
 static NOW: Mutex<Kind> = Mutex::new(USUAL);
 /// Says whether it is another one than before.
 pub fn set(model: &str) -> bool {
-    let new = of(model);
+    let learnt = LEARNT.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let new = learnt.filter(|(m, _)| m == model).map_or_else(|| of(model), |(_, k)| k);
     std::mem::replace(&mut *NOW.lock().unwrap_or_else(PoisonError::into_inner), new) != new
 }
 /// What the person calls it.
@@ -89,5 +115,23 @@ mod tests {
         assert_eq!(of("iPhone14,7").points, (390.0, 844.0));
         assert_eq!((of("iPhone14,7").long * 10.0).round(), 1398.0);
         assert_eq!((of("iPhone99,1"), of("")), (USUAL, USUAL));
+    }
+    #[test]
+    fn every_tablet_has_a_form_from_the_smallest_to_the_largest() {
+        let mut seen = std::collections::HashSet::new();
+        for (names, k) in TABLETS {
+            assert!(names.iter().all(|n| seen.insert(n)));
+            let r = k.pixels.1 / k.pixels.0;
+            assert!((1.33..1.53).contains(&r) && (150.0..290.0).contains(&k.long), "{names:?} {r} {}", k.long);
+        }
+    }
+    #[test]
+    fn one_that_is_new_is_taken_at_its_word() {
+        learn("iPhone98,1", (1200.0, 2700.0), 3.0, 150.0);
+        let k = LEARNT.lock().unwrap().clone().unwrap();
+        assert_eq!((k.0.as_str(), k.1.points, k.1.radius.round()), ("iPhone98,1", (400.0, 900.0), 58.0));
+        // One that is listed is not talked into anything.
+        learn("iPhone14,7", (1.0, 2.0), 3.0, 150.0);
+        assert_eq!(LEARNT.lock().unwrap().clone().unwrap().0, "iPhone98,1");
     }
 }
