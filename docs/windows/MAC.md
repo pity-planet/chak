@@ -51,6 +51,8 @@
 | `crates/modules/drop` | 에어드롭의 약속을 주고받는 새 모듈입니다. 윈도우에서만 씁니다. 실제 맥과 시험이 필요합니다: 맥에서 `BrowseAllInterfaces`를 켜고 윈도우의 설정 › 아이폰 › 에어드롭을 켠 뒤 서로 보이는지 봅니다. | 전체 빌드, 에어드롭 시험 |
 | `look/dots.ts`, `Slide.svelte`, `api.ts` | 배터리의 작은 점 숫자(`small`)가 생겼습니다. 창 화면의 아이폰 줄과 `over.list`의 `kept`는 윈도우만 씁니다. | 창 화면에 아이폰 줄이 나오지 않는지, Dock 배터리 |
 | `Cargo.toml`, `apps/air-helper` | 윈도우에서만 하는 일이 있는 새 프로그램입니다. 맥에서는 빈 프로그램으로 빌드됩니다. | 전체 빌드 |
+| `crates/modules/drop` (`link.rs`, `pack.rs`), `api.ts`의 `AirDrop`, `deeds.ts` | 아이폰과 직접 주고받는 길과 요즘 아이폰의 압축 방식을 더했습니다. 명령 `airdrop.*`은 윈도우에만 있습니다. 맥은 시스템의 에어드롭을 그대로 씁니다. | 전체 빌드와 시험, 설정 화면이 그대로인지 |
+| (진행 중) 에어드롭 중 인터넷 유지, 저장된 Wi-Fi 보존, 받은 파일 바로 보이기 | 대부분 윈도우 전용 코드입니다. 공통으로 바뀌는 것은 `api.ts`의 `AirDrop.net`입니다. 끝나면 이 줄을 고칩니다. | 전체 빌드 |
 | `capabilities/main.json` | 윈도우 화면 이름이 늘었습니다. | 없음 |
 | `apps/desktop-host/Cargo.toml`, `.gitattributes` | 시험 기능이 윈도우 쪽도 켭니다. 글꼴 파일은 줄바꿈을 바꾸지 않습니다. | 맥에서 `selftest` 빌드가 되는지 |
 
