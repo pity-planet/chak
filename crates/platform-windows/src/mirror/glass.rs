@@ -3,7 +3,7 @@
 
 use super::carry::Heard;
 use super::hands::{self, Do, Order};
-use super::{kind, lies, look, radius, receiver, touch};
+use super::{kind, lies, look, radius, receiver, three, touch};
 use crate::drive::keys::{self, Held, Say, Whose};
 use crate::shade::{self, outside, Form};
 use ol_core::window::Rect;
@@ -563,6 +563,9 @@ fn aim(l: LPARAM) {
         // SAFETY: a structure of the size that is told.
         let _ = unsafe { TrackMouseEvent(&mut t) };
         give(Do::Enter);
+        if g(|g| g.near.get()) {
+            three::rest();
+        }
     }
     g(|g| g.at.set(at));
     give(Do::Aim { x: at.0, y: at.1, buttons: g(|g| g.buttons.get()) });
@@ -745,7 +748,10 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
                 return LRESULT(1);
             }
             WM_MOUSEMOVE => aim(l),
-            WM_MOUSELEAVE => g(|g| g.inside.set(false)),
+            WM_MOUSELEAVE => {
+                g(|g| g.inside.set(false));
+                three::back();
+            }
             WM_LBUTTONDOWN => press(1, true, l),
             WM_LBUTTONUP => press(1, false, l),
             WM_RBUTTONDOWN => press(2, true, l),
@@ -898,7 +904,10 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
                 }
                 return zero;
             }
-            OVER => PostQuitMessage(0),
+            OVER => {
+                three::back();
+                PostQuitMessage(0);
+            }
             _ => {}
         }
         DefWindowProcW(h, m, w, l)

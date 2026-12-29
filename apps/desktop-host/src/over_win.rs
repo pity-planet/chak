@@ -64,6 +64,8 @@ impl Over {
                 "slot": i.slot, "appId": i.app_id, "appName": i.name,
                 "shown": s.shown && s.current == Some(i.slot),
             })).collect::<Vec<_>>(),
+            // One that can be brought although it is not here now.
+            "phone": !self.app.demo && !s.items.iter().any(|i| mirror::is(&i.window)) && mirror::near(),
         })
     }
     fn announce(&self) {
@@ -336,7 +338,9 @@ fn attach(app: &AppHandle, w: &WindowInfo) -> AppResult<()> {
         service.release_slot(slot)?;
         return Err(error);
     }
-    o.state().items.push(Item { slot, window: w.id.clone(), app_id: w.app_id.clone(), name: w.app_name.clone() });
+    // The window of the phone belongs to this app, and is not called like it.
+    let name = if mirror::is(&w.id) { mirror::kind::called().to_owned() } else { w.app_name.clone() };
+    o.state().items.push(Item { slot, window: w.id.clone(), app_id: w.app_id.clone(), name });
     if let Err(e) = bring_in(app, slot, true) {
         remove(app, slot)?;
         return Err(e);
@@ -664,6 +668,9 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         match (what.as_str(), out) {
             ("in", _) => push_out(&h)?,
             ("next", _) => next(&h)?,
+            // The apps, each with its button that puts it here.
+            ("add", _) => slide::show(&h, Some("dock"), true)?,
+            ("phone", _) => crate::iphone::bring(&h)?,
             ("width", _) => widen(&h)?,
             ("out", Some(slot)) => remove(&h, slot)?,
             ("home", Some(_)) => drop(mirror::ask(mirror::Ask::Home)),

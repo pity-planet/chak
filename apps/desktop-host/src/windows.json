@@ -485,6 +485,8 @@
     "settings.get"
   ],
   "rim": [
+    "over.list",
+    "over.show",
     "over.tool",
     "rim.covers",
     "rim.flow",

@@ -5,6 +5,7 @@
 use super::carry::{Heard, Page, What};
 use super::hands::{self, Do, News, Order};
 use super::screen::Screen;
+use super::three::Three;
 use crate::drive::keys::Say;
 use ol_core::vault::SecretVault;
 use ol_near::live::{live, Copied, Finger, Give, Got};
@@ -27,7 +28,12 @@ const TAP: Duration = Duration::from_millis(45);
 const REST: Duration = Duration::from_millis(620);
 /// So high above the lower edge lies the bar that leads home. The phone only takes a swipe from there from its own glass, so
 /// a press on it and a swipe up from it are its home button here.
-const BAR: f64 = 16.0;
+const BAR: f64 = 34.0;
+/// Beside the bar the lower edge belongs to the keyboard of the phone.
+fn on_bar(p: Spot, size: Spot) -> bool {
+    let middle = (0.24..0.76).contains(&(p.0 / size.0));
+    p.1 > size.1 - if middle { BAR } else { 8.0 }
+}
 /// How far up two fingers go for that, in millimetres.
 const UP: f64 = 4.0;
 /// So long a finger rests before it has taken something up.
@@ -296,7 +302,7 @@ impl Hand {
                     self.pair = Pair::Zoom(mid(c, d), pointer);
                     return self.pad(f, pointer);
                 }
-                if gone > MEANT && pointer.1 > self.size.1 - BAR {
+                if gone > MEANT && on_bar(pointer, self.size) {
                     self.pair = Pair::Bar(mid(c, d), false);
                     return true;
                 }
@@ -339,6 +345,33 @@ fn home() {
     std::thread::sleep(TAP);
     button(0x0223, false);
 }
+/// Should Windows have shown all windows for the same fingers, they go again.
+fn all_windows_away() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
+    for _ in 0..14 {
+        std::thread::sleep(Duration::from_millis(60));
+        let mut b = [0u16; 64];
+        // SAFETY: a plain question into a buffer of ours.
+        let n = unsafe { GetClassNameW(GetForegroundWindow(), &mut b) }.max(0) as usize;
+        if String::from_utf16_lossy(&b[..n]) == "XamlExplorerHostIslandWindow" {
+            hands::note("all windows were shown as well");
+            let key = |up| INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VK_ESCAPE,
+                        dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                        ..Default::default()
+                    },
+                },
+            };
+            // SAFETY: a sized list of inputs.
+            unsafe { SendInput(&[key(false), key(true)], size_of::<INPUT>() as i32) };
+            return;
+        }
+    }
+}
 fn stroke(with: u8, key: u8) {
     give(Give::Keys([with, 0, 0, 0, 0, 0, 0, 0]));
     give(Give::Keys([with, 0, key, 0, 0, 0, 0, 0]));
@@ -358,6 +391,8 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
     let mut held = 0u16;
     // Until when the fingers may still come back to the trackpad.
     let mut gone: Option<Instant> = None;
+    // Whether three fingers were there, which are followed by themselves.
+    let mut three = (false, Three::default());
     // The bar at the lower edge is pressed.
     let mut bar = false;
     // Whether the finger has rested where it landed, as it does to take something up.
@@ -395,12 +430,25 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
             }
             continue;
         }
+        if let Some(Do::Pad(f)) = &next {
+            let (ours, up) = three.1.next(f);
+            if ours && !three.0 {
+                gone = None;
+                hand.off();
+            }
+            three.0 = ours;
+            if up {
+                hands::note("three fingers up");
+                home();
+                std::thread::spawn(all_windows_away);
+            }
+        }
         match next {
             None => {}
             Some(Do::Screen(w, h)) => hand.size = (w, h),
             Some(Do::Aim { x, y, buttons: b }) => {
                 pointer = (x, y);
-                if b == 1 && buttons == 0 && y > hand.size.1 - BAR {
+                if b == 1 && buttons == 0 && on_bar(pointer, hand.size) {
                     bar = true;
                 } else if bar {
                     if b == 0 {
@@ -439,7 +487,7 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
                     gone = Some(Instant::now() + GAP);
                 }
             }
-            Some(Do::Pad(f)) if buttons == 0 => {
+            Some(Do::Pad(f)) if buttons == 0 && !three.0 => {
                 if gone.take().is_some() {
                     hand.gaps += 1;
                 }

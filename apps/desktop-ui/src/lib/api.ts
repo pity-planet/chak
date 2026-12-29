@@ -334,6 +334,8 @@ export interface BarPrefs {
 /** Apps that slide in from the side, in the order they were put there. */
 export interface OverState {
   items: { slot: number; appId: string; appName: string; shown: boolean }[];
+  /** Windows only: a phone that is not among them can be brought. */
+  phone?: boolean;
 }
 export interface LedgerRow {
   at: string;
@@ -855,7 +857,7 @@ interface Commands {
   "menu.pick": [{ turn: number; id: string | null }, null];
   "rim.flow": [Record<string, never>, RimFlow | null];
   "rim.covers": [{ turn: number }, null];
-  "rim.open": [{ on: boolean }, null];
+  "rim.open": [{ on: boolean; half?: number }, null];
   "over.tool": [{ what: string }, OverState];
   "slide.flow": [Record<string, never>, Flow | null];
   "air.ask": [Record<string, never>, AirDrop | null];

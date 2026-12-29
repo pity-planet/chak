@@ -20,9 +20,9 @@ const LABEL: &str = "rim";
 const RIM: f64 = 6.0;
 const END: f64 = 31.0;
 const HANDLE: f64 = 150.0;
-/// The handle at rest and with its buttons: half its height and how far it reaches.
+/// The handle at rest: half its height and how far it reaches. And how far it does with its buttons.
 const REST: (f64, f64) = (26.0, 16.0);
-const OPEN: (f64, f64) = (110.0, 124.0);
+const OPEN: f64 = 124.0;
 /// The drop says itself when it covers the place. A page that sleeps must not keep the window away for good.
 const COVERS: Duration = Duration::from_millis(1100);
 /// Until the way through it is clear, and until it is back in the edge.
@@ -60,7 +60,7 @@ impl Up {
         Rect::new(x, c.y - rim - end, c.w + rim + handle, c.h + 2.0 * (rim + end))
     }
     /// What of it takes the pointer: the form without its middle, and the handle.
-    fn spots(&self, open: bool) -> Vec<Spot> {
+    fn spots(&self, open: Option<f64>) -> Vec<Spot> {
         let (w, k) = (self.window(), self.k);
         let c = Rect::new(self.card.x - w.x, self.card.y - w.y, self.card.w, self.card.h);
         let rim = RIM * k;
@@ -68,7 +68,9 @@ impl Up {
         let side = if self.edge == Edge::Right { from } else { c.x + c.w };
         // A corner of the window is round, and what shows there is ours.
         let corner = self.radius();
-        let (half, reach) = if open { OPEN } else { REST };
+        // As high as its buttons need, but never beyond the form.
+        let most = w.h / k / 2.0 - 14.0;
+        let (half, reach) = open.map_or(REST, |half| (half.clamp(REST.0, most.max(REST.0)), OPEN));
         let (half, reach) = ((half + 14.0) * k, reach * k);
         let handle = if self.edge == Edge::Right { from - reach } else { c.x + c.w + rim };
         let mut all = vec![
@@ -167,7 +169,7 @@ pub fn come(app: &AppHandle, card: Rect, edge: Edge, k: f64, how: How, reduce: b
         // Only another size, or other buttons.
         seat(Some(h));
         tell(app, &up, "stay", reduce);
-        overlay::cut(h, &up.spots(false));
+        overlay::cut(h, &up.spots(None));
         return;
     }
     let _ = overlay::show(h);
@@ -187,7 +189,7 @@ pub fn come(app: &AppHandle, card: Rect, edge: Edge, k: f64, how: How, reduce: b
             sleep(CLEAR);
         }
         if TURN.load(Ordering::SeqCst) == turn && handle(&app).is_some() {
-            overlay::cut(h, &up.spots(false));
+            overlay::cut(h, &up.spots(None));
         }
     });
 }
@@ -247,10 +249,12 @@ pub fn register(r: &mut Router, handle_: &AppHandle) {
         #[serde(deny_unknown_fields)]
         struct Args {
             on: bool,
+            /// Half its height, by how many buttons there are.
+            half: Option<f64>,
         }
-        let on = parse_args::<Args>(args)?.on;
+        let Args { on, half } = parse_args(args)?;
         if let (Some(up), Some(w)) = (*held(&UP), handle(&h)) {
-            overlay::cut(w, &up.spots(on));
+            overlay::cut(w, &up.spots(on.then_some(half.unwrap_or(110.0))));
         }
         Ok(Value::Null)
     });
@@ -268,7 +272,7 @@ mod tests {
             // Flush with the side of the screen, with room for the handle at the other.
             assert_eq!(if edge == Edge::Left { w.x } else { w.x + w.w }, if edge == Edge::Left { 0.0 } else { 2880.0 });
             let (x, y) = (card.x + card.w / 2.0 - w.x, card.y + card.h / 2.0 - w.y);
-            for s in up.spots(true).into_iter().chain(up.spots(false)) {
+            for s in up.spots(Some(110.0)).into_iter().chain(up.spots(None)) {
                 let (Spot::Box(r) | Spot::Round(r)) = s;
                 assert!(!(x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h), "{edge:?} {r:?} lies on the window");
                 assert!(r.x >= -0.1 && r.x + r.w <= w.w + 1.1, "{edge:?} {r:?} leaves the form");

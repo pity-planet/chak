@@ -382,6 +382,9 @@ fn open(app: &AppHandle) -> AppResult<()> {
     mirror::reach(&way);
     Ok(())
 }
+pub fn bring(app: &AppHandle) -> AppResult<()> {
+    open(app)
+}
 fn drive_phone(app: &AppHandle) -> AppResult<()> {
     let a = app.state::<Arc<App>>();
     let goal = if a.demo { To::Paper } else { To::Phone(prefs(&a).device) };

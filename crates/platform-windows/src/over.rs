@@ -56,9 +56,20 @@ mod native {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
             )
         }
-        .map_err(|_| denied())?;
-        if topmost(id)? != on {
-            return Err(denied());
+        .map_err(|e| {
+            if e.code() == windows::Win32::Foundation::E_ACCESSDENIED {
+                AppError::unsupported("관리자 권한으로 실행한 앱은 Slide Over로 열 수 없습니다.")
+            } else {
+                denied()
+            }
+        })?;
+        // Some take a moment, and some keep to their own order. A card also comes to the front by itself, so that it can
+        // be used all the same.
+        for _ in 0..5 {
+            if topmost(id)? == on {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(12));
         }
         Ok(())
     }

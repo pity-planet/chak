@@ -60,6 +60,16 @@ pub fn set(model: &str) -> bool {
     let new = of(model);
     std::mem::replace(&mut *NOW.lock().unwrap_or_else(PoisonError::into_inner), new) != new
 }
+/// What the person calls it.
+pub fn called() -> &'static str {
+    let (w, h) = now().pixels;
+    // A phone is much longer than it is wide.
+    if h / w > 1.6 {
+        "아이폰"
+    } else {
+        "아이패드"
+    }
+}
 pub fn now() -> Kind {
     *NOW.lock().unwrap_or_else(PoisonError::into_inner)
 }
