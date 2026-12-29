@@ -1,10 +1,14 @@
 //! What is done in the window of the phone, told to the phone. A phone only takes how far a mouse has moved, not where it
 //! is. So the pointer is sent into the upper left corner when it comes in, and led from there to where it is here.
 
+use super::carry::{Heard, Page, What};
 use crate::drive::keys::Say;
 use crate::iphone::hid::Hid;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
+use windows::Devices::Bluetooth::{
+    BluetoothLEDevice, BluetoothLEPreferredConnectionParameters, BluetoothLEPreferredConnectionParametersRequest,
+};
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,7 +33,19 @@ pub enum Do {
     /// To find the way to the mirroring on this phone, while it can be seen; and to go that way.
     Learn,
     Reach(Reach),
+    /// Something goes over to the phone or comes from it.
+    Carry(Order),
 }
+#[derive(Debug, Clone, PartialEq)]
+pub enum Order {
+    /// What is copied here is put into the phone and pasted there, if the phone does not have it yet.
+    Paste,
+    /// What was copied there comes here.
+    Fetch,
+    Files(Vec<std::path::PathBuf>),
+    Choose,
+}
+#[derive(Debug)]
 pub enum News {
     /// Whether the phone has taken the mouse.
     There(bool),
@@ -38,12 +54,32 @@ pub enum News {
     Pace(f64),
     /// Where the button for the mirroring is and how high our name stands in its list; nothing where it was not found.
     Learnt(Option<Reach>),
+    /// Whether the phone came after that way was gone.
+    Reached(bool),
+    Carried(Heard),
+    /// It did not go: the phone did not open the page, or nothing was copied.
+    NotCarried,
 }
 /// The way to the mirroring on one phone, in its points: the button in the control centre, and the line with our name.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Reach {
     pub button: (f64, f64),
     pub row: f64,
+    /// Where it is in the network.
+    pub at: std::net::IpAddr,
+}
+impl std::fmt::Display for Reach {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{:.1} {:.1} {:.1} {}", self.button.0, self.button.1, self.row, self.at)
+    }
+}
+impl std::str::FromStr for Reach {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, ()> {
+        let [x, y, row, at] = s.split(' ').collect::<Vec<_>>()[..] else { return Err(()) };
+        let n = |t: &str| t.parse::<f64>().ok().filter(|n| (0.0..5000.0).contains(n)).ok_or(());
+        Ok(Self { button: (n(x)?, n(y)?), row: n(row)?, at: at.parse().map_err(|_| ())? })
+    }
 }
 /// Presses for the person what begins the mirroring. Siri and the shortcuts have no word for it.
 struct Walk<'a> {
@@ -58,7 +94,7 @@ impl Walk<'_> {
             let Some((dx, dy)) = self.way.next(to, rested) else { break };
             rested = !known;
             self.hid.mouse(buttons, dx, dy, 0);
-            std::thread::sleep(if known { BEAT } else { ARRIVE });
+            std::thread::sleep(if known { BEAT } else { SETTLE });
         }
     }
     fn press(&mut self, at: (f64, f64)) {
@@ -73,11 +109,30 @@ impl Walk<'_> {
         std::thread::sleep(Duration::from_millis(80));
         self.hid.say(&Say::Media(0));
     }
-    /// From the home screen into the list of the mirroring.
-    fn list(&mut self, button: (f64, f64)) {
+    /// To the home screen, by the way a finger goes: up from the lower edge. It presses nothing, and it closes the
+    /// control centre and what is open in it, which the key does not. Only phones with a real button need the key.
+    fn home(&mut self, times: u8) {
         let (w, h) = self.way.screen;
-        self.key(HOME);
-        std::thread::sleep(Duration::from_millis(900));
+        self.way.lose();
+        for _ in 0..times {
+            self.go((w * 0.5, h), 0);
+            std::thread::sleep(Duration::from_millis(120));
+            self.hid.mouse(1, 0, 0, 0);
+            std::thread::sleep(Duration::from_millis(50));
+            self.go((w * 0.5, h * 0.55), 1);
+            self.hid.mouse(0, 0, 0, 0);
+            std::thread::sleep(Duration::from_millis(480));
+        }
+        if w / h > 0.5 {
+            // Short and wide: a phone with a real button, which knows no such way of a finger.
+            self.key(HOME);
+            std::thread::sleep(Duration::from_millis(700));
+        }
+    }
+    /// Opens the control centre.
+    fn open(&mut self) {
+        let (w, h) = self.way.screen;
+        self.home(2);
         self.way.lose();
         self.go((w - 18.0, 17.0), 0);
         std::thread::sleep(Duration::from_millis(200));
@@ -87,13 +142,209 @@ impl Walk<'_> {
         self.hid.mouse(0, 0, 0, 0);
         std::thread::sleep(Duration::from_millis(1100));
         self.way.lose();
+    }
+    /// Finds the button and our name while the phone can be seen, whatever the person has put where.
+    fn learn(&mut self, video: isize) -> Option<Reach> {
+        self.open();
+        // The pointer may lie on it, and the picture is behind.
+        std::thread::sleep(Duration::from_millis(500));
+        let button = button_seen(video, self.way.screen)?;
         self.press(button);
-        std::thread::sleep(Duration::from_millis(1400));
+        for _ in 0..8 {
+            std::thread::sleep(Duration::from_millis(500));
+            if let Some(row) = our_line(video, self.way.screen) {
+                return Some(Reach { button, row, at: super::ask::shown()? });
+            }
+        }
+        None
+    }
+    fn stroke(&self, with: u8, key: u8) {
+        self.hid.say(&Say::Keys([with, 0, key, 0, 0, 0, 0, 0]));
+        std::thread::sleep(Duration::from_millis(24));
+        self.hid.say(&Say::Keys([0; 8]));
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    /// Letters by the places they have on the keyboard, whatever the phone writes with them.
+    fn letters(&self, word: &str) {
+        word.bytes().for_each(|c| self.stroke(0, 4 + (c - b'a')));
+    }
+    /// Whether that word can be read on the phone before the time is over.
+    fn reads(&self, video: isize, word: &str, time: u64) -> bool {
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_millis(time) {
+            let l = super::look(windows::Win32::Foundation::HWND(video as _));
+            let all = l.and_then(|l| crate::media::lines(&l.px, l.wide, l.tall).ok()).unwrap_or_default();
+            if all.iter().any(|t| t.0.to_lowercase().contains(word)) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        false
+    }
+    /// Opens a page of this computer on the phone: the browser by the search every phone has, then a tab of its own, so
+    /// that nothing the person has open there is lost.
+    fn visit(&self, video: isize, page: &Page) -> bool {
+        self.stroke(8, 0x2C);
+        std::thread::sleep(Duration::from_millis(600));
+        self.stroke(8, 0x04);
+        self.letters("safari");
+        if !self.reads(video, "safari", 1500) {
+            // It writes another language now.
+            self.stroke(1, 0x2C);
+            self.stroke(8, 0x04);
+            self.letters("safari");
+            if !self.reads(video, "safari", 1500) {
+                return false;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(450));
+        self.stroke(0, 0x28);
+        std::thread::sleep(Duration::from_millis(900));
+        self.stroke(8, 0x17);
+        std::thread::sleep(Duration::from_millis(600));
+        for c in page.address().chars() {
+            match c {
+                '0' => self.stroke(0, 0x27),
+                '1'..='9' => self.stroke(0, 0x1E + (c as u8 - b'1')),
+                '.' => self.stroke(0, 0x37),
+                '/' => self.stroke(0, 0x38),
+                _ => self.stroke(2, 0x33),
+            }
+        }
+        std::thread::sleep(Duration::from_millis(120));
+        self.stroke(0, 0x28);
+        page.heard.recv_timeout(Duration::from_secs(6)) == Ok(Heard::Ready)
+    }
+    /// The tab goes, and the app that was there before comes back.
+    fn back(&self) {
+        self.stroke(8, 0x1A);
+        std::thread::sleep(Duration::from_millis(350));
+        self.stroke(8, 0x2B);
+        std::thread::sleep(Duration::from_millis(700));
+    }
+    /// Takes something over to the phone, or from there. What came is told as it comes. A page the person has to do with
+    /// stays open and is given back.
+    fn carry(&mut self, video: isize, what: What) -> Option<(Page, Option<Heard>)> {
+        let page = super::ask::shown().and_then(|ip| Page::new(what.clone(), ip, downloads()).ok())?;
+        if !self.visit(video, &page) {
+            return None;
+        }
+        let (w, h) = self.way.screen;
+        self.way.lose();
+        let next = |time| page.heard.recv_timeout(Duration::from_millis(time));
+        if what != What::Choose {
+            std::thread::sleep(Duration::from_millis(120));
+            self.press((w * 0.5, h * 0.42));
+        }
+        let got = match what {
+            What::Give(_) | What::Picture(_) => Some(next(4000).ok().filter(|h| *h == Heard::Copied)?),
+            What::Take => {
+                next(3000).ok().filter(|h| *h == Heard::Focus)?;
+                std::thread::sleep(Duration::from_millis(150));
+                self.stroke(8, 0x19);
+                Some(next(8000).ok()?)
+            }
+            What::Files(_) | What::Choose => None,
+        };
+        Some((page, got))
+    }
+    /// The way there without seeing anything. The phone tells by its question that the list is open; without that
+    /// nothing more is pressed. The list may stand somewhat higher or lower than it did.
+    fn reach(&mut self, r: Reach) -> bool {
+        let shown = || super::ask::shown().is_some();
+        if shown() {
+            return true;
+        }
+        let Ok(ears) = super::ask::Ears::new() else { return false };
+        // A key lights the screen, and the phone may know its person then; the way of the finger leads on from there.
+        self.hid.say(&Say::Keys([0, 0, 0x29, 0, 0, 0, 0, 0]));
+        std::thread::sleep(Duration::from_millis(60));
+        self.hid.say(&Say::Keys([0; 8]));
+        std::thread::sleep(Duration::from_millis(900));
+        for off in [0.0, 26.0] {
+            self.open();
+            ears.forget();
+            self.press(r.button);
+            if ears.wait(Some(r.at), Duration::from_millis(1800)).is_none() {
+                self.home(1);
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(800));
+            self.press((self.way.screen.0 * 0.4, r.row + off));
+            let began = Instant::now();
+            while began.elapsed() < Duration::from_secs(6) {
+                std::thread::sleep(Duration::from_millis(200));
+                if shown() {
+                    // It asks for a moment who is there; only one that stays shows itself.
+                    std::thread::sleep(Duration::from_millis(900));
+                    if shown() {
+                        self.home(1);
+                        return true;
+                    }
+                }
+            }
+        }
+        self.home(1);
+        false
     }
 }
 const HOME: u16 = 0x0223;
-/// Where the button stands as long as nobody has moved it, as shares of the screen.
-const BUTTON: (f64, f64) = (0.385, 0.406);
+/// How the clipboard here was when the phone last had the same, or something newer of its own.
+static SAME: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+/// Whether something was copied here since then.
+pub fn newer_here() -> bool {
+    crate::clipboard::count().is_some_and(|n| n != SAME.load(std::sync::atomic::Ordering::SeqCst))
+}
+pub fn same_now() {
+    SAME.store(crate::clipboard::count().unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
+}
+fn copied_here() -> Option<What> {
+    use crate::clipboard::*;
+    if let Some(t) = text().filter(|t| !t.is_empty()) {
+        return Some(What::Give(t));
+    }
+    picture().map(What::Picture).or_else(|| Some(files()).filter(|f| !f.is_empty()).map(What::Files))
+}
+fn put_here(h: &Heard) {
+    let _ = match h {
+        Heard::Text(t) => crate::clipboard::set_text(t),
+        Heard::Pasted(p) => std::fs::read(p)
+            .ok()
+            .and_then(|b| crate::clipboard::set_picture(&b))
+            .or_else(|| crate::clipboard::set_files(std::slice::from_ref(p))),
+        _ => return,
+    };
+    same_now();
+}
+/// Where the browsers of this person put what they get.
+fn downloads() -> std::path::PathBuf {
+    use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
+    // SAFETY: the text is ours and is given back.
+    unsafe {
+        if let Ok(p) = SHGetKnownFolderPath(&FOLDERID_Downloads, KNOWN_FOLDER_FLAG(0), None) {
+            let s = p.to_string();
+            windows::Win32::System::Com::CoTaskMemFree(Some(p.0.cast()));
+            if let Ok(s) = s {
+                return s.into();
+            }
+        }
+    }
+    std::env::temp_dir()
+}
+/// Long enough in the corner that nothing of what follows is lost, from wherever it came.
+const SETTLE: Duration = Duration::from_millis(320);
+/// The window of the receiver, which is there while a phone shows itself.
+#[cfg(test)]
+fn video() -> Option<isize> {
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+    // SAFETY: a plain question.
+    unsafe { FindWindowW(None, windows::core::w!("AirPlay Video Stream")) }.ok().map(|h| h.0 as isize)
+}
+fn button_seen(video: isize, screen: (f64, f64)) -> Option<(f64, f64)> {
+    let l = super::look(windows::Win32::Foundation::HWND(video as _))?;
+    let r = super::glass::part(f64::from(l.wide), f64::from(l.tall), screen.0 / screen.1);
+    super::find::button(&l, f64::from(r.left), f64::from(r.right - r.left) / screen.0, screen)
+}
 /// Our name in the picture: how high it stands, in points of the phone.
 fn our_line(video: isize, screen: (f64, f64)) -> Option<f64> {
     let l = super::look(windows::Win32::Foundation::HWND(video as _))?;
@@ -262,8 +513,12 @@ impl Eye {
 
 /// The phone, or for a test paper: a phone that is made up never moves the real one.
 enum Line {
-    /// With what holds the line open.
-    Phone(Hid, #[allow(dead_code)] windows::Devices::Bluetooth::BluetoothLEDevice),
+    /// With what holds the line open and quick.
+    Phone(
+        Hid,
+        #[allow(dead_code)] BluetoothLEDevice,
+        #[allow(dead_code)] Option<BluetoothLEPreferredConnectionParametersRequest>,
+    ),
     #[cfg(feature = "probe")]
     Paper,
 }
@@ -277,26 +532,31 @@ impl Line {
         if !d.model.is_empty() {
             tell(News::Model(d.model.clone()));
         }
-        Some(Self::Phone(Hid::new(&d.id, true).ok()?, line))
+        // At rest the two may be silent for five times fifteen milliseconds, and a hand feels that. As long as this is
+        // held they speak every time. An older Windows does not know it and goes on as before.
+        let quick = BluetoothLEPreferredConnectionParameters::ThroughputOptimized()
+            .and_then(|p| line.RequestPreferredConnectionParameters(&p))
+            .ok();
+        Some(Self::Phone(Hid::new(&d.id, true).ok()?, line, quick))
     }
     fn there(&self) -> bool {
         match self {
-            Self::Phone(h, _) => h.heard_by().0 > 0,
+            Self::Phone(h, ..) => h.heard_by().0 > 0,
             #[cfg(feature = "probe")]
             Self::Paper => true,
         }
     }
     fn mouse(&self, buttons: u8, dx: i32, dy: i32, wheel: i32) {
         match self {
-            Self::Phone(h, _) => drop(h.mouse(buttons, dx, dy, wheel)),
+            Self::Phone(h, ..) => drop(h.mouse(buttons, dx, dy, wheel)),
             #[cfg(feature = "probe")]
             Self::Paper => eprintln!("mouse {buttons} {dx} {dy} {wheel}"),
         }
     }
     fn say(&self, s: &Say) {
         match (self, s) {
-            (Self::Phone(h, _), Say::Keys(k)) => drop(h.keys(k)),
-            (Self::Phone(h, _), Say::Media(m)) => drop(h.media(*m)),
+            (Self::Phone(h, ..), Say::Keys(k)) => drop(h.keys(k)),
+            (Self::Phone(h, ..), Say::Media(m)) => drop(h.media(*m)),
             #[cfg(feature = "probe")]
             (Self::Paper, s) => eprintln!("{s:?}"),
         }
@@ -317,6 +577,8 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
     // Where it is to be, and how often that was made sure of since.
     let (mut goal, mut sure) = ((0.0, 0.0), 2);
     let mut waiting: Option<Do> = None;
+    // A page of ours that the person has to do with, and until when.
+    let (mut open, mut over): (Option<(Page, Instant)>, _) = (None, false);
     loop {
         let heard = line.as_ref().is_some_and(Line::there);
         if told != Some(heard) {
@@ -358,37 +620,74 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
         if let Some(Do::Learn) = next {
             if let (Some(hid), Some(eye)) = (line.as_ref().filter(|_| heard), eye.as_ref()) {
                 let mut walk = Walk { hid, way: &mut way };
-                let button = (walk.way.screen.0 * BUTTON.0, walk.way.screen.1 * BUTTON.1);
-                walk.list(button);
-                // Longer than the picture is behind.
-                std::thread::sleep(Duration::from_millis(600));
-                let row = our_line(eye.video, walk.way.screen);
-                walk.key(HOME);
+                let found = walk.learn(eye.video);
+                walk.home(2);
                 way.lose();
-                tell(News::Learnt(row.map(|row| Reach { button, row })));
+                tell(News::Learnt(found));
             } else {
                 tell(News::Learnt(None));
             }
             continue;
         }
+        if let Some((page, until)) = open.as_ref() {
+            while let Ok(h) = page.heard.try_recv() {
+                over = over || h == Heard::Done;
+                tell(News::Carried(h));
+            }
+            if over || *until < Instant::now() {
+                (open, over) = (None, false);
+            }
+        }
+        if let Some(Do::Carry(order)) = next {
+            let (Some(hid), Some(eye)) = (line.as_ref().filter(|_| heard), eye.as_ref()) else {
+                tell(News::NotCarried);
+                continue;
+            };
+            let paste = order == Order::Paste;
+            let what = match order {
+                Order::Paste => copied_here(),
+                Order::Fetch => Some(What::Take),
+                Order::Files(f) => Some(What::Files(f)),
+                Order::Choose => Some(What::Choose),
+            };
+            let mut walk = Walk { hid, way: &mut way };
+            // Nothing is copied here: then what the phone has itself is pasted.
+            let done = what.map(|w| walk.carry(eye.video, w));
+            match done {
+                Some(None) => tell(News::NotCarried),
+                Some(Some((page, None))) => {
+                    // The person goes on there. The page stays for a while.
+                    open = Some((page, Instant::now() + Duration::from_secs(900)));
+                }
+                Some(Some((page, Some(h)))) => {
+                    drop(page);
+                    walk.back();
+                    put_here(&h);
+                    if paste {
+                        same_now();
+                        walk.stroke(8, 0x19);
+                    } else {
+                        tell(News::Carried(h));
+                    }
+                }
+                None => walk.stroke(8, 0x19),
+            }
+            way.lose();
+            continue;
+        }
         if let Some(Do::Reach(r)) = next {
             // The phone has no mouse of ours while nothing is seen of it: for this way only.
             let own = if line.is_none() { Line::new(device, &tell) } else { None };
-            if let Some(hid) = line.as_ref().or(own.as_ref()) {
+            let there = line.as_ref().or(own.as_ref()).is_some_and(|hid| {
                 let began = Instant::now();
                 while !hid.there() && began.elapsed() < Duration::from_secs(8) {
                     std::thread::sleep(Duration::from_millis(60));
                 }
-                if hid.there() {
-                    std::thread::sleep(Duration::from_millis(400));
-                    let mut walk = Walk { hid, way: &mut way };
-                    walk.list(r.button);
-                    walk.press((walk.way.screen.0 * 0.5, r.row));
-                    std::thread::sleep(Duration::from_millis(1200));
-                    walk.key(HOME);
-                }
-                way.lose();
-            }
+                std::thread::sleep(Duration::from_millis(400));
+                hid.there() && Walk { hid, way: &mut way }.reach(r)
+            });
+            way.lose();
+            tell(News::Reached(there));
             continue;
         }
         let next = match (next, eye.as_mut().filter(|_| sure < 2 && buttons == 0 && heard)) {
@@ -416,7 +715,7 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
         match what {
             Do::Enter if left.elapsed() > KEEPS => way.lose(),
             Do::Enter => {}
-            Do::Screen(..) | Do::On(_) | Do::Learn | Do::Reach(_) => {}
+            Do::Screen(..) | Do::On(_) | Do::Learn | Do::Reach(_) | Do::Carry(_) => {}
             Do::Aim { x, y, buttons: b } => {
                 let mut to = (x, y);
                 let mut rested = left.elapsed() > REST;
@@ -495,5 +794,226 @@ mod tests {
             w.seen(real);
         }
         assert!((w.pace - 1.5).abs() < 0.12, "{}", w.pace);
+    }
+    /// Opens the control centre several times over and says how often it came, and where the drag began and ended.
+    #[test]
+    #[ignore = "needs an iPhone that shows its screen here, and moves it"]
+    fn how_often_the_control_centre_comes() {
+        // SAFETY: this thread is the test's own; plain questions.
+        let video = unsafe {
+            let _ = RoInitialize(RO_INIT_MULTITHREADED);
+            use windows::Win32::UI::{HiDpi::*, WindowsAndMessaging::FindWindowW};
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            FindWindowW(None, windows::core::w!("AirPlay Video Stream")).unwrap().0 as isize
+        };
+        let line = Line::new(None, &|_| {}).unwrap();
+        while !line.there() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        let mut way = Way::new((390.0, 844.0), 1.0);
+        let words = || {
+            let l = super::super::look(windows::Win32::Foundation::HWND(video as _)).unwrap();
+            let all = crate::media::lines(&l.px, l.wide, l.tall).unwrap();
+            let has = |w: &str| all.iter().any(|t| t.0.contains(w));
+            (has("집중모드") || has("재생중"), all.len(), our_line(video, (390.0, 844.0)))
+        };
+        let how = std::env::var("OL_WAY").unwrap_or_default();
+        let time = || {
+            let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+            format!("{:.2}", at as f64 / 1000.0 % 1000.0)
+        };
+        for n in 0..5 {
+            let mut walk = Walk { hid: &line, way: &mut way };
+            walk.home(2);
+            println!("{} home: {:?}", time(), words());
+            walk.way.lose();
+            if how.contains('a') {
+                // First near it, then there: the last bit is slow and exact.
+                walk.go((340.0, 60.0), 0);
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            walk.go((372.0, 17.0), 0);
+            std::thread::sleep(Duration::from_millis(if how.contains('b') { 500 } else { 200 }));
+            walk.hid.mouse(1, 0, 0, 0);
+            std::thread::sleep(Duration::from_millis(60));
+            walk.go((372.0, 422.0), 1);
+            std::thread::sleep(Duration::from_millis(40));
+            walk.hid.mouse(0, 0, 0, 0);
+            std::thread::sleep(Duration::from_millis(1500));
+            println!("{} {n}: {:?}", time(), words());
+            if how == "stop" {
+                // Only what is seen is pressed.
+                std::thread::sleep(Duration::from_millis(900));
+                let Some(at) = button_seen(video, (390.0, 844.0)) else { continue };
+                println!("{} button at {at:?}", time());
+                walk.press(at);
+                println!("{} pressed", time());
+                std::thread::sleep(Duration::from_millis(1800));
+                let l = super::super::look(windows::Win32::Foundation::HWND(video as _)).unwrap();
+                let k = f64::from(l.tall) / 844.0;
+                let all = crate::media::lines(&l.px, l.wide, l.tall).unwrap();
+                let Some(stop) = all.iter().find(|t| t.0.contains("미러링중단")) else { break };
+                println!("{} stop at {:.0}", time(), stop.2 / k);
+                walk.press((160.0, stop.2 / k));
+                println!("{} pressed stop", time());
+                break;
+            }
+        }
+        Walk { hid: &line, way: &mut way }.key(HOME);
+    }
+    /// Learns the way, as the app does, while the phone shows itself; or goes the one that is given, without that.
+    #[test]
+    #[ignore = "needs an iPhone, and moves it"]
+    fn it_goes_the_way_to_the_mirroring() {
+        // SAFETY: this thread is the test's own; it tells how it counts pixels.
+        unsafe {
+            use windows::Win32::UI::HiDpi::*;
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
+        super::super::kind::set("iPhone14,7");
+        let (to, from) = std::sync::mpsc::channel();
+        match std::env::var("OL_WAY") {
+            Ok(way) => {
+                to.send(Do::Reach(way.parse().unwrap())).unwrap();
+            }
+            Err(_) => {
+                to.send(Do::On(video())).unwrap();
+                let to = to.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(2));
+                    let _ = to.send(Do::Learn);
+                });
+            }
+        }
+        drop(to);
+        let began = Instant::now();
+        run(&from, None, 1.0, |news| println!("{} ms: {news:?}", began.elapsed().as_millis()));
+        println!("{} ms: done", began.elapsed().as_millis());
+    }
+    /// How far it goes from the corner for steps of one size, one after the other.
+    #[test]
+    #[ignore = "needs an iPhone that shows its screen here, and moves its pointer"]
+    fn how_far_steps_go() {
+        // SAFETY: this thread is the test's own; plain questions.
+        let video = unsafe {
+            let _ = RoInitialize(RO_INIT_MULTITHREADED);
+            use windows::Win32::UI::{HiDpi::*, WindowsAndMessaging::FindWindowW};
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            FindWindowW(None, windows::core::w!("AirPlay Video Stream")).unwrap()
+        };
+        let hid = Line::new(None, &|_| {}).unwrap();
+        while !hid.there() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        for _ in 0..4 {
+            hid.say(&Say::Media(HOME));
+            std::thread::sleep(Duration::from_millis(80));
+            hid.say(&Say::Media(0));
+            std::thread::sleep(Duration::from_millis(800));
+        }
+        let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
+        for (x, y, beat) in
+            [(1, 2, 8), (2, 4, 8), (3, 7, 8), (3, 7, 15), (6, 13, 8), (6, 13, 15), (12, 26, 8), (12, 26, 15)]
+        {
+            for _ in 0..2 {
+                hid.mouse(0, -4000, -4000, 0);
+                pause(600);
+                let old = super::super::look(video).unwrap();
+                let step = f64::from(x).hypot(f64::from(y));
+                let n = (330.0 / (step * gain(step))).round() as i32;
+                for _ in 0..n {
+                    let at = Instant::now();
+                    hid.mouse(0, x, y, 0);
+                    std::thread::sleep(Duration::from_millis(beat).saturating_sub(at.elapsed()));
+                }
+                pause(600);
+                let now = super::super::look(video).unwrap();
+                let k = f64::from(now.tall) / 844.0;
+                let left = (f64::from(now.wide) - 390.0 * k) / 2.0;
+                let all = super::super::find::Part { left: 0, top: 0, right: now.wide, bottom: now.tall };
+                let found =
+                    super::super::find::spots(super::super::find::differs(&old, &now, &all), 14.0 * k..=36.0 * k);
+                let far: Vec<_> = found
+                    .iter()
+                    .map(|p| ((p.0 - left) / k - DISC.0, p.1 / k - DISC.1))
+                    .filter(|p| p.0 > 20.0)
+                    .map(|p| format!("{:.0},{:.0} = {:.2} a count", p.0, p.1, p.0.hypot(p.1) / (f64::from(n) * step)))
+                    .collect();
+                println!("step {step:.1} beat {beat} x{n}, thought {:.2}: {far:?}", gain(step));
+            }
+        }
+    }
+    /// How long one movement takes until it can be seen here, and how many pictures come while it goes on.
+    #[test]
+    #[ignore = "needs an iPhone that shows its screen here, and moves its pointer"]
+    fn how_long_a_movement_takes() {
+        // SAFETY: this thread is the test's own; it tells how it counts pixels.
+        unsafe {
+            let _ = RoInitialize(RO_INIT_MULTITHREADED);
+            use windows::Win32::UI::HiDpi::*;
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
+        let video = windows::Win32::Foundation::HWND(video().unwrap() as _);
+        let hid = Line::new(None, &|_| {}).unwrap();
+        while !hid.there() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
+        pause(500);
+        // The receiver may just be giving its window another size.
+        let look =
+            || std::iter::repeat_with(|| super::super::look(video)).take(40).flatten().next().expect("a picture");
+        hid.mouse(0, -4000, -4000, 0);
+        pause(400);
+        for _ in 0..40 {
+            hid.mouse(0, 3, 7, 0);
+            pause(8);
+        }
+        let at = Instant::now();
+        look();
+        println!("one look takes {} ms", at.elapsed().as_millis());
+        let all = |l: &super::super::Look| super::super::find::Part { left: 0, top: 0, right: l.wide, bottom: l.tall };
+        let (mut first, mut gaps) = (Vec::new(), Vec::new());
+        for n in 0..12 {
+            pause(500 + n * 13);
+            let mut old = look();
+            let (began, to) = (Instant::now(), if n % 2 == 0 { 24 } else { -24 });
+            hid.mouse(0, to, 0, 0);
+            let (mut seen, mut last) = (None, Instant::now());
+            while began.elapsed() < Duration::from_millis(900) {
+                let now = look();
+                if !super::super::find::differs(&old, &now, &all(&now)).is_empty() {
+                    if seen.is_none() {
+                        seen = Some(began.elapsed().as_millis());
+                    } else {
+                        gaps.push(last.elapsed().as_millis());
+                    }
+                    last = Instant::now();
+                    old = now;
+                }
+            }
+            first.push(seen.map_or(-1, |s| s as i64));
+        }
+        println!("first seen after {first:?} ms, then pictures after {gaps:?} ms");
+        // A long even way: how many pictures of it come.
+        let (mut old, mut many) = (look(), 0);
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_millis(2000) {
+            hid.mouse(0, if began.elapsed().as_millis() / 400 % 2 == 0 { 4 } else { -4 }, 0, 0);
+            let now = look();
+            if !super::super::find::differs(&old, &now, &all(&now)).is_empty() {
+                many += 1;
+                old = now;
+            }
+        }
+        println!("{many} pictures in two seconds of movement");
+    }
+    #[test]
+    fn a_way_is_told_and_read_again() {
+        let way = "312.5 269.0 271.3 192.168.0.7".parse::<Reach>().unwrap();
+        assert_eq!(way.to_string(), "312.5 269.0 271.3 192.168.0.7");
+        assert!("312.5 269.0 271.3".parse::<Reach>().is_err() && "a b c d".parse::<Reach>().is_err());
     }
 }

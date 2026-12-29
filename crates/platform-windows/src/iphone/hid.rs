@@ -222,4 +222,32 @@ mod tests {
         h.media(0);
         h.mouse(0, 0, 0, 0);
     }
+
+    /// How often this computer and the phone speak to each other, before and after more was asked for.
+    #[test]
+    #[ignore = "needs a paired iPhone nearby"]
+    fn how_often_the_two_speak() {
+        use windows::Devices::Bluetooth::*;
+        use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+        // SAFETY: this thread is the test's own.
+        let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+        let (_device, phone) = super::super::find(None).unwrap().unwrap();
+        let tell = |what: &str| {
+            let p = phone.GetConnectionParameters().unwrap();
+            let ms = f64::from(p.ConnectionInterval().unwrap()) * 1.25;
+            println!("{what}: every {ms} ms, may be silent for {:?}", p.ConnectionLatency());
+        };
+        tell("before");
+        for kind in [
+            BluetoothLEPreferredConnectionParameters::ThroughputOptimized().unwrap(),
+            BluetoothLEPreferredConnectionParameters::Balanced().unwrap(),
+        ] {
+            let asked = phone.RequestPreferredConnectionParameters(&kind).unwrap();
+            println!("asked: {:?}", asked.Status());
+            for _ in 0..3 {
+                std::thread::sleep(std::time::Duration::from_millis(900));
+                tell("after");
+            }
+        }
+    }
 }

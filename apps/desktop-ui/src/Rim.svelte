@@ -27,7 +27,7 @@
   const place = (along: number, far: number) => [right ? v!.w - far : far, along] as const;
   const rows = $derived<[string, Pic, string][]>(!v ? [] : [
     ["in", right ? "right" : "left", "넣기"], ...(v.many ? [["next", "stack", "다음 앱"] as [string, Pic, string]] : []),
-    ...(v.phone ? [["home", "phone", "홈 화면"], ["apps", "windows", "앱 전환"], ["size", "phone", "크기"]] as [string, Pic, string][] : [["width", v.wide ? "minus" : "plus", v.wide ? "좁게" : "넓게"] as [string, Pic, string]]), ["out", "out", "창으로 꺼내기"],
+    ...(v.phone ? [["home", "phone", "홈 화면"], ["apps", "windows", "앱 전환"], ["fetch", "copy", "복사 가져오기"], ["choose", "down", "파일 받기"], ["size", "phone", "크기"]] as [string, Pic, string][] : [["width", v.wide ? "minus" : "plus", v.wide ? "좁게" : "넓게"] as [string, Pic, string]]), ["out", "out", "창으로 꺼내기"],
   ]);
   /** The way through to the window, a hair smaller than that, so that nothing shines through between the two. */
   function hole(): string {

@@ -176,6 +176,17 @@ pub fn picture() -> Option<Vec<u8>> {
     image.write_to(&mut png, image::ImageFormat::Png).ok()?;
     Some(png.into_inner())
 }
+pub fn set_text(text: &str) -> Option<()> {
+    let b: Vec<u8> =
+        text.replace("\r\n", "\n").replace('\n', "\r\n").encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+    // SAFETY: opened and emptied here, and closed when `_open` goes.
+    unsafe {
+        OpenClipboard(None).ok()?;
+        let _open = Open;
+        EmptyClipboard().ok()?;
+        put(CF_UNICODETEXT.0.into(), &b)
+    }
+}
 /// Files, as a file manager copies them.
 pub fn set_files(paths: &[std::path::PathBuf]) -> Option<()> {
     use std::os::windows::ffi::OsStrExt;

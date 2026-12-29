@@ -1,7 +1,8 @@
 //! The window in the form of the phone. The receiver has its own, with a frame and black beside the picture; that one lies
 //! beyond the screen, and what it shows appears here, cut to the picture. Nothing is copied: the system draws it twice.
 
-use super::hands::{self, Do};
+use super::carry::Heard;
+use super::hands::{self, Do, Order};
 use super::{kind, lies, look, radius, receiver};
 use crate::drive::keys::{self, Held, Say, Whose};
 use crate::shade::{self, outside, Form};
@@ -20,6 +21,7 @@ use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::Ime::ImmAssociateContext;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[cfg(feature = "probe")]
@@ -58,6 +60,8 @@ struct Glass {
     turn: Cell<i32>,
     caps: Cell<bool>,
     held: RefCell<Held>,
+    /// Something was copied on the phone, and is not here yet.
+    copied: Cell<bool>,
     hands: OnceCell<Sender<Do>>,
     again: OnceCell<Sender<()>>,
 }
@@ -549,6 +553,21 @@ fn key(w: WPARAM, l: LPARAM, up: bool) {
     let (scan, extended) = (((l.0 >> 16) & 0xFF) as u32, l.0 & (1 << 24) != 0);
     let caps = g(|g| g.caps.get());
     let Some(k) = keys::at(scan, extended, w.0 as u16, caps, Whose::Phone) else { return };
+    // With the key that is the command key there.
+    if let (keys::Key::Plain(p), true) = (k, g(|g| g.held.borrow().commands())) {
+        match p {
+            // Copied there: that is newer than what is here, and comes along when the person leaves.
+            0x06 | 0x1B if !up => {
+                hands::same_now();
+                g(|g| g.copied.set(true));
+            }
+            0x19 if !up && hands::newer_here() => {
+                give(Do::Carry(Order::Paste));
+                return;
+            }
+            _ => {}
+        }
+    }
     for s in g(|g| g.held.borrow_mut().next(k, up)) {
         give(Do::Say(s));
     }
@@ -688,7 +707,27 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
                 shade::hide("phone");
                 SetTimer(Some(h), REST, 60, None);
             }
-            WM_KILLFOCUS => free(),
+            WM_KILLFOCUS => {
+                free();
+                if g(|g| g.copied.take()) {
+                    give(Do::Carry(Order::Fetch));
+                }
+            }
+            WM_DROPFILES => {
+                let drop = HDROP(w.0 as _);
+                let many = DragQueryFileW(drop, u32::MAX, None);
+                let all = (0..many.min(200)).map(|n| {
+                    let mut b = vec![0u16; DragQueryFileW(drop, n, None) as usize + 1];
+                    let len = DragQueryFileW(drop, n, Some(&mut b)) as usize;
+                    std::path::PathBuf::from(String::from_utf16_lossy(&b[..len]))
+                });
+                let all: Vec<_> = all.filter(|p| p.is_file()).collect();
+                DragFinish(drop);
+                if !all.is_empty() {
+                    give(Do::Carry(Order::Files(all)));
+                }
+                return zero;
+            }
             WM_CLOSE => {
                 g(|g| g.again.get().map(|a| a.send(())));
                 lose();
@@ -783,6 +822,7 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
             let _ = g.hands.set(hands);
             let _ = g.again.set(again);
         });
+        DragAcceptFiles(me, true);
         let to = me.0 as isize;
         let post = move |m: u32, w: usize| {
             let _ = PostMessageW(Some(HWND(to as _)), m, WPARAM(w), LPARAM(0));
@@ -798,23 +838,40 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
                     }
                 }
                 hands::News::Pace(p) => say(&format!("pace {p:.3}")),
-                hands::News::Learnt(Some(r)) => {
-                    say(&format!("learnt {:.1} {:.1} {:.1}", r.button.0, r.button.1, r.row))
-                }
+                hands::News::Learnt(Some(r)) => say(&format!("learnt {r}")),
                 hands::News::Learnt(None) => say("learnt"),
+                hands::News::Carried(h) => say(&match h {
+                    Heard::Text(_) => "carried text".into(),
+                    Heard::Pasted(_) => "carried picture".into(),
+                    Heard::File(p) => format!("carried file {}", p.file_name().unwrap_or_default().to_string_lossy()),
+                    Heard::Gone => "carried gone".into(),
+                    _ => return,
+                }),
+                hands::News::NotCarried => say("carried nothing"),
+                hands::News::Reached(there) => say(if there { "reached 1" } else { "reached 0" }),
             });
         });
         // Nobody speaks any more: the app is gone, however it went.
         std::thread::spawn(move || {
             for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                if let Some(order) = match line.split_once('\t').map_or(line.as_str(), |l| l.0) {
+                    "fetch" => Some(Order::Fetch),
+                    "paste" => Some(Order::Paste),
+                    "choose" => Some(Order::Choose),
+                    "files" => Some(Order::Files(line.split('\t').skip(1).map(Into::into).collect())),
+                    _ => None,
+                } {
+                    let _ = walks.send(Do::Carry(order));
+                    continue;
+                }
                 if line == "learn" {
                     let _ = walks.send(Do::Learn);
                     continue;
                 }
                 if let Some(r) = line.strip_prefix("reach ") {
-                    let n: Vec<f64> = r.split(' ').filter_map(|n| n.parse().ok()).collect();
-                    if let [x, y, row] = n[..] {
-                        let _ = walks.send(Do::Reach(hands::Reach { button: (x, y), row }));
+                    let way = r.parse();
+                    if let Ok(way) = way {
+                        let _ = walks.send(Do::Reach(way));
                     }
                     continue;
                 }

@@ -667,6 +667,8 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             ("width", _) => widen(&h)?,
             ("out", Some(slot)) => remove(&h, slot)?,
             ("home", Some(_)) => drop(mirror::ask(mirror::Ask::Home)),
+            ("fetch", Some(_)) => drop(mirror::fetch()),
+            ("choose", Some(_)) => drop(mirror::choose()),
             ("apps", Some(_)) => drop(mirror::ask(mirror::Ask::Apps)),
             ("smaller", Some(_)) => crate::iphone::resize(&h, false)?,
             ("larger", Some(_)) => crate::iphone::resize(&h, true)?,

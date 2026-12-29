@@ -32,7 +32,7 @@ struct Prefs {
     #[serde(rename = "speed")]
     pace: f64,
     /// The way to its mirroring, once it was found, and whether the person was asked for that.
-    reach: Option<[f64; 3]>,
+    reach: Option<String>,
     asked: bool,
     /// Whether the drop shows the words, or only the app they are from.
     words: bool,
@@ -129,11 +129,37 @@ fn came(app: &AppHandle, said: mirror::Said) {
         mirror::Said::Model(m) => return keep(app, |p| p.model = m),
         mirror::Said::Pace(n) => return keep(app, |p| p.pace = n),
         mirror::Said::Sized(size) => return keep_size(app, size),
+        mirror::Said::Carried(load) => {
+            use mirror::Load;
+            let (title, text) = match &load {
+                Load::Text => ("아이폰에서 복사한 글을 가져왔습니다", "Ctrl+V로 붙여넣으세요"),
+                Load::Picture => ("아이폰에서 복사한 사진을 가져왔습니다", "Ctrl+V로 붙여넣으세요"),
+                Load::File(name) => ("아이폰에서 파일을 받아 다운로드 폴더에 두었습니다", name.as_str()),
+                Load::Gone => ("아이폰으로 보냈습니다", "아이폰의 파일 앱 › 다운로드에 있습니다"),
+                Load::Nothing => ("옮기지 못했습니다", "아이폰의 잠금을 풀고 다시 하세요"),
+            };
+            return say(app, About::Phone, title, text, 4.0);
+        }
+        mirror::Said::Reached(there) => {
+            if !there {
+                let note = Note {
+                    about: About::Phone,
+                    title: "아이폰에 연결하지 못했습니다".into(),
+                    text: "아이폰의 잠금을 풀고 다시 누르세요".into(),
+                    buttons: vec![("다시", "iphone.open", json!({}))],
+                    hold: Some(12.0),
+                    page: "today",
+                    open: None,
+                };
+                return alarm::say(app, note);
+            }
+        }
         mirror::Said::Learnt(way) => {
-            keep(app, |p| (p.reach, p.asked) = (way.or(p.reach), true));
-            let (title, text) = match way {
-                Some(_) => ("다음부터 저절로 연결합니다", "검색이나 알림에서 아이폰을 열면 됩니다"),
-                None => ("화면 미러링 단추를 찾지 못했습니다", "아이폰에서 직접 눌러 연결할 수 있습니다"),
+            let found = way.is_some();
+            keep(app, |p| (p.reach, p.asked) = (way.or(p.reach.take()), true));
+            let (title, text) = match found {
+                true => ("다음부터 저절로 연결합니다", "검색이나 알림에서 아이폰을 열면 됩니다"),
+                false => ("화면 미러링 단추를 찾지 못했습니다", "아이폰에서 직접 눌러 연결할 수 있습니다"),
             };
             return say(app, About::Phone, title, text, 6.0);
         }
@@ -190,6 +216,10 @@ pub fn resize(app: &AppHandle, larger: bool) -> AppResult<()> {
     }
     Ok(())
 }
+/// What the person does at the phone when this app cannot.
+fn by_hand(app: &AppHandle) {
+    say(app, About::Phone, "아이폰에서 화면 미러링을 누르세요", "제어 센터 › 화면 미러링 › .wildchak", 9.0);
+}
 /// Asked once: finding the way moves the phone by itself for some seconds.
 fn offer(app: &AppHandle) {
     let note = Note {
@@ -218,22 +248,12 @@ fn open(app: &AppHandle) -> AppResult<()> {
         changed(app);
     }
     refresh_screen(app, &a);
-    let by_hand = |app: &AppHandle| {
-        say(app, About::Phone, "아이폰에서 화면 미러링을 누르세요", "제어 센터 › 화면 미러링 › .wildchak", 9.0);
-    };
     let Some(way) = prefs(&a).reach else {
         by_hand(app);
         return Ok(());
     };
     say(app, About::Phone, "아이폰에 연결하는 중", "아이폰의 잠금이 풀려 있어야 합니다", 12.0);
-    mirror::reach(way);
-    let app = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(20));
-        if app.state::<Phone>().state().window.is_none() {
-            by_hand(&app);
-        }
-    });
+    mirror::reach(&way);
     Ok(())
 }
 fn drive_phone(app: &AppHandle) -> AppResult<()> {

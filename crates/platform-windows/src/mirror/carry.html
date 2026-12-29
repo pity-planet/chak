@@ -1,0 +1,21 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>.wildchak</title><style>
+:root{color-scheme:light dark}html,body{margin:0;height:100%;font:600 19px -apple-system,sans-serif;background:#efefee;color:#1b1b1b;-webkit-text-size-adjust:none}
+@media(prefers-color-scheme:dark){html,body{background:#000;color:#f3f3f3}}
+main{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;text-align:center;padding:32px;box-sizing:border-box}
+#t{position:fixed;inset:0;width:100%;height:100%;opacity:.01;border:0;font-size:16px;resize:none}#c{position:fixed;top:0;left:0;opacity:.01;pointer-events:none;-webkit-user-select:text;user-select:text}#c img{max-width:60px}
+label{position:relative;display:block;padding:16px 26px;border-radius:99px;background:#1b1b1b;color:#fff}label input{position:absolute;inset:0;opacity:0}small{font-weight:400;font-size:15px;opacity:.6}
+@media(prefers-color-scheme:dark){label{background:#f3f3f3;color:#1b1b1b}}</style></head><body><div id="c"></div><main id="m"></main><script>
+const what=/*WHAT*/null,here=location.pathname,m=document.getElementById("m"),c=document.getElementById("c");
+const tell=(w,b)=>fetch(here+"/"+w,{method:"POST",body:b}).catch(()=>0);
+const say=(a,b)=>{m.innerHTML="";const x=document.createElement("div");x.textContent=a;m.append(x);if(b){const y=document.createElement("small");y.textContent=b;m.append(y)}};
+const choose=()=>{const l=document.createElement("label"),i=document.createElement("input");l.textContent="사진이나 파일 고르기";i.type="file";i.multiple=true;l.append(i);m.append(l);i.onchange=async()=>{const all=[...i.files];let n=0;for(const f of all){say(`${++n} / ${all.length} 보내는 중`,f.name);const r=await fetch(here+"/file?"+encodeURIComponent(f.name),{method:"POST",body:f}).catch(()=>0);if(!r||!r.ok){say("보내지 못했습니다","PC가 받지 않았습니다");return}}say("PC로 보냈습니다","다운로드 폴더에 있습니다");tell("done")}};
+if(what.kind==="give"){say("화면을 누르면 복사합니다");
+ if(what.picture){const i=new Image;i.src=here+"/picture";i.onload=()=>tell("ready");c.append(i)}else{c.style.whiteSpace="pre-wrap";c.textContent=what.text;tell("ready")}
+ let put=false;document.addEventListener("copy",e=>{if(!what.picture){e.clipboardData.setData("text/plain",what.text);e.preventDefault()}put=true});
+ document.addEventListener("click",()=>{const r=document.createRange(),s=getSelection();r.selectNodeContents(c);s.removeAllRanges();s.addRange(r);const ok=document.execCommand("copy");s.removeAllRanges();if(ok&&put){say("복사했습니다");tell("copied")}})}
+else if(what.kind==="take"){say("복사한 것을 PC로 보냅니다");const t=document.createElement("textarea");t.id="t";t.autocapitalize="off";document.body.append(t);
+ t.addEventListener("focus",()=>tell("focus"));document.addEventListener("paste",async e=>{e.preventDefault();const d=e.clipboardData,f=[...d.files];t.blur();
+ if(f.length){for(const x of f){let b=x,n=x.name||"picture";if(x.type.startsWith("image/")){try{const i=await createImageBitmap(x),k=document.createElement("canvas");k.width=i.width;k.height=i.height;k.getContext("2d").drawImage(i,0,0);const p=await new Promise(r=>k.toBlob(r,"image/png"));if(p){b=p;n=n.replace(/\.[^.]*$/,"")+".png"}}catch{}}await fetch(here+"/pasted?"+encodeURIComponent(n),{method:"POST",body:b}).catch(()=>0)}}else await tell("text",d.getData("text/plain"));say("PC로 보냈습니다")});tell("ready")}
+else if(what.kind==="files"){say(what.names.length===1?what.names[0]:`파일 ${what.names.length}개`,"누르면 받습니다");let n=0;document.addEventListener("click",()=>{if(n<what.names.length)location.href=here+"/get/"+n++});tell("ready")}
+else{say("PC로 보내기");choose();tell("ready")}
+</script></body></html>

@@ -15,6 +15,8 @@ serde.workspace = true
 ol-core.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# Already here through others: a socket that several programs may listen at.
+socket2 = "0.6"
 image = { version = "0.25.10", default-features = false, features = ["png", "bmp"] }
 # The same one `windows` is built on; its macro for our own COM objects asks for it by name.
 windows-core = "0.101.0"

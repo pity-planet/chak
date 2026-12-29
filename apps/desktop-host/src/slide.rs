@@ -588,7 +588,8 @@ fn webview(app: &AppHandle, page: &str) -> AppResult<(WebviewWindow, bool)> {
         .on_navigation(crate::shell::own_page);
     // Only its form is seen, which the page cuts out of it.
     #[cfg(windows)]
-    let builder = builder.always_on_top(true).transparent(true).shadow(false);
+    // Made ahead of time and unseen: it must not take the keyboard from whoever has it.
+    let builder = builder.always_on_top(true).transparent(true).shadow(false).focused(false);
     let w = builder.build().map_err(ui)?;
     #[cfg(not(windows))]
     w.set_background_color(Some(crate::shell::background(app, &w)?)).map_err(ui)?;

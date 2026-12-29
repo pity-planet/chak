@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 use windows::Win32::System::JobObjects::*;
 use windows::Win32::System::Threading::{GetCurrentProcess, CREATE_NO_WINDOW};
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CYSCREEN};
 
 pub const TITLE: &str = "AirPlay Video Stream";
 
@@ -39,7 +40,10 @@ fn tell() -> std::io::Result<()> {
     let Some(home) = std::env::var_os("APPDATA") else { return Ok(()) };
     let dir = PathBuf::from(home).join("leapbtw").join("uxplay-windows");
     std::fs::create_dir_all(&dir)?;
-    let words = format!("-n .wildchak -nh -m {} -vsync no -fps 60 -s 2532x2532@60 -nohold -nofreeze", address());
+    // No more than can be seen: the window it draws in is as high as the screen. More only takes longer over the air.
+    // SAFETY: a plain question.
+    let side = unsafe { GetSystemMetrics(SM_CYSCREEN) }.clamp(900, 2532) / 2 * 2;
+    let words = format!("-n .wildchak -nh -m {} -vsync no -fps 60 -s {side}x{side}@60 -nohold -nofreeze", address());
     let file = dir.join("arguments.txt");
     if std::fs::read_to_string(&file).is_ok_and(|t| t == words) {
         return Ok(());

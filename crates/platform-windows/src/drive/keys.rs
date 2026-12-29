@@ -114,6 +114,10 @@ pub struct Held {
     plain: Vec<u8>,
 }
 impl Held {
+    /// Whether the command key of Apple is held, and nothing else with it.
+    pub fn commands(&self) -> bool {
+        self.with != 0 && self.with & !0x88 == 0
+    }
     fn now(&self) -> Say {
         let mut r = [0; 8];
         r[0] = self.with;

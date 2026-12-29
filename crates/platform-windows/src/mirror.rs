@@ -5,7 +5,9 @@
 //! That window belongs to a helper, this same program started with a word: it is then a window like that of any other app
 //! for everything that handles windows, and whatever happens to the receiver happens there.
 
+mod ask;
 pub mod cable;
+mod carry;
 mod find;
 mod glass;
 mod hands;
@@ -46,9 +48,24 @@ pub enum Said {
     /// How far its pointer goes, for how far that of others does.
     Pace(f64),
     /// The way to its mirroring, for `reach`; nothing where it was not found.
-    Learnt(Option<[f64; 3]>),
+    Learnt(Option<String>),
+    /// Whether the phone came after `reach`.
+    Reached(bool),
+    Carried(Load),
     /// Somebody has pulled at a corner: how large it is now, for how large it is in the hand.
     Sized(f64),
+}
+/// What came from the phone, or went there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Load {
+    Text,
+    Picture,
+    /// Its name; it lies where downloads do.
+    File(String),
+    /// A file has gone over whole.
+    Gone,
+    /// It did not work.
+    Nothing,
 }
 struct Running {
     child: Child,
@@ -111,11 +128,16 @@ pub fn start(device: Option<&str>, model: &str, pace: f64, caps: bool, heard: Ar
                     kind::set(m);
                     Said::Model(m.to_owned())
                 }
-                ["learnt", x, y, row] => match (x.parse(), y.parse(), row.parse()) {
-                    (Ok(x), Ok(y), Ok(row)) => Said::Learnt(Some([x, y, row])),
-                    _ => continue,
-                },
+                ["learnt", x, y, row, at] => Said::Learnt(Some(format!("{x} {y} {row} {at}"))),
                 ["learnt"] => Said::Learnt(None),
+                ["carried", what, ..] => Said::Carried(match what {
+                    "text" => Load::Text,
+                    "picture" => Load::Picture,
+                    "gone" => Load::Gone,
+                    "file" => Load::File(line.splitn(3, ' ').nth(2).unwrap_or_default().to_owned()),
+                    _ => Load::Nothing,
+                }),
+                ["reached", there] => Said::Reached(there == "1"),
                 ["pace", n] => Said::Pace(n.parse().unwrap_or(1.0)),
                 ["sized", n] => Said::Sized(n.parse().unwrap_or(100.0) / 100.0),
                 ["hands", on] => Said::Hands(on == "1"),
@@ -236,8 +258,20 @@ pub fn learn() -> bool {
     say("learn")
 }
 /// Presses that button on a phone that is not seen, by what was learnt.
-pub fn reach([x, y, row]: [f64; 3]) -> bool {
-    say(&format!("reach {x} {y} {row}"))
+pub fn reach(way: &str) -> bool {
+    say(&format!("reach {way}"))
+}
+/// What was copied on the phone comes here. That takes the phone to a page of this app for a moment.
+pub fn fetch() -> bool {
+    say("fetch")
+}
+/// The person chooses on the phone what comes here.
+pub fn choose() -> bool {
+    say("choose")
+}
+pub fn send(files: &[std::path::PathBuf]) -> bool {
+    let all: Vec<_> = files.iter().map(|p| p.to_string_lossy()).filter(|p| !p.contains(['\t', '\n'])).collect();
+    !all.is_empty() && say(&format!("files\t{}", all.join("\t")))
 }
 /// The helper itself, which never becomes an app.
 pub fn serve() -> bool {
