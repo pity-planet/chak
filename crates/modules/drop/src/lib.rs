@@ -3,6 +3,7 @@
 //! this: over an own radio link as between Apple's devices, or over a network both are in, as a Mac can be told to.
 
 mod http;
+pub mod link;
 mod pack;
 
 use http::{read_head, Body, Head};
@@ -24,12 +25,15 @@ fn at<E: std::fmt::Debug>(what: &'static str) -> impl FnOnce(E) -> Fault {
 pub struct Offer {
     pub from: String,
     pub files: Vec<String>,
+    /// Pages come with the question already: there is nothing to follow.
+    pub links: Vec<String>,
 }
 /// Asked once for each offer. Waits for the person, so it may take its time.
 pub type Ask = Arc<dyn Fn(&Offer) -> bool + Send + Sync>;
 pub type Came = Arc<dyn Fn(Result<Vec<PathBuf>, Fault>) + Send + Sync>;
 
-const MODEL: &str = "Windows";
+/// Nothing else than a name of theirs is taken by all of them. It only chooses the picture.
+const MODEL: &str = "MacBookPro18,3";
 fn bytes(d: Dictionary) -> Vec<u8> {
     let mut out = Vec::new();
     let _ = plist::to_writer_binary(&mut out, &Value::Dictionary(d));
@@ -49,11 +53,15 @@ fn who(name: &str) -> Dictionary {
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
-fn server() -> Result<Arc<ServerConfig>, Fault> {
+fn own() -> Result<(CertificateDer<'static>, PrivateKeyDer<'static>), Fault> {
     let own = rcgen::generate_simple_self_signed(vec!["chak.local".to_owned()]).map_err(at("certificate"))?;
     let key = PrivateKeyDer::try_from(own.signing_key.serialize_der()).map_err(at("key"))?;
+    Ok((own.cert.der().clone(), key))
+}
+fn server() -> Result<Arc<ServerConfig>, Fault> {
+    let (cert, key) = own()?;
     let c = ServerConfig::builder_with_provider(provider()).with_safe_default_protocol_versions().map_err(at("tls"))?;
-    let c = c.with_no_client_auth().with_single_cert(vec![own.cert.der().clone()], key).map_err(at("tls"))?;
+    let c = c.with_no_client_auth().with_single_cert(vec![cert], key).map_err(at("tls"))?;
     Ok(Arc::new(c))
 }
 
@@ -110,12 +118,17 @@ fn one(line: &mut Line, h: &Head, name: &str, into: &Path, ask: &Ask, came: &Cam
             let text = |k: &str| asked.get(k).and_then(Value::as_string).unwrap_or_default().to_owned();
             let files = asked.get("Files").and_then(Value::as_array).into_iter().flatten();
             let files = files.filter_map(|f| f.as_dictionary()?.get("FileName")?.as_string().map(pack::plain));
-            let offer = Offer { from: text("SenderComputerName"), files: files.take(500).collect() };
-            *welcome = !offer.files.is_empty() && ask(&offer);
-            if *welcome {
+            let links = asked.get("Items").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_string);
+            let web = |l: &&str| l.starts_with("https://") || l.starts_with("http://");
+            let links = links.filter(web).map(|l| l.chars().filter(|c| !c.is_control()).take(4000).collect());
+            let from = text("SenderComputerName");
+            let offer = Offer { from, files: files.take(500).collect(), links: links.take(20).collect() };
+            let yes = !(offer.files.is_empty() && offer.links.is_empty()) && ask(&offer);
+            *welcome = yes && !offer.files.is_empty();
+            if yes {
                 reply(line, "200 OK", &bytes(who(name)))
             } else {
-                reply(line, "406 Not Acceptable", &[])
+                reply(line, "401 Unauthorized", &[])
             }
         }
         ("POST", "/Upload") if *welcome => {
@@ -212,7 +225,9 @@ impl rustls::client::danger::ServerCertVerifier for Anyone {
 type Out = BufReader<StreamOwned<ClientConnection, TcpStream>>;
 fn call(to: SocketAddr) -> Result<Out, Fault> {
     let c = ClientConfig::builder_with_provider(provider()).with_safe_default_protocol_versions().map_err(at("tls"))?;
-    let c = c.dangerous().with_custom_certificate_verifier(Arc::new(Anyone)).with_no_client_auth();
+    let (cert, key) = own()?;
+    let c = c.dangerous().with_custom_certificate_verifier(Arc::new(Anyone));
+    let c = c.with_client_auth_cert(vec![cert], key).map_err(at("tls"))?;
     let s = TcpStream::connect_timeout(&to, Duration::from_secs(5)).map_err(at("connect"))?;
     // The other person may take a while to answer.
     let _ = s.set_read_timeout(Some(Duration::from_secs(70)));
@@ -239,11 +254,39 @@ fn post(line: &mut Out, to: SocketAddr, path: &str, body: Dictionary) -> Result<
     out.write_all(head.as_bytes()).and_then(|()| out.write_all(&b)).and_then(|()| out.flush()).map_err(at("send"))?;
     answer(line)
 }
-fn hello(to: SocketAddr) -> Result<String, Fault> {
+pub fn hello(to: SocketAddr) -> Result<String, Fault> {
     let (code, b) = post(&mut call(to)?, to, "/Discover", Dictionary::new())?;
     let v = Value::from_reader(std::io::Cursor::new(b)).map_err(at("name"))?;
     let name = v.as_dictionary().and_then(|d| d.get("ReceiverComputerName")).and_then(Value::as_string);
     name.filter(|n| code == 200 && !n.is_empty()).map(str::to_owned).ok_or_else(|| "it has no name for us".into())
+}
+fn size(p: &PathBuf) -> u64 {
+    std::fs::metadata(p).map_or(0, |m| m.len())
+}
+/// What the other side opens it with.
+fn kind(name: &str) -> &'static str {
+    match name.rsplit_once('.').map(|e| e.1.to_ascii_lowercase()).as_deref() {
+        Some("jpg" | "jpeg") => "public.jpeg",
+        Some("png") => "public.png",
+        Some("heic") => "public.heic",
+        Some("gif") => "com.compuserve.gif",
+        Some("mov") => "com.apple.quicktime-movie",
+        Some("mp4") => "public.mpeg-4",
+        Some("m4v") => "com.apple.m4v-video",
+        Some("mp3") => "public.mp3",
+        Some("pdf") => "com.adobe.pdf",
+        Some("txt") => "public.plain-text",
+        Some("zip") => "public.zip-archive",
+        _ => "public.data",
+    }
+}
+/// A name for this turn, by which the files are known to belong to the question.
+fn turn() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let n = || std::hash::RandomState::new().build_hasher().finish();
+    let (a, b) = (n(), n());
+    let (one, two, three) = (a >> 32, a >> 16 & 0xffff, a & 0xfff);
+    format!("{one:08X}-{two:04X}-4{three:03X}-{:04X}-{:012X}", b >> 48 & 0x3fff | 0x8000, b & 0xffff_ffff_ffff)
 }
 /// Gives files to somebody. Says whether they were welcome.
 pub fn send(to: SocketAddr, name: &str, files: &[PathBuf]) -> Result<bool, Fault> {
@@ -251,16 +294,21 @@ pub fn send(to: SocketAddr, name: &str, files: &[PathBuf]) -> Result<bool, Fault
         let n = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
         Value::from(Dictionary::from_iter([
             ("FileBomPath", Value::from(format!("./{n}"))),
+            ("FileType", Value::from(kind(&n))),
             ("FileName", Value::from(n)),
-            ("FileType", Value::from("public.data")),
             ("FileIsDirectory", Value::from(false)),
-            ("ConvertMediaFormats", Value::from(false)),
+            ("ShouldConvertMediaFormats", Value::from(false)),
+            ("FileSize", Value::from(size(p))),
         ]))
     };
+    let turn = turn();
     let offer = Dictionary::from_iter([
         ("SenderComputerName", Value::from(name)),
         ("SenderModelName", Value::from(MODEL)),
         ("SenderID", Value::from("5a5a5a5a5a5a")),
+        ("TransferID", Value::from(Dictionary::from_iter([("id", Value::from(turn.clone()))]))),
+        ("TransferType", Value::from(Dictionary::from_iter([("files", Value::from(Dictionary::new()))]))),
+        ("Items", Value::from(Vec::<Value>::new())),
         ("BundleID", Value::from("com.apple.finder")),
         ("ConvertMediaFormats", Value::from(false)),
         ("Files", Value::from(files.iter().map(one).collect::<Vec<_>>())),
@@ -272,7 +320,9 @@ pub fn send(to: SocketAddr, name: &str, files: &[PathBuf]) -> Result<bool, Fault
         n => return Err(format!("asked: {n}")),
     }
     let head = format!(
-        "POST /Upload HTTP/1.1\r\nHost: {to}\r\nContent-Type: application/x-cpio\r\nTransfer-Encoding: chunked\r\n\r\n"
+        "POST /Upload HTTP/1.1\r\nHost: {to}\r\nContent-Type: application/x-dvzip\r\nTransferID: {turn}\r\n\
+         TotalBytes: {}\r\nTransfer-Encoding: chunked\r\n\r\n",
+        files.iter().map(size).sum::<u64>()
     );
     line.get_mut().write_all(head.as_bytes()).map_err(at("send"))?;
     let out = pack::pack(http::Chunks(line.get_mut()), files)?;
@@ -306,7 +356,7 @@ mod tests {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let to = l.local_addr().unwrap();
         let (tell, heard) = channel();
-        let ask: Ask = Arc::new(|o| o.from == "friend" && o.files == ["사진 1.jpg", "b.txt"]);
+        let ask: Ask = Arc::new(|o: &Offer| o.from == "friend" && o.files == ["사진 1.jpg", "b.txt"]);
         serve(l, "my computer", &into, ask, Arc::new(move |r| drop(tell.send(r)))).unwrap();
         assert_eq!(hello(to).unwrap(), "my computer");
         assert_eq!(send(to, "stranger", &files), Ok(false));

@@ -59,7 +59,8 @@ fn ask(app: &AppHandle, o: &Offer) -> bool {
     let who = if o.from.is_empty() { "누군가" } else { &o.from };
     let act = |yes: bool| json!({ "yes": yes });
     let buttons = vec![("받기", "airdrop.answer", act(true)), ("거절", "airdrop.answer", act(false))];
-    say(app, format!("{who}의 에어드롭"), named(&o.files), buttons, 40.0);
+    let what = if o.files.is_empty() { named(&o.links) } else { named(&o.files) };
+    say(app, format!("{who}의 에어드롭"), what, buttons, 40.0);
     let yes = from.recv_timeout(Duration::from_secs(42)).unwrap_or(false);
     held(&ANSWER).take();
     yes

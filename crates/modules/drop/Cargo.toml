@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 flate2 = "1"
 plist = "1"
+socket2 = { version = "0.6", features = ["all"] }
 mdns-sd = { version = "0.19", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # A certificate of its own, made anew each time: AirDrop asks for one, and for none in particular.

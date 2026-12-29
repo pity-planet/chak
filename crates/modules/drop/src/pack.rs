@@ -1,7 +1,7 @@
 //! Several files as one stream: the old form of `cpio`, pressed with gzip.
 use crate::{at, Fault};
-use flate2::{read::GzDecoder, write::GzEncoder, Compression};
-use std::io::{BufReader, BufWriter, Read, Write};
+use flate2::{read::GzDecoder, read::ZlibDecoder, write::ZlibEncoder, Compression};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 const END: &str = "TRAILER!!!";
@@ -35,12 +35,91 @@ fn number(b: &[u8], base: u32) -> Result<u64, Fault> {
     let s = std::str::from_utf8(b).map_err(at("packed"))?;
     u64::from_str_radix(s.trim(), base).map_err(at("packed"))
 }
+/// The stream as Apple's devices of today press it: blocks, each with its length before it. The highest bit of that says
+/// that the block is as it was, otherwise it is pressed by itself.
+struct Blocks<R: BufRead> {
+    from: R,
+    now: Vec<u8>,
+    at: usize,
+}
+/// Larger than any block that was ever seen.
+const BLOCK: usize = 64 << 20;
+impl<R: BufRead> Read for Blocks<R> {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        while self.at == self.now.len() {
+            if self.from.fill_buf()?.is_empty() {
+                return Ok(0);
+            }
+            let mut long = [0u8; 4];
+            self.from.read_exact(&mut long)?;
+            let (plain, long) = (long[0] & 0x80 != 0, (u32::from_be_bytes(long) & 0x7fff_ffff) as usize);
+            if long > BLOCK {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            (self.now, self.at) = (Vec::new(), 0);
+            let mut part = (&mut self.from).take(long as u64);
+            if plain {
+                part.read_to_end(&mut self.now)?;
+            } else {
+                ZlibDecoder::new(&mut part).take(BLOCK as u64 + 1).read_to_end(&mut self.now)?;
+                std::io::copy(&mut part, &mut std::io::sink())?;
+            }
+            if part.limit() > 0 || self.now.len() > BLOCK {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+        }
+        let n = b.len().min(self.now.len() - self.at);
+        b[..n].copy_from_slice(&self.now[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+/// The same the other way.
+struct Press<W: Write> {
+    to: W,
+    held: Vec<u8>,
+}
+impl<W: Write> Press<W> {
+    fn out(&mut self) -> std::io::Result<()> {
+        if self.held.is_empty() {
+            return Ok(());
+        }
+        let mut z = ZlibEncoder::new(Vec::new(), Compression::fast());
+        z.write_all(&self.held)?;
+        let small = z.finish()?;
+        let (mark, block) = if small.len() < self.held.len() { (0, &small) } else { (0x8000_0000, &self.held) };
+        self.to.write_all(&(u32::try_from(block.len()).unwrap_or(0) | mark).to_be_bytes())?;
+        self.to.write_all(block)?;
+        self.held.clear();
+        Ok(())
+    }
+}
+impl<W: Write> Write for Press<W> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        let n = b.len().min((16 << 10) - self.held.len());
+        self.held.extend_from_slice(&b[..n]);
+        if self.held.len() == 16 << 10 {
+            self.out()?;
+        }
+        Ok(n)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.to.flush()
+    }
+}
 /// Takes the files out. Half a file is none: each gets its name only once it is whole.
 pub fn unpack(packed: impl Read, into: &Path) -> Result<Vec<PathBuf>, Fault> {
     std::fs::create_dir_all(into).map_err(at("folder"))?;
     let mut packed = BufReader::with_capacity(1 << 16, packed);
-    let pressed = std::io::BufRead::fill_buf(&mut packed).map_err(at("packed"))?.starts_with(&[0x1f, 0x8b]);
-    let mut r: Box<dyn Read> = if pressed { Box::new(GzDecoder::new(packed)) } else { Box::new(packed) };
+    let begin = packed.fill_buf().map_err(at("packed"))?;
+    let (pressed, bare) = (begin.starts_with(&[0x1f, 0x8b]), begin.starts_with(b"0707"));
+    let mut r: Box<dyn Read> = if pressed {
+        Box::new(GzDecoder::new(packed))
+    } else if bare {
+        Box::new(packed)
+    } else {
+        Box::new(Blocks { from: packed, now: Vec::new(), at: 0 })
+    };
     let mut all = Vec::new();
     loop {
         let mut kind = [0u8; 6];
@@ -71,7 +150,8 @@ pub fn unpack(packed: impl Read, into: &Path) -> Result<Vec<PathBuf>, Fault> {
         let name = String::from_utf8_lossy(&name).trim_end_matches('\0').to_owned();
         if name == END {
             // The rest belongs to it: the line is used again afterwards.
-            std::io::copy(&mut r, &mut std::io::sink()).map_err(at("packed"))?;
+            // An iPhone does not always say that it is over, so a line that falls silent now is no fault.
+            let _ = std::io::copy(&mut r, &mut std::io::sink());
             return Ok(all);
         }
         if mode & 0o170_000 != 0o100_000 {
@@ -107,7 +187,9 @@ fn head(out: &mut impl Write, name: &str, n: usize, mode: u32, long: u64) -> std
     write!(out, "{:011o}{:06o}{long:011o}{name}\0", 0, name.len() + 1)
 }
 pub fn pack<W: Write>(out: W, files: &[PathBuf]) -> Result<W, Fault> {
-    let mut out = GzEncoder::new(BufWriter::with_capacity(1 << 16, out), Compression::fast());
+    let mut out = Press { to: BufWriter::with_capacity(1 << 16, out), held: Vec::with_capacity(16 << 10) };
+    // First the folder they lie in, as an iPhone does it.
+    head(&mut out, ".", files.len() + 1, 0o040_755, 0).map_err(at("send"))?;
     for (n, p) in files.iter().enumerate() {
         let mut f = std::fs::File::open(p).map_err(at("file"))?;
         let long = f.metadata().map_err(at("file"))?.len();
@@ -119,7 +201,8 @@ pub fn pack<W: Write>(out: W, files: &[PathBuf]) -> Result<W, Fault> {
         }
     }
     head(&mut out, END, files.len(), 0, 0).map_err(at("send"))?;
-    out.finish().map_err(at("send"))?.into_inner().map_err(|e| format!("send: {:?}", e.error().kind()))
+    out.out().map_err(at("send"))?;
+    out.to.into_inner().map_err(|e| format!("send: {:?}", e.error().kind()))
 }
 
 #[cfg(test)]
