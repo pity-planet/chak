@@ -134,12 +134,17 @@ impl Walk<'_> {
     fn flick(&mut self) {
         let (w, h) = self.way.screen;
         self.go((w * 0.5, h), 0);
-        std::thread::sleep(Duration::from_millis(120));
+        // Against the very edge, wherever it is taken to be: a little higher the way belongs to the app.
+        for _ in 0..3 {
+            self.hid.mouse(0, 0, 60, 0);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        std::thread::sleep(Duration::from_millis(100));
         self.hid.mouse(1, 0, 0, 0);
-        std::thread::sleep(Duration::from_millis(40));
-        for n in 0..14 {
+        std::thread::sleep(Duration::from_millis(30));
+        for n in 0..12 {
             // Faster and faster, one report for every time the two speak.
-            self.hid.mouse(1, 0, -(8 + n * 2), 0);
+            self.hid.mouse(1, 0, -(14 + n * 2), 0);
             std::thread::sleep(Duration::from_millis(15));
         }
         self.hid.mouse(0, 0, -40, 0);
@@ -274,29 +279,38 @@ impl Walk<'_> {
     /// To the home screen and into its search. Says whether that came.
     fn search(&mut self, video: isize) -> bool {
         self.before = self.still(video);
-        self.home(1);
-        // At home nothing moves by it any more. Among the open apps it leads there.
-        for _ in 0..3 {
-            let Some(old) = self.still(video) else { return false };
+        for n in 0..3 {
             self.flick();
-            std::thread::sleep(Duration::from_millis(700));
-            if self.still(video).is_some_and(|now| self.other(&old, &now) < 0.1) {
-                break;
+            std::thread::sleep(Duration::from_millis(450));
+            let Some(old) = self.still(video) else { return false };
+            // Down over the middle: that is the way into it on every phone.
+            self.drag((0.5, 0.36), (0.5, 0.62), 10);
+            for _ in 0..9 {
+                std::thread::sleep(Duration::from_millis(90));
+                if Self::see(video).is_some_and(|now| self.other(&old, &now) > 0.3) {
+                    self.still(video);
+                    return true;
+                }
             }
+            note(&format!("the search did not come, {n}"));
         }
-        // Down over the middle: that is the way into it on every phone.
-        self.turns(video, 0.3, |me| me.drag((0.5, 0.36), (0.5, 0.62), 12))
+        false
     }
     /// Digits and their signs, which are the same keys in every language.
     fn digits(&self, text: &str) {
         for c in text.chars() {
-            match c {
-                '0' => self.stroke(0, 0x27),
-                '1'..='9' => self.stroke(0, 0x1E + (c as u8 - b'1')),
-                '.' => self.stroke(0, 0x37),
-                '/' => self.stroke(0, 0x38),
-                _ => self.stroke(2, 0x33),
-            }
+            let (with, key) = match c {
+                '0' => (0, 0x27),
+                '1'..='9' => (0, 0x1E + (c as u8 - b'1')),
+                '.' => (0, 0x37),
+                '/' => (0, 0x38),
+                _ => (2, 0x33),
+            };
+            // Where one writes the phone hears every key, however short.
+            self.hid.say(&Say::Keys([with, 0, key, 0, 0, 0, 0, 0]));
+            std::thread::sleep(Duration::from_millis(20));
+            self.hid.say(&Say::Keys([0; 8]));
+            std::thread::sleep(Duration::from_millis(14));
         }
     }
     /// Opens a page of this computer on the phone: the browser by the search every phone has, and then its address. What
@@ -315,7 +329,7 @@ impl Walk<'_> {
         // nobody, in digits: letters may come out as those of another language, and what is put together of them then
         // swallows the keys that follow.
         self.digits("0.0.0.0");
-        std::thread::sleep(Duration::from_millis(1100));
+        std::thread::sleep(Duration::from_millis(700));
         if !self.turns(video, 0.3, |me| me.stroke(0, 0x28)) {
             note("the browser did not open");
             return false;

@@ -62,7 +62,13 @@ impl Page {
         let s = std::net::UdpSocket::bind("0.0.0.0:0")?;
         s.connect((only, 9))?;
         let at = SocketAddr::new(s.local_addr()?.ip(), port);
-        let inner = Arc::new(Inner { what, path: format!("/{}", number()), only, into, over: AtomicBool::new(false) });
+        let inner = Arc::new(Inner {
+            what,
+            path: format!("/{}", number() % 9_000_000 + 1_000_000),
+            only,
+            into,
+            over: AtomicBool::new(false),
+        });
         let (to, heard) = channel();
         let me = inner.clone();
         std::thread::spawn(move || {
@@ -91,7 +97,7 @@ impl Drop for Page {
             TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], self.at.port())), Duration::from_millis(200));
     }
 }
-/// Ten digits nobody can guess: the system gives every hasher keys of its own by chance.
+/// Digits nobody can guess: the system gives every hasher keys of its own by chance.
 fn number() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     std::hash::RandomState::new().build_hasher().finish() % 9_000_000_000 + 1_000_000_000
