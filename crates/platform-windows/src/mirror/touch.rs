@@ -2,15 +2,16 @@
 //! glass: two fingers on the trackpad are one there that goes along with them, and leaves when they leave, so that the phone
 //! itself goes on as it does after a hand. Two that part or come together are two there.
 
-use super::carry::Heard;
+use super::carry::{Heard, Page, What};
 use super::hands::{self, Do, News, Order};
 use super::screen::Screen;
 use crate::drive::keys::Say;
 use ol_core::vault::SecretVault;
 use ol_near::live::{live, Copied, Finger, Give, Got};
 use ol_near::pair::Keys;
+use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -24,6 +25,8 @@ const PARTED: f64 = 3.0;
 /// A tap of the trackpad is over at once; for the phone it lasts at least so long. The other button is a finger that rests.
 const TAP: Duration = Duration::from_millis(45);
 const REST: Duration = Duration::from_millis(620);
+/// So long a finger rests before it has taken something up.
+const HOLDS: Duration = Duration::from_millis(480);
 const BEAT: Duration = Duration::from_millis(8);
 /// For one notch of a wheel, which comes as two.
 const NOTCH: f64 = 48.0;
@@ -46,6 +49,15 @@ pub fn image() -> PathBuf {
 
 static LINE: Mutex<Option<UnboundedSender<Give>>> = Mutex::new(None);
 static WANTED: AtomicBool = AtomicBool::new(false);
+/// Where the phone is, and the window with its pictures.
+static AT: Mutex<Option<IpAddr>> = Mutex::new(None);
+static VIDEO: AtomicIsize = AtomicIsize::new(0);
+static PULLED: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// What came out of the phone last, once.
+pub fn pulled() -> Option<PathBuf> {
+    PULLED.lock().unwrap_or_else(PoisonError::into_inner).take()
+}
+const BROWSER: &str = "com.apple.mobilesafari";
 fn give(g: Give) -> bool {
     let line = LINE.lock().unwrap_or_else(PoisonError::into_inner);
     line.as_ref().is_some_and(|l| l.send(g).is_ok())
@@ -72,7 +84,8 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
             let (began, mut screen, mut seen) = (Instant::now(), None::<Screen>, false);
             let end = live(&keys, &image(), from, |got| {
                 match got {
-                    Got::Open(model) => {
+                    Got::Open(model, at) => {
+                        *AT.lock().unwrap_or_else(PoisonError::into_inner) = Some(at);
                         eprintln!("phone: open after {} ms", began.elapsed().as_millis());
                         tell(News::Model(model));
                         tell(News::There(true));
@@ -86,6 +99,7 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
                             Ok(n) if n > 0 && !seen => {
                                 seen = true;
                                 eprintln!("phone: seen after {} ms", began.elapsed().as_millis());
+                                VIDEO.store(s.handle().0 as isize, SeqCst);
                                 shown(Some(s.handle().0 as isize));
                             }
                             Ok(_) => {}
@@ -93,6 +107,7 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
                         }
                         s.breathe();
                     }
+                    Got::Copied(c) => arrived(c),
                     Got::Quiet => {
                         if let Some(s) = screen.as_ref() {
                             s.breathe();
@@ -253,7 +268,7 @@ fn stroke(with: u8, key: u8) {
     give(Give::Keys([0; 8]));
 }
 /// What comes from the window becomes what the phone feels.
-pub fn run(from: &Receiver<Do>, tell: impl Fn(News)) {
+pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, here: impl Fn()) {
     let mut hand = Hand::new(|all| {
         give(Give::Touch(all));
     });
@@ -263,6 +278,8 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News)) {
     // What the wheel still has to go.
     let (mut wheel, mut rested) = (0.0f64, 0u8);
     let mut held = 0u16;
+    // Whether the finger has rested where it landed, as it does to take something up.
+    let (mut landed, mut lifted) = ((0.0, 0.0), false);
     loop {
         let wait = match until {
             _ if wheel != 0.0 || rested > 0 => BEAT,
@@ -302,7 +319,19 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News)) {
                     hand.lift();
                     hand.put(&[(0, hand.within(pointer))]);
                     since = Instant::now();
+                    (landed, lifted) = (pointer, false);
                 } else if b != 0 {
+                    lifted = lifted || far(landed, pointer) > 9.0 && since.elapsed() > HOLDS;
+                    let (w, h) = hand.size;
+                    let out = !(-14.0..=w + 14.0).contains(&x) || !(-14.0..=h + 14.0).contains(&y);
+                    if lifted && far(landed, pointer) > 9.0 && out && b & 1 != 0 {
+                        let at = hand.within(pointer);
+                        hand.on.clear();
+                        pull((at.0 / w, at.1 / h), &tell, &here);
+                        while from.try_recv().is_ok() {}
+                        (buttons, lifted) = (0, false);
+                        continue;
+                    }
                     hand.put(&[(0, hand.within(pointer))]);
                 } else if buttons != 0 {
                     let least = if buttons & 2 != 0 { REST } else { TAP };
@@ -342,22 +371,49 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News)) {
                     button(0x0223, false);
                 }
             }
-            Some(Do::Carry(order)) => carry(order, &tell),
+            Some(Do::Carry(order)) => carry(order, hand.size, &tell),
             Some(_) => {}
         }
     }
 }
-fn carry(order: Order, tell: &impl Fn(News)) {
+/// Something was copied on the phone: it is copied here as well.
+fn arrived(c: Copied) {
+    let heard = match c {
+        Copied::Text(t) => Heard::Text(t),
+        Copied::Thing(kind, b) => {
+            if kind == "public.png" && crate::clipboard::set_picture(&b).is_some() {
+                hands::same_now();
+                return;
+            }
+            // Anything else as a file, which every app here can take.
+            let folder = std::env::temp_dir().join("chak-phone");
+            let end = ol_near::live::ending(&kind).unwrap_or("bin");
+            let at = folder.join(format!("아이폰 {}.{end}", hands::stamp()));
+            if std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&at, &b)).is_err() {
+                return;
+            }
+            let _ = crate::clipboard::set_files(std::slice::from_ref(&at));
+            hands::same_now();
+            return;
+        }
+    };
+    hands::put_here(&heard);
+}
+fn put(what: Copied) -> bool {
+    let (done, is) = channel();
+    give(Give::Put(what, done)) && is.recv_timeout(Duration::from_secs(20)) == Ok(true)
+}
+fn carry(order: Order, size: Spot, tell: &(impl Fn(News) + Clone + Send + 'static)) {
     match order {
         Order::Paste => {
             let what = match hands::copied_here() {
-                Some(super::carry::What::Give(t)) => Some(Copied::Text(t)),
-                Some(super::carry::What::Picture(p)) => Some(Copied::Picture(p)),
+                Some(What::Give(t)) => Some(Copied::Text(t)),
+                Some(What::Picture(p)) => Some(Copied::Thing("public.png".into(), p)),
+                Some(What::Files(f)) => return carry(Order::Files(f), size, tell),
                 _ => None,
             };
             if let Some(what) = what {
-                let (done, is) = channel();
-                if !give(Give::Put(what, done)) || is.recv_timeout(Duration::from_secs(5)) != Ok(true) {
+                if !put(what) {
                     return tell(News::NotCarried);
                 }
                 hands::same_now();
@@ -367,28 +423,135 @@ fn carry(order: Order, tell: &impl Fn(News)) {
         Order::Fetch => {
             let (to, from) = channel();
             give(Give::Take(to));
-            let heard = match from.recv_timeout(Duration::from_secs(8)) {
-                Ok(Some(Copied::Text(t))) if !t.is_empty() => Heard::Text(t),
-                Ok(Some(Copied::Picture(p))) => {
-                    let at = hands::downloads().join(format!("아이폰 사진 {}.png", hands::stamp()));
-                    // Into the clipboard as a picture; as a file only where that does not work.
-                    if crate::clipboard::set_picture(&p).is_some() {
-                        hands::same_now();
-                        return tell(News::Carried(Heard::Pasted(at)));
-                    }
-                    if std::fs::write(&at, &p).is_err() {
-                        return;
-                    }
-                    Heard::Pasted(at)
-                }
-                // Nothing new there.
-                _ => return,
-            };
-            hands::put_here(&heard);
-            tell(News::Carried(heard));
+            if let Ok(Some(c)) = from.recv_timeout(Duration::from_secs(8)) {
+                arrived(c);
+            }
         }
-        Order::Files(_) | Order::Choose => tell(News::NotCarried),
+        Order::Files(all) => {
+            // One picture goes to where the person is writing. Everything else goes to the files of the phone.
+            let one = all.first().filter(|_| all.len() == 1).and_then(|p| {
+                let end = p.extension()?.to_string_lossy().to_lowercase();
+                let kind = match end.as_str() {
+                    "png" => "public.png",
+                    "jpg" | "jpeg" => "public.jpeg",
+                    "gif" => "com.compuserve.gif",
+                    "heic" => "public.heic",
+                    _ => return None,
+                };
+                let small = std::fs::metadata(p).is_ok_and(|m| m.len() < 24 << 20);
+                Some(Copied::Thing(kind.into(), std::fs::read(p).ok().filter(|_| small)?))
+            });
+            if let Some(one) = one {
+                if put(one) {
+                    stroke(8, 0x19);
+                    return tell(News::Carried(Heard::Copied));
+                }
+            }
+            if !files(all, size, tell) {
+                tell(News::NotCarried);
+            }
+        }
+        Order::Choose => {
+            if let Some(page) = page(What::Choose) {
+                // The person goes on there. What comes is told as it comes.
+                let tell = tell.clone();
+                std::thread::spawn(move || {
+                    while let Ok(h) = page.heard.recv_timeout(Duration::from_secs(900)) {
+                        if h == Heard::Done {
+                            break;
+                        }
+                        tell(News::Carried(h));
+                    }
+                });
+            } else {
+                tell(News::NotCarried);
+            }
+        }
     }
+}
+/// A page of ours in the browser of the phone, once it is there.
+fn page(what: What) -> Option<Page> {
+    let at = (*AT.lock().unwrap_or_else(PoisonError::into_inner))?;
+    let page = Page::new(what, at, hands::downloads()).map_err(|e| eprintln!("phone: page: {:?}", e.kind())).ok()?;
+    let began = Instant::now();
+    give(Give::Open(BROWSER.into(), Some(format!("http://{}", page.address()))));
+    let there = page.heard.recv_timeout(Duration::from_secs(9)) == Ok(Heard::Ready);
+    hands::note(&format!("the page opened: {there} after {} ms", began.elapsed().as_millis()));
+    there.then_some(page)
+}
+fn touch(all: &[(f64, f64, bool)]) {
+    let one = |(i, f): (usize, &(f64, f64, bool))| Finger { id: i as u8, x: f.0, y: f.1, down: f.2 };
+    give(Give::Touch(all.iter().enumerate().map(one).collect()));
+}
+fn tap(x: f64, y: f64) {
+    touch(&[(x, y, true)]);
+    std::thread::sleep(TAP);
+    touch(&[(x, y, false)]);
+}
+/// Closes our page and goes to what the person had before it.
+fn back() {
+    stroke(8, 0x1A);
+    std::thread::sleep(Duration::from_millis(250));
+    for i in 0..=10 {
+        touch(&[(0.2 + 0.06 * f64::from(i), 0.995, true)]);
+        std::thread::sleep(Duration::from_millis(9));
+    }
+    touch(&[(0.8, 0.995, false)]);
+}
+/// Files go over with their names, to where the phone keeps what it has loaded.
+fn files(all: Vec<PathBuf>, size: Spot, tell: &(impl Fn(News) + Clone + Send + 'static)) -> bool {
+    let many = all.len();
+    let Some(page) = page(What::Files(all)) else { return false };
+    std::thread::sleep(Duration::from_millis(150));
+    for n in 0..many {
+        tap(0.5, 0.42);
+        // The phone asks for each whether it is to come. Where that is not found the person answers.
+        let Some((x, y)) = hands::yes(VIDEO.load(SeqCst), size) else { break };
+        tap(x / size.0, y / size.1);
+        std::thread::sleep(Duration::from_millis(if n + 1 < many { 900 } else { 300 }));
+    }
+    let tell = tell.clone();
+    let gone = move |time| (0..many).take_while(|_| page.heard.recv_timeout(time) == Ok(Heard::Gone)).count() == many;
+    // Small ones are there at once. The phone gets the others while the person goes on.
+    std::thread::spawn(move || {
+        tell(if gone(Duration::from_secs(1800)) { News::Carried(Heard::Gone) } else { News::NotCarried });
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    back();
+    true
+}
+/// A finger holds something and has left the glass: it lets it go over a page of ours, which sends it here.
+fn pull(from: Spot, tell: &impl Fn(News), here: &impl Fn()) {
+    let Some(page) = page(What::Drop) else {
+        touch(&[(from.0, from.1, false)]);
+        return tell(News::NotCarried);
+    };
+    std::thread::sleep(Duration::from_millis(350));
+    for i in 1..=12 {
+        let k = f64::from(i) / 12.0;
+        touch(&[(from.0 + (0.5 - from.0) * k, from.1 + (0.5 - from.1) * k, true)]);
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    std::thread::sleep(Duration::from_millis(250));
+    touch(&[(0.5, 0.5, false)]);
+    let mut time = Duration::from_secs(6);
+    while let Ok(h) = page.heard.recv_timeout(time) {
+        time = Duration::from_secs(600);
+        match h {
+            Heard::Done => break,
+            Heard::File(p) => {
+                *PULLED.lock().unwrap_or_else(PoisonError::into_inner) = Some(p.clone());
+                here();
+                tell(News::Carried(Heard::File(p)));
+            }
+            Heard::Text(t) => {
+                hands::put_here(&Heard::Text(t.clone()));
+                tell(News::Carried(Heard::Text(t)));
+            }
+            _ => {}
+        }
+    }
+    back();
 }
 
 #[cfg(test)]

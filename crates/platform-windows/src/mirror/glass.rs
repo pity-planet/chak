@@ -42,6 +42,8 @@ const OVER: u32 = WM_APP + 4;
 const FORMED: u32 = WM_APP + 5;
 /// The window with the pictures of a phone that is spoken to directly, or its end.
 const TAKEN: u32 = WM_APP + 6;
+/// What was pulled out of the phone is here, and the hand may still hold it.
+const PULLED: u32 = WM_APP + 7;
 const LOOK: usize = 1;
 const SETTLE: usize = 2;
 const REST: usize = 3;
@@ -825,6 +827,17 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
                 }
                 return zero;
             }
+            PULLED => {
+                let path = touch::pulled();
+                if let Some(p) = path.filter(|_| GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0) {
+                    let _ = ReleaseCapture();
+                    if let Err(e) = crate::dock::pull_file(h.0 as isize, &p) {
+                        eprintln!("phone: pull: {}", e.message);
+                    }
+                    free();
+                }
+                return zero;
+            }
             TAKEN => {
                 match w.0 {
                     0 => lose(),
@@ -930,6 +943,7 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
                 Heard::Pasted(_) => "carried picture".into(),
                 Heard::File(p) => format!("carried file {}", p.file_name().unwrap_or_default().to_string_lossy()),
                 Heard::Gone => "carried gone".into(),
+                Heard::Copied => "carried copied".into(),
                 _ => return,
             }),
             hands::News::NotCarried => say("carried nothing"),
@@ -937,11 +951,12 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
         };
         if near {
             crate::swipe::listen(me);
+            let _ = windows::Win32::System::Ole::OleInitialize(None);
             let side = GetSystemMetrics(SM_CYSCREEN).clamp(900, 2532) as u32;
             std::thread::spawn(move || {
                 touch::pictures(&asked, side, |h| post(TAKEN, h.unwrap_or(0) as usize), tell);
             });
-            std::thread::spawn(move || touch::run(&does, tell));
+            std::thread::spawn(move || touch::run(&does, tell, move || post(PULLED, 0)));
         } else {
             std::thread::spawn(move || receiver::keep(&asked, |id| post(BEGAN, id as usize)));
             std::thread::spawn(move || hands::run(&does, device.as_deref(), pace, tell));

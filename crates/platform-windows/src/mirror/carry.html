@@ -17,5 +17,7 @@ else if(what.kind==="take"){say("복사한 것을 PC로 보냅니다");const t=d
  t.addEventListener("focus",()=>tell("focus"));document.addEventListener("paste",async e=>{e.preventDefault();const d=e.clipboardData,f=[...d.files];t.blur();
  if(f.length){for(const x of f){let b=x,n=x.name||"picture";if(x.type.startsWith("image/")){try{const i=await createImageBitmap(x),k=document.createElement("canvas");k.width=i.width;k.height=i.height;k.getContext("2d").drawImage(i,0,0);const p=await new Promise(r=>k.toBlob(r,"image/png"));if(p){b=p;n=n.replace(/\.[^.]*$/,"")+".png"}}catch{}}await fetch(here+"/pasted?"+encodeURIComponent(n),{method:"POST",body:b}).catch(()=>0)}}else await tell("text",d.getData("text/plain"));say("PC로 보냈습니다")});tell("ready")}
 else if(what.kind==="files"){say(what.names.length===1?what.names[0]:`파일 ${what.names.length}개`,"누르면 받습니다");let n=0;document.addEventListener("click",()=>{if(n<what.names.length)location.href=here+"/get/"+n++});tell("ready")}
+else if(what.kind==="drop"){say("PC로 가져옵니다");addEventListener("dragenter",e=>e.preventDefault());addEventListener("dragover",e=>e.preventDefault());
+ addEventListener("drop",async e=>{e.preventDefault();const f=[...e.dataTransfer.files],x=e.dataTransfer.getData("text/uri-list")||e.dataTransfer.getData("text/plain");let n=0;for(const b of f){say(`${++n} / ${f.length}`,b.name);await fetch(here+"/file?"+encodeURIComponent(b.name),{method:"POST",body:b}).catch(()=>0)}if(!f.length&&x)await tell("text",x);tell("done")});tell("ready")}
 else{say("PC로 보내기");choose();tell("ready")}
 </script></body></html>

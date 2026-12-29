@@ -72,6 +72,8 @@ pub enum Load {
     File(String),
     /// A file has gone over whole.
     Gone,
+    /// A picture from here is what was copied there now.
+    Copied,
     /// It did not work.
     Nothing,
 }
@@ -143,6 +145,7 @@ pub fn start(device: Option<&str>, model: &str, pace: f64, caps: bool, heard: Ar
                     "text" => Load::Text,
                     "picture" => Load::Picture,
                     "gone" => Load::Gone,
+                    "copied" => Load::Copied,
                     "file" => Load::File(line.splitn(3, ' ').nth(2).unwrap_or_default().to_owned()),
                     _ => Load::Nothing,
                 }),

@@ -197,6 +197,7 @@ fn came(app: &AppHandle, said: mirror::Said) {
                 Load::Text => ("아이폰에서 복사한 글을 가져왔습니다", "Ctrl+V로 붙여넣으세요"),
                 Load::Picture => ("아이폰에서 복사한 사진을 가져왔습니다", "Ctrl+V로 붙여넣으세요"),
                 Load::File(name) => ("아이폰에서 파일을 받아 다운로드 폴더에 두었습니다", name.as_str()),
+                Load::Copied => ("아이폰에 사진을 붙였습니다", "안 보이면 붙일 곳을 누르고 Ctrl+V"),
                 Load::Gone => ("아이폰으로 보냈습니다", "아이폰의 파일 앱 › 다운로드에 있습니다"),
                 Load::Nothing => ("옮기지 못했습니다", "아이폰의 잠금을 풀고 다시 하세요"),
             };
@@ -317,13 +318,17 @@ fn direct() -> AppResult<Value> {
 /// As it was when the app ended.
 pub fn begin_direct(app: &AppHandle) {
     let a = app.state::<Arc<App>>().inner().clone();
-    if prefs(&a).direct && !a.demo {
-        std::thread::spawn(|| {
+    if a.demo {
+        return;
+    }
+    std::thread::spawn(move || loop {
+        if prefs(&a).direct && !a.is_paused() && ol_platform_windows::direct::now().is_ok_and(|d| !d.on) {
             if let Err(e) = ol_platform_windows::direct::set(true) {
                 eprintln!("direct: {}", e.message);
             }
-        });
-    }
+        }
+        std::thread::sleep(std::time::Duration::from_secs(10));
+    });
 }
 /// Asked once: finding the way moves the phone by itself for some seconds.
 fn offer(app: &AppHandle) {

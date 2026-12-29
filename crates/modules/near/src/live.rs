@@ -6,11 +6,16 @@ use crate::pair::Keys;
 use idevice::services::core_device::hid::{
     ButtonState, IndigoHidClient, KeyboardUsage, MainKeyboardService, TouchscreenContact, UniversalHidServiceClient,
 };
-use idevice::services::core_device::{DataInclusionPolicy, PasteboardServiceClient, GENERAL_PASTEBOARD, UTI_PNG};
+use idevice::services::core_device::{
+    CoreDeviceServiceClient, DataInclusionPolicy, PasteboardPayload, PasteboardServiceClient, PasteboardSnapshot,
+    GENERAL_PASTEBOARD, UTI_PNG,
+};
 use idevice::ReadWrite;
+use std::net::IpAddr;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::Sender;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
 type Stream = Box<dyn ReadWrite>;
@@ -36,20 +41,24 @@ pub enum Give {
     Put(Copied, Sender<bool>),
     /// What was copied there since this app has looked last.
     Take(Sender<Option<Copied>>),
+    /// Brings an app of the phone, by its identifier, with an address to go to.
+    Open(String, Option<String>),
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Copied {
     Text(String),
-    /// As PNG, or as the phone has it.
-    Picture(Vec<u8>),
+    /// Bytes, and what they are in the words of Apple.
+    Thing(String, Vec<u8>),
 }
 pub enum Got<'a> {
-    /// It can be used; which one it is, as Apple counts them.
-    Open(String),
+    /// It can be used; which one it is, as Apple counts them, and where.
+    Open(String, IpAddr),
     /// Whole, as HEVC with its marks.
     Picture(&'a [u8]),
     /// Nothing has changed for a moment.
     Quiet,
+    /// Somebody has copied this on the phone.
+    Copied(Copied),
 }
 
 /// Until the phone goes away or `got` says that it is enough.
@@ -69,17 +78,24 @@ pub fn live(
         let (board, boards) = unbounded_channel();
         let (hid, pad) = (way.service().await?, way.service().await?);
         let copy: PasteboardServiceClient<Stream> = way.service().await?;
-        let works = [tokio::spawn(hands(hid, pad, touches)), tokio::spawn(copies(copy, boards))];
+        let apps: AppServiceClient<Stream> = way.service().await?;
+        let (open, opens) = unbounded_channel();
+        let (found, news) = std::sync::mpsc::channel();
+        let works = [tokio::spawn(hands(hid, pad, touches)), tokio::spawn(copies(copy, boards, found))];
+        let beside = tokio::spawn(launch(apps, opens));
         let sort = tokio::spawn(async move {
             while let Some(g) = from.recv().await {
-                let to: &UnboundedSender<Give> =
-                    if matches!(g, Give::Put(..) | Give::Take(_)) { &board } else { &touch };
+                let to: &UnboundedSender<Give> = match g {
+                    Give::Put(..) | Give::Take(_) => &board,
+                    Give::Open(..) => &open,
+                    _ => &touch,
+                };
                 if to.send(g).is_err() {
                     break;
                 }
             }
         });
-        if !got(Got::Open(way.model())) {
+        if !got(Got::Open(way.model(), to.ip())) {
             return Ok(());
         }
         let end = loop {
@@ -91,11 +107,17 @@ pub fn live(
                 }
                 Err(e) => break Err(e),
             }
+            if let Ok(Some(c)) = news.try_recv() {
+                if !got(Got::Copied(c)) {
+                    break Ok(());
+                }
+            }
             if works[0].is_finished() {
                 break Err("the hands are gone".into());
             }
         };
         sort.abort();
+        beside.abort();
         // The keyboard is taken away again, so that the phone shows its own.
         let [hands, copies] = works;
         copies.abort();
@@ -121,6 +143,7 @@ async fn hands(
 ) {
     let mut keyboard: Option<MainKeyboardService> = None;
     while let Some(g) = from.recv().await {
+        GIVEN.store(clock(), Relaxed);
         let r = match g {
             Give::Touch(all) => {
                 let all: Vec<_> = all
@@ -144,7 +167,7 @@ async fn hands(
                 let state = if down { ButtonState::Down } else { ButtonState::Up };
                 pad.send_button(page.into(), code.into(), state).await.map_err(|e| format!("button: {e:?}"))
             }
-            Give::Put(..) | Give::Take(_) => Ok(()),
+            Give::Put(..) | Give::Take(_) | Give::Open(..) => Ok(()),
         };
         if let Err(e) = r {
             eprintln!("near: {e}");
@@ -155,19 +178,116 @@ async fn hands(
         let _ = hid.remove_main_keyboard(&mut k).await;
     }
 }
-async fn copies(mut board: PasteboardServiceClient<Stream>, mut from: UnboundedReceiver<Give>) {
+async fn launch(mut apps: AppServiceClient<Stream>, mut from: UnboundedReceiver<Give>) {
+    while let Some(Give::Open(app, address)) = from.recv().await {
+        if let Err(e) = apps.launch_at(&app, address.as_deref()).await {
+            eprintln!("near: open: {e}");
+        }
+    }
+}
+/// The service for apps, which can also be told where an app is to go.
+struct AppServiceClient<R: ReadWrite>(CoreDeviceServiceClient<R>);
+impl idevice::RsdService for AppServiceClient<Stream> {
+    fn rsd_service_name() -> std::borrow::Cow<'static, str> {
+        "com.apple.coredevice.appservice".into()
+    }
+    async fn from_stream(stream: Stream) -> Result<Self, idevice::IdeviceError> {
+        Ok(Self(CoreDeviceServiceClient::new(stream).await?))
+    }
+}
+impl AppServiceClient<Stream> {
+    async fn launch_at(&mut self, app: &str, address: Option<&str>) -> Result<(), Fault> {
+        let mut nothing = Vec::new();
+        plist::to_writer_xml(&mut nothing, &plist::Dictionary::new()).map_err(|e| format!("{e:?}"))?;
+        let mut how = plist::Dictionary::new();
+        how.insert("arguments".into(), plist::Value::Array(Vec::new()));
+        how.insert("environmentVariables".into(), plist::Dictionary::new().into());
+        how.insert("standardIOUsesPseudoterminals".into(), true.into());
+        how.insert("startStopped".into(), false.into());
+        how.insert("terminateExisting".into(), false.into());
+        how.insert("user".into(), plist::Dictionary::from_iter([("active", plist::Value::from(true))]).into());
+        how.insert("platformSpecificOptions".into(), plist::Value::Data(nothing));
+        if let Some(a) = address {
+            how.insert("payloadURL".into(), plist::Dictionary::from_iter([("relative", plist::Value::from(a))]).into());
+        }
+        let id = plist::Dictionary::from_iter([("_0", plist::Value::from(app))]);
+        let which = plist::Dictionary::from_iter([("bundleIdentifier", plist::Value::from(id))]);
+        let all = plist::Dictionary::from_iter([
+            ("applicationSpecifier", plist::Value::from(which)),
+            ("options", how.into()),
+            ("standardIOIdentifiers", plist::Dictionary::new().into()),
+        ]);
+        let done = self.0.invoke_with_plist("com.apple.coredevice.feature.launchapplication", all);
+        let done = tokio::time::timeout(Duration::from_secs(8), done).await.map_err(|_| "no answer".to_owned())?;
+        done.map(|_| ()).map_err(|e| format!("{e:?}"))
+    }
+}
+/// What there is besides a text: the largest of what it was copied as, for all of those are the same thing.
+fn thing(s: &PasteboardSnapshot) -> Option<Copied> {
+    let all = s.items.iter().flat_map(|i| &i.data).filter_map(|e| match &e.payload {
+        PasteboardPayload::Inline(b) if ending(&e.uti).is_some() && !b.is_empty() => Some((e.uti.clone(), b.clone())),
+        _ => None,
+    });
+    all.max_by_key(|(u, b)| (u == UTI_PNG, b.len())).map(|(u, b)| Copied::Thing(u, b))
+}
+/// How the name of a file of that kind ends.
+pub fn ending(uti: &str) -> Option<&'static str> {
+    const ALL: [(&str, &str); 22] = [
+        ("public.png", "png"),
+        ("public.jpeg", "jpg"),
+        ("public.heic", "heic"),
+        ("public.heif", "heif"),
+        ("public.tiff", "tiff"),
+        ("com.compuserve.gif", "gif"),
+        ("org.webmproject.webp", "webp"),
+        ("com.adobe.pdf", "pdf"),
+        ("public.mpeg-4", "mp4"),
+        ("com.apple.quicktime-movie", "mov"),
+        ("public.mp3", "mp3"),
+        ("com.apple.m4a-audio", "m4a"),
+        ("com.microsoft.waveform-audio", "wav"),
+        ("public.zip-archive", "zip"),
+        ("com.pkware.zip-archive", "zip"),
+        ("org.openxmlformats.wordprocessingml.document", "docx"),
+        ("org.openxmlformats.spreadsheetml.sheet", "xlsx"),
+        ("org.openxmlformats.presentationml.presentation", "pptx"),
+        ("com.microsoft.word.doc", "doc"),
+        ("com.microsoft.excel.xls", "xls"),
+        ("com.microsoft.powerpoint.ppt", "ppt"),
+        ("public.comma-separated-values-text", "csv"),
+    ];
+    ALL.iter().find(|(u, _)| *u == uti).map(|(_, e)| *e)
+}
+/// When a finger or a key was given last, in milliseconds since this began.
+static GIVEN: AtomicU64 = AtomicU64::new(0);
+fn clock() -> u64 {
+    static BEGAN: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+    BEGAN.elapsed().as_millis() as u64
+}
+async fn copies(
+    mut board: PasteboardServiceClient<Stream>,
+    mut from: UnboundedReceiver<Give>,
+    found: Sender<Option<Copied>>,
+) {
     async fn count(b: &mut PasteboardServiceClient<Stream>) -> Option<i64> {
         let look = b.get_with_policy(GENERAL_PASTEBOARD, DataInclusionPolicy::AllPromised);
         tokio::time::timeout(Duration::from_secs(4), look).await.ok()?.ok()?.change_count
     }
     // What was copied before this began stays there.
     let mut known = count(&mut board).await;
-    while let Some(g) = from.recv().await {
+    loop {
+        // The phone does not say when something is copied there. While somebody uses it, it is asked now and then.
+        let g = match tokio::time::timeout(Duration::from_millis(500), from.recv()).await {
+            Ok(Some(g)) => g,
+            Ok(None) => return,
+            Err(_) if clock().saturating_sub(GIVEN.load(Relaxed)) < 6000 => Give::Take(found.clone()),
+            Err(_) => continue,
+        };
         match g {
             Give::Put(what, done) => {
                 let r = match &what {
                     Copied::Text(t) => board.set_text(t, GENERAL_PASTEBOARD).await,
-                    Copied::Picture(p) => board.set_image(p, UTI_PNG, GENERAL_PASTEBOARD).await,
+                    Copied::Thing(kind, b) => board.set_image(b, kind, GENERAL_PASTEBOARD).await,
                 };
                 if let Err(e) = &r {
                     eprintln!("near: copy: {e:?}");
@@ -182,9 +302,12 @@ async fn copies(mut board: PasteboardServiceClient<Stream>, mut from: UnboundedR
                     continue;
                 }
                 let all = board.get_with_policy(GENERAL_PASTEBOARD, DataInclusionPolicy::AllResolved).await;
-                let what = all
-                    .ok()
-                    .and_then(|s| s.text().map(Copied::Text).or_else(|| s.image().map(|(_, b)| Copied::Picture(b))));
+                let what = all.ok().and_then(|s| {
+                    // Only the kinds, never what it is.
+                    let kinds: Vec<_> = s.items.iter().flat_map(|i| &i.types).collect();
+                    eprintln!("near: copied there: {} things, {kinds:?}", s.items.len());
+                    thing(&s).or_else(|| s.text().filter(|t| !t.is_empty()).map(Copied::Text))
+                });
                 known = now;
                 let _ = to.send(what);
             }

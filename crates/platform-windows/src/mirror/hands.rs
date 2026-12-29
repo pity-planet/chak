@@ -411,22 +411,7 @@ impl Walk<'_> {
     }
     /// The word that takes a file, in the question the browser of the phone asks: it stands alone in the last line.
     fn yes(&self, video: isize) -> Option<(f64, f64)> {
-        const YES: [&str; 8] =
-            ["다운로드", "Download", "ダウンロード", "下载", "下載", "Laden", "Télécharger", "Descargar"];
-        let (w, h) = self.way.screen;
-        for _ in 0..12 {
-            std::thread::sleep(Duration::from_millis(200));
-            let Some(l) = super::look(windows::Win32::Foundation::HWND(video as _)) else { continue };
-            let r = super::glass::part(f64::from(l.wide), f64::from(l.tall), w / h);
-            let k = f64::from(r.right - r.left) / w;
-            let all = crate::media::words(&l.px, l.wide, l.tall).unwrap_or_default();
-            let all = all.into_iter().filter(|t| YES.contains(&t.0.trim()));
-            if let Some(t) = all.max_by(|a, b| a.2.total_cmp(&b.2)) {
-                return Some(((t.1 - f64::from(r.left)) / k, (t.2 - f64::from(r.top)) / k));
-            }
-        }
-        note("the question for the file was not found");
-        None
+        yes(video, self.way.screen)
     }
     /// What the browser had before comes back, and then the app that was there before it.
     fn back(&mut self, video: isize) {
@@ -485,7 +470,7 @@ impl Walk<'_> {
                 let gone = (0..all.len()).take_while(|_| next(1500) == Ok(Heard::Gone)).count();
                 (gone == all.len()).then_some(Heard::Gone)
             }
-            What::Choose => None,
+            What::Choose | What::Drop => None,
         };
         Some((page, got))
     }
@@ -582,12 +567,30 @@ pub fn downloads() -> std::path::PathBuf {
     }
     std::env::temp_dir()
 }
+pub fn yes(video: isize, screen: (f64, f64)) -> Option<(f64, f64)> {
+    const YES: [&str; 8] =
+        ["다운로드", "Download", "ダウンロード", "下载", "下載", "Laden", "Télécharger", "Descargar"];
+    let (w, h) = screen;
+    for _ in 0..12 {
+        std::thread::sleep(Duration::from_millis(200));
+        let Some(l) = super::look(windows::Win32::Foundation::HWND(video as _)) else { continue };
+        let r = super::glass::part(f64::from(l.wide), f64::from(l.tall), w / h);
+        let k = f64::from(r.right - r.left) / w;
+        let all = crate::media::words(&l.px, l.wide, l.tall).unwrap_or_default();
+        let all = all.into_iter().filter(|t| YES.contains(&t.0.trim()));
+        if let Some(t) = all.max_by(|a, b| a.2.total_cmp(&b.2)) {
+            return Some(((t.1 - f64::from(r.left)) / k, (t.2 - f64::from(r.top)) / k));
+        }
+    }
+    note("the question for the file was not found");
+    None
+}
 /// So long nothing comes from the trackpad once the fingers are off it.
 const LIFT: Duration = Duration::from_millis(70);
 /// Long enough in the corner that nothing of what follows is lost, from wherever it came.
 const SETTLE: Duration = Duration::from_millis(320);
 /// How far something got, for whoever looks for what went wrong. Never what was typed, copied or seen.
-fn note(what: &str) {
+pub fn note(what: &str) {
     static BEGAN: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
     eprintln!("phone {:.2}: {what}", BEGAN.elapsed().as_secs_f64());
 }

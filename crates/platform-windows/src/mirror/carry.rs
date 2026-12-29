@@ -26,6 +26,8 @@ pub enum What {
     Files(Vec<PathBuf>),
     /// The person chooses on the phone what comes here.
     Choose,
+    /// A finger holds something and lets it go over the page.
+    Drop,
 }
 #[derive(Debug, PartialEq)]
 pub enum Heard {
@@ -146,7 +148,7 @@ fn answer(me: &Inner, c: TcpStream, to: &Sender<Heard>) {
                 ok(Some(Heard::Text(String::from_utf8_lossy(&b).into_owned())));
             }
         }
-        ("POST", "/file" | "/pasted") if long <= FILE && matches!(me.what, What::Take | What::Choose) => {
+        ("POST", "/file" | "/pasted") if long <= FILE && matches!(me.what, What::Take | What::Choose | What::Drop) => {
             match take(&mut r, long, &me.into, &plain(name)) {
                 Ok(p) => ok(Some(if rest == "/file" { Heard::File(p) } else { Heard::Pasted(p) })),
                 Err(_) => reply(&out, "500 Error", "text/plain", &[], 0),
@@ -278,6 +280,7 @@ fn words(w: &What) -> String {
         What::Picture(_) => "{kind:\"give\",picture:true}".into(),
         What::Take => "{kind:\"take\"}".into(),
         What::Choose => "{kind:\"choose\"}".into(),
+        What::Drop => "{kind:\"drop\"}".into(),
         What::Files(all) => {
             let n: Vec<_> = all.iter().map(|p| s(&p.file_name().unwrap_or_default().to_string_lossy())).collect();
             format!("{{kind:\"files\",names:[{}]}}", n.join(","))
