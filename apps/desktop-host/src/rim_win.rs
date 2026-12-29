@@ -22,7 +22,10 @@ const END: f64 = 31.0;
 const HANDLE: f64 = 150.0;
 /// The handle at rest: half its height and how far it reaches. And how far it does with its buttons.
 const REST: (f64, f64) = (26.0, 16.0);
-const OPEN: f64 = 124.0;
+const OPEN: f64 = 148.0;
+/// How far a handle that opens may go over, and how long one that closes is still to be seen.
+const OVER: f64 = 34.0;
+const SHUTS: Duration = Duration::from_millis(520);
 /// The drop says itself when it covers the place. A page that sleeps must not keep the window away for good.
 const COVERS: Duration = Duration::from_millis(1100);
 /// Until the way through it is clear, and until it is back in the edge.
@@ -70,7 +73,7 @@ impl Up {
         let corner = self.radius();
         // As high as its buttons need, but never beyond the form.
         let most = w.h / k / 2.0 - 14.0;
-        let (half, reach) = open.map_or(REST, |half| (half.clamp(REST.0, most.max(REST.0)), OPEN));
+        let (half, reach) = open.map_or(REST, |half| ((half + OVER).clamp(REST.0, most.max(REST.0)), OPEN));
         let (half, reach) = ((half + 14.0) * k, reach * k);
         let handle = if self.edge == Edge::Right { from - reach } else { c.x + c.w + rim };
         let mut all = vec![
@@ -253,8 +256,24 @@ pub fn register(r: &mut Router, handle_: &AppHandle) {
             half: Option<f64>,
         }
         let Args { on, half } = parse_args(args)?;
-        if let (Some(up), Some(w)) = (*held(&UP), handle(&h)) {
-            overlay::cut(w, &up.spots(on.then_some(half.unwrap_or(110.0))));
+        static LATEST: AtomicU64 = AtomicU64::new(0);
+        let turn = LATEST.fetch_add(1, Ordering::SeqCst) + 1;
+        let cut = move |h: &AppHandle| {
+            if let (Some(up), Some(w)) = (*held(&UP), handle(h)) {
+                overlay::cut(w, &up.spots(on.then_some(half.unwrap_or(110.0))));
+            }
+        };
+        if on {
+            cut(&h);
+        } else {
+            // What is cut off is not drawn either, so it waits until the handle is back.
+            let h = h.clone();
+            std::thread::spawn(move || {
+                sleep(SHUTS);
+                if LATEST.load(Ordering::SeqCst) == turn {
+                    cut(&h);
+                }
+            });
         }
         Ok(Value::Null)
     });

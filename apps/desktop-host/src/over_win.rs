@@ -65,6 +65,7 @@ impl Over {
                 "shown": s.shown && s.current == Some(i.slot),
             })).collect::<Vec<_>>(),
             // One that can be brought although it is not here now.
+            "adding": held_until().is_some_and(|t| t > Instant::now()),
             "phone": !self.app.demo && !s.items.iter().any(|i| mirror::is(&i.window)) && mirror::near(),
         })
     }
@@ -318,7 +319,13 @@ fn mind(app: &AppHandle, slot: u32, home: Rect) {
         }
     });
 }
+/// Until when an app that is chosen from the list belongs here, since the list was opened for that.
+fn held_until() -> MutexGuard<'static, Option<Instant>> {
+    static UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+    UNTIL.lock().unwrap_or_else(PoisonError::into_inner)
+}
 fn attach(app: &AppHandle, w: &WindowInfo) -> AppResult<()> {
+    held_until().take();
     let o = of(app);
     if w.fullscreen {
         o.app.platform.set_full_screen(&w.id, false)?;
@@ -675,7 +682,10 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             ("in", _) => push_out(&h)?,
             ("next", _) => next(&h)?,
             // The apps, each with its button that puts it here.
-            ("add", _) => slide::show(&h, Some("dock"), true)?,
+            ("add", _) => {
+                *held_until() = Some(Instant::now() + Duration::from_secs(60));
+                slide::show(&h, Some("dock"), true)?;
+            }
             ("phone", _) => crate::iphone::bring(&h)?,
             ("width", _) => widen(&h)?,
             ("out", Some(slot)) => remove(&h, slot)?,

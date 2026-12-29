@@ -17,6 +17,7 @@ ol-agent = { path = "crates/modules/agent" }
 ol-operator = { path = "crates/modules/operator" }
 ol-recall = { path = "crates/modules/recall" }
 ol-near = { path = "crates/modules/near" }
+ol-drop = { path = "crates/modules/drop" }
 ol-remote = { path = "crates/modules/remote" }
 ol-atlas = { path = "crates/modules/atlas" }
 ol-bureau = { path = "crates/modules/bureau" }

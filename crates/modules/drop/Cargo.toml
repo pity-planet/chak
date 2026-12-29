@@ -1,0 +1,18 @@
+[package]
+name = "ol-drop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+flate2 = "1"
+plist = "1"
+mdns-sd = { version = "0.19", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# A certificate of its own, made anew each time: AirDrop asks for one, and for none in particular.
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+
+[lints]
+workspace = true

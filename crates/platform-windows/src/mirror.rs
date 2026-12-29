@@ -29,6 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const HELPER: &str = "--phone-window";
 /// In place of a device: the phone that is spoken to directly.
 pub const NEAR: &str = "near";
+pub use hands::downloads;
 pub use touch::{image, keep, keys};
 /// Whether there is a phone that has agreed to that.
 pub fn near() -> bool {

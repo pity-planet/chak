@@ -11,6 +11,9 @@
   let pad = $state.raw<PadState | null>(null);
   let direct = $state.raw<DirectState | null>(null);
   let near = $state.raw<NearState | null>(null);
+  let drop = $state.raw<{ on: boolean } | null>(null);
+  let round = $state.raw<{ name: string; at: string }[] | null>(null), looks = $state(false);
+  const seek = () => act(async () => { looks = true; try { round = await call("airdrop.look", {}); } finally { looks = false; } });
   /** All that are paired; asked for once, since it takes a moment. */
   let all = $state<AppleDevice[]>([]);
   onMount(() => {
@@ -20,6 +23,7 @@
     const look = () => { if (!document.hidden) void call("iphone.direct", {}).then((v) => (direct = v), () => {}); };
     look();
     const every = setInterval(look, 3000);
+    void call("airdrop.get", {}).then((v) => (drop = v), () => {});
     void call("pad.get", {}).then((v) => (pad = v), () => {});
     void call("iphone.devices", {}).then((l) => (all = l), () => {});
     const stop = subscribe(({ type, payload }) => { if (type === "iphone.changed") s = payload as Iphone; else if (type === "pad.changed") pad = payload as PadState; else if (type === "near.changed") near = payload as NearState; }, load);
@@ -70,6 +74,13 @@
     {#if near?.paired}<div class="row"><span class="grow">파일과 복사<span class="note">파일을 아이폰 화면에 놓으면 아이폰으로 갑니다. 아이폰에서 꾹 누른 것을 창 밖으로 끌면 PC로 옵니다. 복사한 것은 양쪽에서 바로 붙여넣을 수 있습니다</span></span></div>
     {:else}<div class="row"><span class="grow">아이폰에서 할 일<span class="note">마우스를 쓰려면 설정 › 손쉬운 사용 › 터치 › AssistiveTouch를 켜세요. 키보드는 바로 됩니다</span></span></div>{/if}
   </div>
+  {#if drop}
+    <h2>에어드롭 (시험 중)</h2>
+    <div class="group">
+      <div class="row"><span class="grow">같은 Wi-Fi의 맥과 주고받기<span class="note" id="why-drop">맥의 터미널에서 defaults write com.apple.NetworkBrowser BrowseAllInterfaces 1 을 한 번 실행하고 다시 로그인하면 서로 보입니다. 아이폰과 아이패드에는 아직 보이지 않습니다</span></span><Switch checked={drop.on} label="같은 Wi-Fi의 맥과 주고받기" describedby="why-drop" onchange={(on) => act(async () => { drop = await call("airdrop.set", { on }); })} /></div>
+      <div class="row"><span class="grow">가까운 기기{#if round && !round.length}<span class="note">지금은 없습니다</span>{/if}</span>{#each round ?? [] as p (p.at)}<button class="btn" type="button" onclick={() => act(async () => { const r = await call("airdrop.send", { at: p.at }); return r.sent ? "보냈습니다" : undefined; })}>{p.name}</button>{/each}<button class="btn" type="button" disabled={looks} onclick={seek}>{looks ? "찾는 중" : "찾기"}</button></div>
+    </div>
+  {/if}
   <h2>아이패드와 맥</h2>
   <div class="group">
     <div class="row"><span class="grow">이 PC를 다른 기기에서 쓰기<span class="note" id="why-pad">{!pad?.on ? "아이패드나 맥의 Safari에서 이 PC를 보고 조작합니다. 설치할 것이 없고, 같은 Wi-Fi에 있어야 합니다" : pad.seen ? "아이패드에서는 두 손가락으로 넘기고, 두 손가락으로 톡 치면 오른쪽 단추입니다. 맥에서는 마우스와 키보드가 그대로 됩니다" : "아이패드는 카메라로 QR 코드를 비추고, 맥은 주소를 Safari에 넣으세요"}</span></span>

@@ -214,7 +214,8 @@
   });
   const leave = async () => { if (!prefs.pinned) await call("slide.hide", {}); };
   const openWindow = (w: WindowInfo) => act(async () => { await call("window.activate", { id: w.id }); await leave(); });
-  const openApp = (a: AppInfo) => act(async () => { const r = await call("apps.launch", { id: a.id }); if (!r?.asked) await leave(); });
+  /** Where the list was opened to put an app into Slide Over, that is where it goes. */
+  const openApp = (a: AppInfo) => act(async () => { if ((await call("over.list", {}).catch(() => null))?.adding) { await call("over.open_app", { id: a.id }); return; } const r = await call("apps.launch", { id: a.id }); if (!r?.asked) await leave(); });
   /** Another place or another window for a slot: the old one is let go first, which puts its window back. */
   const again = (s: Slot, to: { edge?: Slot["edge"]; fold?: Slot["fold"]; id?: string | null }) => slotAct(async () => {
     await call("window.release_slot", { slot: s.id });

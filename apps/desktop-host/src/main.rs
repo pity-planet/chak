@@ -4,6 +4,9 @@ mod agenda;
 mod ai;
 #[cfg(windows)]
 mod air;
+#[cfg(windows)]
+#[path = "airdrop_win.rs"]
+mod airdrop;
 mod alarm;
 mod ambient_commands;
 mod app;

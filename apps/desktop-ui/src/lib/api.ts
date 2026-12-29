@@ -336,6 +336,8 @@ export interface OverState {
   items: { slot: number; appId: string; appName: string; shown: boolean }[];
   /** Windows only: a phone that is not among them can be brought. */
   phone?: boolean;
+  /** The list of apps was opened to put one here. */
+  adding?: boolean;
 }
 export interface LedgerRow {
   at: string;
@@ -827,6 +829,10 @@ interface Commands {
   "iphone.learn": [Record<string, never>, null];
   "near.get": [Record<string, never>, NearState];
   "near.pair": [Record<string, never>, NearState];
+  "airdrop.get": [Record<string, never>, { on: boolean }];
+  "airdrop.set": [{ on: boolean }, { on: boolean }];
+  "airdrop.look": [Record<string, never>, { name: string; at: string }[]];
+  "airdrop.send": [{ at: string }, { sent: boolean | null }];
   "iphone.direct": [Record<string, never>, DirectState];
   "iphone.set_direct": [{ on: boolean }, DirectState];
   "pad.get": [Record<string, never>, PadState];
