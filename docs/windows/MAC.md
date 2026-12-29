@@ -2,6 +2,7 @@
 
 윈도우에서 바뀐 것 가운데 맥에 필요한 것만 모았습니다. 이 문서만 읽어도 시작할 수 있습니다. 자세한 내용은 [REPORT.md](REPORT.md)에 있습니다.
 
+- 공용 `Palette.svelte`의 검색창 상단에 윈도우 전용 에어드롭 스위치를 추가했습니다.
 - 윈도우에서 에어드롭 검색에 켜기와 끄기를 함께 표시하고 ‘항상 켜 두기’와 연속 수신 복구를 추가했습니다. 맥에서는 시스템 AirDrop을 씁니다. 맥 빌드와 검색창은 아직 확인하지 않았습니다.
 - 공용 `Palette.svelte`, `settings/Iphone.svelte`, `lib/api.ts`, `lib/deeds.ts`에 Windows 에어드롭 대기와 Wi-Fi 복원 명령을 추가했다. 맥 검색창에서는 호출하지 않는다.
 - 가지: `windows` (Pull Request 1). 맥에서 확인하기 전에는 `main`에 합치지 않습니다.

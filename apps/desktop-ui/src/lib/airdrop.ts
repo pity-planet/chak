@@ -1,6 +1,15 @@
 import type { AirDrop } from "./api";
 import { score } from "./search";
 
+export function airSwitch(state: AirDrop["air"] | undefined, pending: boolean | null) {
+  const progress = pending ?? (state === "starting" ? true : state === "ending" ? false : null);
+  return {
+    checked: progress ?? (state === "on"),
+    busy: progress !== null,
+    message: progress === null ? "" : progress ? "에어드롭 켜는 중…" : "에어드롭 끄는 중…",
+  };
+}
+
 export function airActions(air: Pick<AirDrop, "ready" | "air"> | null) {
   return [true, false].map((on) => {
     const same = air?.ready && (on ? air.air === "on" : air.air === "standby" || air.air === "off");

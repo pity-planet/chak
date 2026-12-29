@@ -142,7 +142,7 @@ fn view(a: &App) -> Value {
     let air = held(&AIR);
     let around = air.iter().flat_map(|a| &a.around).map(|(n, at)| json!({ "name": n, "at": at.to_string() }));
     json!({
-        "on": is_on(a), "always": AUTO.load(Ordering::SeqCst), "ready": ready || air.is_some(), "can": ready || air.is_some() || helper::parts().is_some(),
+        "on": is_on(a), "always": AUTO.load(Ordering::SeqCst), "ready": ready || air.is_some(), "old": helper::is_old(), "can": ready || air.is_some() || helper::parts().is_some(),
         "air": air.as_ref().map_or("off", |a| a.now), "net": air.as_ref().is_some_and(|a| matches!(a.now, "on" | "standby")), "left": null, "around": around.collect::<Vec<_>>(),
     })
 }

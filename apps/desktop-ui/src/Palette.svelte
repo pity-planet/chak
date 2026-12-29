@@ -3,7 +3,8 @@
   import { call, CommandError, subscribe, type AirDrop, type AppInfo, type Found, type Iphone, type Link, type Preset, type SelectionContext, type SharePeer, type WindowInfo } from "./lib/api";
   import AppIcon from "./lib/AppIcon.svelte";
   import { picOf, way, when } from "./lib/places";
-  import { airActions, airScore } from "./lib/airdrop";
+  import Switch from "./lib/Switch.svelte";
+  import { airActions, airScore, airSwitch } from "./lib/airdrop";
   import { score } from "./lib/search";
   import Ground from "./look/Ground.svelte";
   import { placeOf } from "./look/light.svelte";
@@ -47,6 +48,29 @@
   type Look = "list" | "ring" | "grid" | "files" | "phone";
   /** The iPhone beside this computer. Windows only; the Mac has all of this in the system. */
   let air = $state.raw<AirDrop | null>(null);
+  let pendingAir = $state<boolean | null>(null);
+  const toggle = $derived(airSwitch(air?.air, pendingAir));
+
+  async function toggleAir(on: boolean) {
+    input?.focus();
+    if (toggle.busy) return;
+    pendingAir = on;
+    notice = "";
+    try {
+      const state = air ??= await call("airdrop.get", {});
+      if (!state.ready) {
+        notice = "아이폰 설정에서 에어드롭을 먼저 준비하세요.";
+        await call("surface.show", { page: "iphone" });
+      } else if (state.air !== "starting" && state.air !== "ending") {
+        air = await call("airdrop.air", { on });
+      }
+    } catch (e) {
+      notice = e instanceof CommandError || e instanceof Error ? e.message : "에어드롭을 전환하지 못했습니다.";
+    } finally {
+      pendingAir = null;
+    }
+  }
+
   let phone = $state.raw<Iphone | null>(null);
   const LOOKS = $derived<[Look, string, Pic][]>([["list", "목록", "list"], ["ring", "원형", "ring"], ["grid", "모든 앱", "grid"], ["files", "파일", "notes"], ...(phone ? [["phone", "아이폰", "phone"] as [Look, string, Pic]] : [])]);
   const KEPT: readonly string[] = ["list", "ring", "grid", "files", "phone"];
@@ -73,7 +97,10 @@
       quiet(call("links.list", {}), []),
     ]);
     if (!MAC) {
-      void call("airdrop.get", {}).then((v) => (air = v), () => {});
+      const previous = air;
+      void call("airdrop.get", {}).then((v) => {
+        if (air === previous && pendingAir === null) air = v;
+      }, () => {});
       phone = await call("iphone.get", {}).catch(() => null);
     }
     if (!phone && look === "phone") look = "list";
@@ -294,9 +321,15 @@
 <Ground hue="sky" x={spot.x} y={spot.y} rx={0.72} ry={0.7} rest={0.42} root={["top"]} />
 <!-- The field keeps the keyboard, whatever is pressed. -->
 <div class="palette" role="presentation" onmousedown={(e) => { if (e.target !== input) e.preventDefault(); }}>
-  <div class="head"><input bind:this={input} bind:value={query} onkeydown={onKey} type="text" placeholder={look === "files" ? "파일 이름" : look === "phone" ? "아이폰 알림 검색" : "검색"} spellcheck="false" autocomplete="off"
+  <div class={["head", { windows: !MAC }]}><input bind:this={input} bind:value={query} onkeydown={onKey} type="text" placeholder={look === "files" ? "파일 이름" : look === "phone" ? "아이폰 알림 검색" : "검색"} spellcheck="false" autocomplete="off"
     role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={active.length ? `${round.length ? "orb" : "opt"}-${at}` : undefined} aria-label="검색" />
     <div class="seg" role="radiogroup" aria-label="보기 방식">{#each LOOKS as [id, name, pic] (id)}<button type="button" role="radio" aria-checked={look === id} aria-label={name} title={name} onclick={() => setLook(id)}><Pix name={pic} size={16} /></button>{/each}</div>
+    {#if !MAC}
+      <div class="air" title="에어드롭" aria-busy={toggle.busy}>
+        <Pix name="air" size={16} />
+        <Switch label="에어드롭" checked={toggle.checked} disabled={toggle.busy} onchange={toggleAir} />
+      </div>
+    {/if}
     <button class="set" type="button" aria-label="설정" title="설정" onclick={() => void call("surface.show", {}).then(() => call("slide.hide", {})).catch(() => {})}><Pix name="settings" size={16} /></button></div>
   {#if round.length}
     <div class="ring">
@@ -327,7 +360,7 @@
   </div>
   {/if}
   <footer>
-    <span role="status">{notice || (look === "files" && found?.on && query.trim() && found.total ? `${found.total.toLocaleString("ko-KR")}개${found.total > found.hits.length ? ` 중 ${found.hits.length}개` : ""}` : "")}</span>{#if !notice && (active[at]?.beside || active[at]?.reveal)}<span aria-hidden="true">{#if active[at]?.reveal}{MAC ? "⌘↩" : "Ctrl+Enter"} 위치 보기{:else}{MAC ? "⌥↩" : "Alt+Enter"} Slide Over로 열기{/if}</span>{/if}
+    <span role="status">{notice || (!MAC && toggle.message) || (look === "files" && found?.on && query.trim() && found.total ? `${found.total.toLocaleString("ko-KR")}개${found.total > found.hits.length ? ` 중 ${found.hits.length}개` : ""}` : "")}</span>{#if !notice && (active[at]?.beside || active[at]?.reveal)}<span aria-hidden="true">{#if active[at]?.reveal}{MAC ? "⌘↩" : "Ctrl+Enter"} 위치 보기{:else}{MAC ? "⌥↩" : "Alt+Enter"} Slide Over로 열기{/if}</span>{/if}
   </footer>
 </div>
 
@@ -343,7 +376,13 @@
   input { height: 44px; flex: 1; min-width: 0; padding: 0 20px; border: 0; border-radius: 22px; background: var(--surface); font-size: 17px; user-select: text; -webkit-user-select: text; }
   input:focus-visible { outline: none; }
   .list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 8px; }
-  .set { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; } .set:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+  .air { flex: none; display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 4px; border-radius: 16px; }
+  @media (max-width: 560px) {
+    .head.windows { gap: 4px; padding-inline: 6px; }
+    .windows .seg button { padding-inline: 6px; }
+    .windows input { padding-inline: 10px; }
+  }
+  .set { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; } .air:hover, .set:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
   .heading { padding: 12px 14px 5px; font-size: 14px; font-weight: 700; }
   .item { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 4px 14px; border-radius: 21px; }
   .item::before { border-radius: 21px; }

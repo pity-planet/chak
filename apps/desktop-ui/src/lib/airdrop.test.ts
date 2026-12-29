@@ -1,5 +1,15 @@
 import { expect, test } from "vitest";
-import { airActions, airScore } from "./airdrop";
+import { airActions, airScore, airSwitch } from "./airdrop";
+
+test("visibility, transitions and rollback of the palette switch", () => {
+  for (const state of ["standby", "off", "on"] as const) {
+    expect(airSwitch(state, null)).toMatchObject({ checked: state === "on", busy: false });
+  }
+  expect(airSwitch("standby", true)).toEqual(airSwitch("starting", null));
+  expect(airSwitch("on", false)).toEqual(airSwitch("ending", null));
+  expect(airSwitch("starting", null)).toMatchObject({ checked: true, busy: true });
+  expect(airSwitch("ending", null)).toMatchObject({ checked: false, busy: true });
+});
 
 test("both commands before setup, before a reply and while visible", () => {
   for (const state of [null, { ready: false, air: "off" }, { ready: true, air: "on" }] as const) {

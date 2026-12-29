@@ -22,12 +22,12 @@ use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLE
 const HOME: &str = r"C:\Program Files\Chak AirDrop";
 /// Whether an administrator has set it up.
 pub fn ready() -> bool {
-    (Path::new(HOME).join("print.txt").is_file() && Path::new(HOME).join("tap.txt").is_file()) && is_current()
+    Path::new(HOME).join("print.txt").is_file() && Path::new(HOME).join("tap.txt").is_file()
 }
-/// An older helper than the one that came with this app has to be set up anew.
-fn is_current() -> bool {
+/// Whether a newer helper came with this app. The older one goes on working until the person changes it.
+pub fn is_old() -> bool {
     let of = |p: &Path| p.metadata().ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
-    parts().is_none_or(|new| of(&new) == of(&Path::new(HOME).join("chak-air.exe")))
+    ready() && parts().is_some_and(|new| of(&new) != of(&Path::new(HOME).join("chak-air.exe")))
 }
 /// Where it can be set up from, when it lies beside this app.
 pub fn parts() -> Option<PathBuf> {
