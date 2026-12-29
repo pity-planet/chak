@@ -1,11 +1,11 @@
 {
-  "version": "0.6.1",
-  "notes": "기기 함께 쓰기의 끊김을 고쳤습니다. 앱 안에서 업데이트하고, 가장자리가 처음부터 켜져 있으며, 스크린샷 하나로 창·구역·전체를 찍습니다.",
-  "pub_date": "2026-12-29T16:03:40.5560439Z",
+  "version": "0.6.2",
+  "notes": "설정 창이 다른 창 뒤로 가던 것과, 아이폰을 쓴 뒤 카메라가 까매지던 것을 고쳤습니다.",
+  "pub_date": "2026-12-29T16:37:40.6402901Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTQXlDRTFZdlV2MkhsR1RMb2J6aHhvT0FMWW13VXcxWGVHZ3VLWmFyRHVRYkRjVlYwa2Q3aC9HME1aV0x6NTBzWGd3N1YxQWU2ck5rOVByOStSSWo2b1hDUXJmWk9nS1FnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTYwMjE5CWZpbGU6Q2hha18wLjYuMV94NjQtc2V0dXAuZXhlCXZlcnNpb246MC42LjEKNkxkaHQwS1NlRWtrdGVwMUJFOW05VE81bXBzbldjMERiN0lCNlZqcUs1Q0hVS0g2cHQzeHJ5cDRHSU5PVVU1NjFXb0xMdzJodGt6MVdIQnpoQXZTQkE9PQo=",
-      "url": "https://github.com/pity-planet/chak/releases/download/v0.6.1-windows.1/Chak-0.6.1-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTQXlDRTFZdlV2MkxMdTQ3SnFzUGYyL0RKNnp0bjNvTkZpc2lROTJjR2hIYWtncStHWWtoRzlDakhqTC8vRUZ0bndMa2dHMlJiU3o2TFM2U21abmJsZ1B1dVhIaVVIZHdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTYyMjU5CWZpbGU6Q2hha18wLjYuMl94NjQtc2V0dXAuZXhlCXZlcnNpb246MC42LjIKMUVyNmVpRXFOeWlzd1FoUHdicnlKMnRSb1dDZ0hKVXZMQTNqVDdmcXY2UmZ0OWJYNUVxTFJDWW9vZkFHS2N5MnpqejlxRTZCSVJNNDFwMmoyeUR3RGc9PQo=",
+      "url": "https://github.com/pity-planet/chak/releases/download/v0.6.2-windows.1/Chak-0.6.2-setup.exe"
     }
   }
 }
