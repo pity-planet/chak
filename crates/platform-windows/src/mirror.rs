@@ -13,9 +13,8 @@ mod glass;
 mod hands;
 pub mod kind;
 mod receiver;
-/// For the cable, which is not joined to the app yet.
-#[cfg(test)]
 mod screen;
+mod touch;
 pub mod valeria;
 
 use std::io::{BufRead, BufReader, Write};
@@ -28,6 +27,13 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const HELPER: &str = "--phone-window";
+/// In place of a device: the phone that is spoken to directly.
+pub const NEAR: &str = "near";
+pub use touch::{image, keep, keys};
+/// Whether there is a phone that has agreed to that.
+pub fn near() -> bool {
+    keys().ok().flatten().is_some_and(|k| k.paired())
+}
 
 /// Whether the program that takes the picture is there at all.
 pub fn receiver_there() -> bool {
@@ -259,6 +265,10 @@ fn say(word: &str) -> bool {
 /// Finds out where the phone, which is seen now, has its button for the mirroring.
 pub fn learn() -> bool {
     say("learn")
+}
+/// Brings the phone that is spoken to directly.
+pub fn open() -> bool {
+    say("open")
 }
 /// Presses that button on a phone that is not seen, by what was learnt.
 pub fn reach(way: &str) -> bool {

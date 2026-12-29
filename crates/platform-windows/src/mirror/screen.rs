@@ -45,11 +45,15 @@ struct Decoder {
     /// What turns its pictures into those of the window, for pictures of this size.
     turn: Option<(ID3D11VideoProcessorEnumerator, ID3D11VideoProcessor, (u32, u32))>,
     full: bool,
+    #[cfg(test)]
     sets: Vec<u8>,
+    #[cfg(test)]
     hevc: bool,
+    #[cfg(test)]
     first: bool,
 }
 
+#[cfg(test)]
 /// Every part begins with three signs for the decoder; the phone gives each its length instead.
 pub fn marked(data: &[u8], out: &mut Vec<u8>) {
     let mut at = 0;
@@ -61,6 +65,7 @@ pub fn marked(data: &[u8], out: &mut Vec<u8>) {
         at += 4 + len;
     }
 }
+#[cfg(test)]
 /// Whether a picture stands for itself. A decoder has to begin with one.
 fn is_whole(data: &[u8], hevc: bool) -> bool {
     let mut at = 0;
@@ -110,7 +115,17 @@ impl Decoder {
                 all.extend([0, 0, 0, 1]);
                 all.extend(s);
             }
-            let mut d = Self { mft, turn: None, full: false, sets: all, hevc, first: true };
+            let mut d = Self {
+                mft,
+                turn: None,
+                full: false,
+                #[cfg(test)]
+                sets: all,
+                #[cfg(test)]
+                hevc,
+                #[cfg(test)]
+                first: true,
+            };
             d.choose()?;
             d.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             d.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
@@ -204,12 +219,23 @@ impl Screen {
             Ok(Self { device, context, video, paint, chain, manager, decoder: None, window, side })
         }
     }
+    #[cfg(test)]
     pub fn format(&mut self, hevc: bool, sets: &[Vec<u8>], size: (u32, u32)) -> Result<()> {
         self.decoder = None;
         self.decoder = Some(Decoder::new(hevc, sets, size, &self.manager)?);
         Ok(())
     }
+    /// One that has its marks and everything it needs in it already, as HEVC.
+    pub fn bare(&mut self, data: &[u8], at: f64) -> Result<u32> {
+        if self.decoder.is_none() {
+            let (w, h) = super::kind::now().pixels;
+            // The decoder finds out by itself how large it really is.
+            self.decoder = Some(Decoder::new(true, &[], (w as u32, h as u32), &self.manager)?);
+        }
+        self.put(data, at)
+    }
     /// Takes one and draws what is ready. Says how many were.
+    #[cfg(test)]
     pub fn picture(&mut self, data: &[u8], at: f64) -> Result<u32> {
         let Some(d) = self.decoder.as_mut() else { return Ok(0) };
         let whole = is_whole(data, d.hevc);
@@ -219,6 +245,10 @@ impl Screen {
         d.first = false;
         let mut b = if whole { d.sets.clone() } else { Vec::new() };
         marked(data, &mut b);
+        self.put(&b, at)
+    }
+    fn put(&mut self, b: &[u8], at: f64) -> Result<u32> {
+        let Some(d) = self.decoder.as_mut() else { return Ok(0) };
         // SAFETY: the memory is as large as was asked for, and is let go before it is used.
         let sample = unsafe {
             let memory = MFCreateMemoryBuffer(b.len() as u32)?;

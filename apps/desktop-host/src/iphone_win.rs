@@ -142,6 +142,10 @@ fn changed(app: &AppHandle) {
     app.state::<Arc<App>>().bus.publish("iphone.changed", None, view(app));
 }
 
+/// Whether the phone that is meant is one that can be spoken to directly.
+fn spoken(p: &Prefs) -> bool {
+    !p.is_tablet() && mirror::near()
+}
 /// For which device the helper runs now.
 static RUNS: Mutex<Option<(Option<String>, bool)>> = Mutex::new(None);
 /// Waits for the screen of the phone as long as it is wanted. A demo has one that is made up, and only when it is given.
@@ -150,7 +154,10 @@ fn refresh_screen(app: &AppHandle, a: &App) {
     let (p_size, model, pace) = (p.size, p.model.clone(), p.pace);
     let caps = a.store().setting("caps_hangul").ok().flatten().as_deref() == Some("1");
     let real = !a.demo || std::env::var_os("OL_PHONE_STAND_IN").is_some();
-    let wanted = (p.screen && real && !a.is_paused() && mirror::receiver_there()).then_some((p.device, caps));
+    // A phone that has agreed is spoken to directly; a demo never does that.
+    let near = !a.demo && spoken(&p);
+    let device = if near { Some(mirror::NEAR.to_owned()) } else { p.device };
+    let wanted = (p.screen && real && !a.is_paused() && (near || mirror::receiver_there())).then_some((device, caps));
     let mut runs = RUNS.lock().unwrap_or_else(PoisonError::into_inner);
     if *runs == wanted {
         return;
@@ -221,7 +228,7 @@ fn came(app: &AppHandle, said: mirror::Said) {
         mirror::Said::Hands(on) => {
             app.state::<Phone>().state().hands = on;
             let p = prefs(&app.state::<Arc<App>>());
-            if on && p.reach.is_none() && !p.asked {
+            if on && p.reach.is_none() && !p.asked && !spoken(&p) {
                 offer(app);
             }
         }
@@ -243,7 +250,7 @@ fn came(app: &AppHandle, said: mirror::Said) {
 fn meant(app: &AppHandle, narrow: f64) {
     let a = app.state::<Arc<App>>().inner().clone();
     let mut p = prefs(&a);
-    if a.demo || mirror::is_of(narrow, &p.model) {
+    if a.demo || mirror::is_of(narrow, &p.model) || spoken(&p) {
         return;
     }
     let all = iphone::devices();
@@ -337,7 +344,8 @@ fn open(app: &AppHandle) -> AppResult<()> {
     if app.state::<Phone>().state().window.is_some() {
         return crate::over::phone_show(app);
     }
-    if !mirror::receiver_there() {
+    let near = spoken(&prefs(&a));
+    if !near && !mirror::receiver_there() {
         return drive_phone(app);
     }
     if !prefs(&a).screen {
@@ -346,6 +354,11 @@ fn open(app: &AppHandle) -> AppResult<()> {
         changed(app);
     }
     refresh_screen(app, &a);
+    if near {
+        say(app, About::Phone, "연결하는 중", "아이폰을 가까이 두세요", 6.0);
+        mirror::open();
+        return Ok(());
+    }
     let Some(way) = prefs(&a).reach else {
         by_hand(app);
         return Ok(());

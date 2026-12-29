@@ -3,16 +3,15 @@
 use crate::alarm::{self, About, Note};
 use crate::app::App;
 use crate::commands::{read, write, NoArgs};
-use ol_core::{parse_args, vault::SecretVault, AppError, AppResult, ErrorCode, Router};
+use ol_core::{parse_args, AppError, AppResult, ErrorCode, Router};
 use ol_near::cable::{self, Step};
 use ol_near::pair::{self, Keys};
+use ol_platform_windows::mirror::{image, keep, keys};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
-/// Where the keys lie in the store of Windows for secrets.
-const KEYS: &str = "near";
 /// As the phone lists this computer.
 const NAME: &str = ".wildchak";
 const WAITS: Duration = Duration::from_secs(1800);
@@ -26,24 +25,13 @@ static NOW: Mutex<Now> = Mutex::new(Now { waits: false, pin: None });
 fn now() -> MutexGuard<'static, Now> {
     NOW.lock().unwrap_or_else(PoisonError::into_inner)
 }
-fn vault() -> impl SecretVault {
-    ol_platform_windows::CredentialVault::new("Operating Layer")
-}
-/// Where the image of Apple lies that the phone needs for its screen.
-fn image() -> std::path::PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("local.operatinglayer.desktop").join("iphone-image")
-}
-fn keys() -> AppResult<Option<Keys>> {
-    Ok(vault().get(KEYS)?.and_then(|b| Keys::from_bytes(&b)))
-}
 /// Only looks how a paired phone can be reached, and says so where the log goes. Never becomes an app.
 pub fn probe() -> bool {
     let args: Vec<String> = std::env::args().skip(1).take(2).collect();
     if args.first().is_some_and(|a| a == "--near-cable") {
         let mut k = keys().ok().flatten().unwrap_or_else(|| Keys::new(NAME));
         if cable::try_now(&mut k, NAME) {
-            eprintln!("near: kept: {}", vault().set(KEYS, &k.to_bytes()).is_ok());
+            eprintln!("near: kept: {}", keep(&k).is_ok());
         }
         return true;
     }
@@ -114,7 +102,7 @@ fn begin(app: &AppHandle) -> AppResult<()> {
         // Both have to fail before it has failed.
         let done = from.recv().ok().and_then(|r| if r.is_ok() { Some(r) } else { from.recv().ok() });
         let done = done.unwrap_or_else(|| Err(AppError::internal("아이폰과 짝을 짓지 못했습니다.")));
-        let done = done.and_then(|(p, k)| vault().set(KEYS, &k.to_bytes()).map(|()| p));
+        let done = done.and_then(|(p, k)| keep(&k).map(|()| p));
         {
             let mut n = now();
             (n.waits, n.pin) = (false, None);
@@ -122,6 +110,7 @@ fn begin(app: &AppHandle) -> AppResult<()> {
         match done {
             Ok(p) => {
                 eprintln!("near: paired with {}", p.model);
+                crate::iphone::refresh(&app);
                 say(&app, "아이폰과 짝을 지었습니다", "케이블을 빼세요. 이제부터 무선입니다", 8.0);
             }
             Err(e) => say(&app, "아이폰과 짝을 짓지 못했습니다", &e.message, 8.0),

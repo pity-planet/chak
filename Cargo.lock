@@ -3988,8 +3988,10 @@ version = "0.6.0"
 dependencies = [
  "image",
  "ol-core",
+ "ol-near",
  "serde",
  "socket2",
+ "tokio",
  "windows 0.101.0",
  "windows-collections 0.101.0",
  "windows-core 0.101.0",

@@ -172,7 +172,7 @@ impl Device {
 /// Fingers of one moment. A device may need several reports to tell all of them: the first says how many there are.
 #[derive(Debug, Default)]
 struct Frame {
-    fingers: Vec<Finger>,
+    fingers: Vec<(usize, f64, f64)>,
     wanted: usize,
     seen: usize,
 }
@@ -198,13 +198,89 @@ struct Click {
     button: usize,
     down: bool,
 }
+/// Where all fingers are at one moment, in millimetres from the upper left corner of the trackpad, each with a number.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Moment {
+    pub fingers: Vec<(usize, f64, f64)>,
+    pub pressed: bool,
+    pub long: (f64, f64),
+}
+/// Makes moments of what trackpads report.
+#[derive(Default)]
+pub(crate) struct Reports {
+    devices: HashMap<isize, Option<Device>>,
+    frame: Frame,
+}
+impl Reports {
+    pub fn read(&mut self, input: HRAWINPUT) -> Vec<Moment> {
+        let head = size_of::<RAWINPUTHEADER>() as u32;
+        let mut n = 0;
+        // SAFETY: asked for the size first, then for as much into an aligned buffer of that size.
+        let (buffer, raw) = unsafe {
+            GetRawInputData(input, RID_INPUT, None, &mut n, head);
+            let mut buffer = vec![0u64; n as usize / 8 + 1];
+            if n == 0
+                || GetRawInputData(input, RID_INPUT, Some(buffer.as_mut_ptr().cast::<c_void>()), &mut n, head) != n
+            {
+                return Vec::new();
+            }
+            let raw = buffer.as_ptr().cast::<RAWINPUT>();
+            (buffer, raw)
+        };
+        // SAFETY: written by the system above; the reports lie behind the header and are as many and long as it says.
+        let (device, size, count, first) = unsafe {
+            if (*raw).header.dwType != RIM_TYPEHID.0 {
+                return Vec::new();
+            }
+            let hid = &raw const (*raw).data.hid;
+            let (size, count) = ((*hid).dwSizeHid as usize, (*hid).dwCount as usize);
+            ((*raw).header.hDevice, size, count, (&raw const (*hid).bRawData).cast::<u8>())
+        };
+        let start = first as usize - buffer.as_ptr() as usize;
+        if size == 0 || start + size * count > buffer.len() * 8 {
+            return Vec::new();
+        }
+        let known = self.devices.entry(device.0 as isize).or_insert_with(|| Device::new(device));
+        let Some(known) = known.as_ref() else { return Vec::new() };
+        let mut out = Vec::new();
+        for i in 0..count {
+            // SAFETY: within the buffer, as checked above.
+            let mut report = unsafe { std::slice::from_raw_parts(first.add(i * size), size) }.to_vec();
+            let fingers = known.value(&report, DIGITIZER, 0, COUNT).unwrap_or(0) as usize;
+            let here = self.frame.begin(fingers, known.links.len());
+            for link in known.links.iter().take(here) {
+                let on = known.pressed(&mut report, DIGITIZER, *link);
+                // A palm says of itself that it is none, where the device knows.
+                if !on.contains(&TIP) || known.sure && !on.contains(&CONFIDENCE) {
+                    continue;
+                }
+                let v = |page, usage| known.value(&report, page, *link, usage);
+                let (Some(id), Some(x), Some(y)) = (v(DIGITIZER, CONTACT), v(DESKTOP, X), v(DESKTOP, Y)) else {
+                    continue;
+                };
+                self.frame.fingers.push((id as usize, known.x.at(x), known.y.at(y)));
+            }
+            let pressed = known.pressed(&mut report, BUTTONS, 0).contains(&1);
+            if self.frame.done() {
+                let fingers = std::mem::take(&mut self.frame.fingers);
+                out.push(Moment { fingers, pressed, long: (known.x.long, known.y.long) });
+            }
+        }
+        out
+    }
+}
+/// The trackpads tell this window where their fingers are, also while another one is in front.
+pub(crate) fn listen(h: HWND) -> bool {
+    let d = RAWINPUTDEVICE { usUsagePage: DIGITIZER, usUsage: TOUCHPAD, dwFlags: RIDEV_INPUTSINK, hwndTarget: h };
+    // SAFETY: one device of the size that is told.
+    is_there() && unsafe { RegisterRawInputDevices(&[d], size_of::<RAWINPUTDEVICE>() as u32) }.is_ok()
+}
 struct State {
     reader: Reader<Click>,
     tell: Listener,
     unmeant: Sides,
     began: Instant,
-    devices: HashMap<isize, Option<Device>>,
-    frame: Frame,
+    reports: Reports,
     /// When fingers were last felt, whether the pad itself is pressed, and since when.
     touched: Option<Instant>,
     pressed: bool,
@@ -228,71 +304,22 @@ impl State {
     }
     /// A report of a trackpad. What it says is told only after the borrow of the state has ended.
     fn report(&mut self, input: HRAWINPUT) -> Option<Swipe> {
-        let head = size_of::<RAWINPUTHEADER>() as u32;
-        let mut n = 0;
-        // SAFETY: asked for the size first, then for as much into an aligned buffer of that size.
-        let (buffer, raw) = unsafe {
-            GetRawInputData(input, RID_INPUT, None, &mut n, head);
-            let mut buffer = vec![0u64; n as usize / 8 + 1];
-            if n == 0
-                || GetRawInputData(input, RID_INPUT, Some(buffer.as_mut_ptr().cast::<c_void>()), &mut n, head) != n
-            {
-                return None;
-            }
-            let raw = buffer.as_ptr().cast::<RAWINPUT>();
-            (buffer, raw)
-        };
-        // SAFETY: written by the system above; the reports lie behind the header and are as many and long as it says.
-        let (device, size, count, first) = unsafe {
-            if (*raw).header.dwType != RIM_TYPEHID.0 {
-                return None;
-            }
-            let hid = &raw const (*raw).data.hid;
-            let (size, count) = ((*hid).dwSizeHid as usize, (*hid).dwCount as usize);
-            ((*raw).header.hDevice, size, count, (&raw const (*hid).bRawData).cast::<u8>())
-        };
-        let start = first as usize - buffer.as_ptr() as usize;
-        if size == 0 || start + size * count > buffer.len() * 8 {
-            return None;
-        }
-        let known = self.devices.entry(device.0 as isize).or_insert_with(|| Device::new(device));
-        let known = known.as_ref()?;
         let mut out = None;
-        for i in 0..count {
-            // SAFETY: within the buffer, as checked above.
-            let mut report = unsafe { std::slice::from_raw_parts(first.add(i * size), size) }.to_vec();
-            let fingers = known.value(&report, DIGITIZER, 0, COUNT).unwrap_or(0) as usize;
-            let here = self.frame.begin(fingers, known.links.len());
-            for link in known.links.iter().take(here) {
-                let on = known.pressed(&mut report, DIGITIZER, *link);
-                // A palm says of itself that it is none, where the device knows.
-                if !on.contains(&TIP) || known.sure && !on.contains(&CONFIDENCE) {
-                    continue;
-                }
-                let v = |page, usage| known.value(&report, page, *link, usage);
-                let (Some(id), Some(x), Some(y)) = (v(DIGITIZER, CONTACT), v(DESKTOP, X), v(DESKTOP, Y)) else {
-                    continue;
-                };
-                self.frame.fingers.push(Finger { id: id as usize, x: known.x.at(x), y: known.y.at(y) });
-            }
-            let down = known.pressed(&mut report, BUTTONS, 0).contains(&1);
-            if down && !self.pressed {
+        for m in self.reports.read(input) {
+            if m.pressed && !self.pressed {
                 self.clicked = Some(Instant::now());
             }
-            self.pressed = down;
-            if !self.frame.done() {
-                continue;
-            }
-            let now = std::mem::take(&mut self.frame.fingers);
-            let pad = Pad { w: known.x.long, h: known.y.long, clicks: true };
-            if !now.is_empty() {
+            self.pressed = m.pressed;
+            let pad = Pad { w: m.long.0, h: m.long.1, clicks: true };
+            if !m.fingers.is_empty() {
                 self.touched = Some(Instant::now());
             }
-            if self.reader.is_free() && !now.is_empty() {
+            if self.reader.is_free() && !m.fingers.is_empty() {
                 self.reader.pad = pad;
                 self.reader.not_from((self.unmeant)());
             }
             let beside = Beside { typed: typing(), pressed: self.pressed, clicked: self.clicked.map(|t| t.elapsed()) };
+            let now: Vec<Finger> = m.fingers.iter().map(|&(id, x, y)| Finger { id, x, y }).collect();
             out = self.reader.touches(self.began.elapsed(), &now, beside).or(out);
         }
         self.keep_pointer();
@@ -486,8 +513,7 @@ pub fn watch(wanted: Wanted, unmeant: Sides, tell: Listener, _lost: impl FnOnce(
                 tell: tell.clone(),
                 unmeant,
                 began: Instant::now(),
-                devices: HashMap::new(),
-                frame: Frame::default(),
+                reports: Reports::default(),
                 touched: None,
                 pressed: false,
                 clicked: None,

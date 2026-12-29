@@ -3,7 +3,7 @@
 
 use super::carry::Heard;
 use super::hands::{self, Do, Order};
-use super::{kind, lies, look, radius, receiver};
+use super::{kind, lies, look, radius, receiver, touch};
 use crate::drive::keys::{self, Held, Say, Whose};
 use crate::shade::{self, outside, Form};
 use ol_core::window::Rect;
@@ -16,11 +16,13 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::Ime::ImmAssociateContext;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Input::HRAWINPUT;
 use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -38,6 +40,8 @@ const ASKED: u32 = WM_APP + 2;
 const HEARD: u32 = WM_APP + 3;
 const OVER: u32 = WM_APP + 4;
 const FORMED: u32 = WM_APP + 5;
+/// The window with the pictures of a phone that is spoken to directly, or its end.
+const TAKEN: u32 = WM_APP + 6;
 const LOOK: usize = 1;
 const SETTLE: usize = 2;
 const REST: usize = 3;
@@ -70,6 +74,9 @@ struct Glass {
     copied: Cell<bool>,
     hands: OnceCell<Sender<Do>>,
     again: OnceCell<Sender<()>>,
+    /// The phone is spoken to directly: it takes fingers, and has no pointer of its own.
+    near: Cell<bool>,
+    pads: RefCell<crate::swipe::Reports>,
 }
 thread_local! { static G: Glass = Glass::default(); }
 fn g<T>(f: impl FnOnce(&Glass) -> T) -> T {
@@ -218,7 +225,7 @@ fn take(video: HWND) {
         g(|g| *g.pictures.borrow_mut() = all);
         let _ = KillTimer(Some(me), AGAIN);
         // Until the first picture is in it.
-        SetTimer(Some(me), SETTLE, 350, None);
+        SetTimer(Some(me), SETTLE, if g(|g| g.near.get()) { 60 } else { 350 }, None);
     }
 }
 fn lose() {
@@ -239,8 +246,10 @@ fn lose() {
         unsafe {
             let _ = ShowWindow(me, SW_HIDE);
             let _ = KillTimer(Some(me), LOOK);
-            // A receiver that has lost its phone may hold on to it. A phone that comes back by itself does so at once.
-            SetTimer(Some(me), AGAIN, 5000, None);
+            if !g(|g| g.near.get()) {
+                // A receiver that has lost its phone may hold on to it. A phone that comes back by itself does so at once.
+                SetTimer(Some(me), AGAIN, 5000, None);
+            }
         }
     }
 }
@@ -548,7 +557,7 @@ fn aim(l: LPARAM) {
 fn fingers(m: u32, w: WPARAM) -> bool {
     let turned = i32::from((w.0 >> 16) as i16);
     // SAFETY: a plain question.
-    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let now = unsafe { GetTickCount64() };
     let gone = now.saturating_sub(g(|g| g.touched.get()));
     let pinch = w.0 & 8 != 0 && m == WM_MOUSEWHEEL;
     if turned % 120 == 0 && gone > 700 && !pinch {
@@ -715,7 +724,7 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
                 }
                 return zero;
             }
-            WM_SETCURSOR if (l.0 & 0xFFFF) as u32 == HTCLIENT && g(|g| g.heard.get()) => {
+            WM_SETCURSOR if (l.0 & 0xFFFF) as u32 == HTCLIENT && g(|g| g.heard.get() && !g.near.get()) => {
                 // The phone has a pointer of its own.
                 SetCursor(None);
                 return LRESULT(1);
@@ -728,7 +737,22 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
             WM_RBUTTONUP => press(2, false, l),
             WM_MBUTTONDOWN => press(4, true, l),
             WM_MBUTTONUP => press(4, false, l),
-            WM_MOUSEWHEEL | WM_MOUSEHWHEEL if fingers(m, w) => return zero,
+            WM_INPUT => {
+                for one in g(|g| g.pads.borrow_mut().read(HRAWINPUT(l.0 as _))) {
+                    if one.fingers.len() > 1 {
+                        g(|g| g.touched.set(GetTickCount64()));
+                    }
+                    let ours = g(|g| g.inside.get() && g.shown.get() && g.buttons.get() == 0) && !one.pressed;
+                    give(Do::Pad(if ours { one.fingers } else { Vec::new() }));
+                }
+            }
+            // The same fingers once more, as the system understands them.
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL
+                if g(|g| g.near.get() && GetTickCount64().saturating_sub(g.touched.get()) < 2500) =>
+            {
+                return zero;
+            }
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL if !g(|g| g.near.get()) && fingers(m, w) => return zero,
             WM_MOUSEHWHEEL => return zero,
             WM_MOUSEWHEEL => {
                 let turned = g(|g| g.turn.get()) + i32::from((w.0 >> 16) as i16);
@@ -757,7 +781,7 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
             }
             WM_KILLFOCUS => {
                 free();
-                if g(|g| g.copied.take()) {
+                if g(|g| g.copied.take() || g.near.get() && g.shown.get()) {
                     give(Do::Carry(Order::Fetch));
                 }
             }
@@ -777,7 +801,11 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
                 return zero;
             }
             WM_CLOSE => {
-                g(|g| g.again.get().map(|a| a.send(())));
+                if g(|g| g.near.get()) {
+                    touch::enough();
+                } else {
+                    g(|g| g.again.get().map(|a| a.send(())));
+                }
                 lose();
                 return zero;
             }
@@ -794,6 +822,13 @@ unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
                 let old = g(|g| g.hook.replace(hook));
                 if !old.is_invalid() {
                     let _ = UnhookWinEvent(old);
+                }
+                return zero;
+            }
+            TAKEN => {
+                match w.0 {
+                    0 => lose(),
+                    v => take(HWND(v as _)),
                 }
                 return zero;
             }
@@ -843,7 +878,10 @@ fn class(name: PCWSTR, f: WNDPROC) {
 pub fn run(device: Option<String>, pace: f64, caps: bool) {
     // SAFETY: before anything else of this process has asked for a size.
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    receiver::bind();
+    let near = device.as_deref() == Some(super::NEAR);
+    if !near {
+        receiver::bind();
+    }
     class(w!("ChakPhone"), Some(on_glass));
     class(w!("ChakPhoneEdge"), Some(on_edge));
     // SAFETY: windows of this thread, which has the loop they need.
@@ -867,6 +905,7 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
             g.me.set(me);
             g.edge.set(edge);
             g.caps.set(caps);
+            g.near.set(near);
             let _ = g.hands.set(hands);
             let _ = g.again.set(again);
         });
@@ -875,30 +914,39 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
         let post = move |m: u32, w: usize| {
             let _ = PostMessageW(Some(HWND(to as _)), m, WPARAM(w), LPARAM(0));
         };
-        std::thread::spawn(move || receiver::keep(&asked, |id| post(BEGAN, id as usize)));
-        std::thread::spawn(move || {
-            hands::run(&does, device.as_deref(), pace, |n| match n {
-                hands::News::There(on) => post(HEARD, usize::from(on)),
-                hands::News::Model(m) => {
-                    say(&format!("model {m}"));
-                    if kind::set(&m) {
-                        post(FORMED, 0);
-                    }
+        let tell = move |n| match n {
+            hands::News::There(on) => post(HEARD, usize::from(on)),
+            hands::News::Model(m) => {
+                say(&format!("model {m}"));
+                if kind::set(&m) {
+                    post(FORMED, 0);
                 }
-                hands::News::Pace(p) => say(&format!("pace {p:.3}")),
-                hands::News::Learnt(Some(r)) => say(&format!("learnt {r}")),
-                hands::News::Learnt(None) => say("learnt"),
-                hands::News::Carried(h) => say(&match h {
-                    Heard::Text(_) => "carried text".into(),
-                    Heard::Pasted(_) => "carried picture".into(),
-                    Heard::File(p) => format!("carried file {}", p.file_name().unwrap_or_default().to_string_lossy()),
-                    Heard::Gone => "carried gone".into(),
-                    _ => return,
-                }),
-                hands::News::NotCarried => say("carried nothing"),
-                hands::News::Reached(there) => say(if there { "reached 1" } else { "reached 0" }),
+            }
+            hands::News::Pace(p) => say(&format!("pace {p:.3}")),
+            hands::News::Learnt(Some(r)) => say(&format!("learnt {r}")),
+            hands::News::Learnt(None) => say("learnt"),
+            hands::News::Carried(h) => say(&match h {
+                Heard::Text(_) => "carried text".into(),
+                Heard::Pasted(_) => "carried picture".into(),
+                Heard::File(p) => format!("carried file {}", p.file_name().unwrap_or_default().to_string_lossy()),
+                Heard::Gone => "carried gone".into(),
+                _ => return,
+            }),
+            hands::News::NotCarried => say("carried nothing"),
+            hands::News::Reached(there) => say(if there { "reached 1" } else { "reached 0" }),
+        };
+        if near {
+            crate::swipe::listen(me);
+            let side = GetSystemMetrics(SM_CYSCREEN).clamp(900, 2532) as u32;
+            std::thread::spawn(move || {
+                touch::pictures(&asked, side, |h| post(TAKEN, h.unwrap_or(0) as usize), tell);
             });
-        });
+            std::thread::spawn(move || touch::run(&does, tell));
+        } else {
+            std::thread::spawn(move || receiver::keep(&asked, |id| post(BEGAN, id as usize)));
+            std::thread::spawn(move || hands::run(&does, device.as_deref(), pace, tell));
+        }
+        let bring = g(|g| g.again.get().cloned());
         // Nobody speaks any more: the app is gone, however it went.
         std::thread::spawn(move || {
             for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -917,6 +965,10 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
                     _ => None,
                 } {
                     let _ = walks.send(Do::Carry(order));
+                    continue;
+                }
+                if line == "open" {
+                    let _ = bring.as_ref().map(|b| b.send(()));
                     continue;
                 }
                 if line == "learn" {

@@ -41,6 +41,8 @@ pub enum Do {
     Device(String),
     /// Two fingers on the trackpad: as one finger on the glass, so far in points of the phone.
     Pan(f64, f64),
+    /// All fingers on the trackpad, each with a number and its place in millimetres. Only for a phone that takes fingers.
+    Pad(Vec<(usize, f64, f64)>),
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Order {
@@ -543,14 +545,14 @@ pub fn newer_here() -> bool {
 pub fn same_now() {
     SAME.store(crate::clipboard::count().unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
 }
-fn copied_here() -> Option<What> {
+pub fn copied_here() -> Option<What> {
     use crate::clipboard::*;
     if let Some(t) = text().filter(|t| !t.is_empty()) {
         return Some(What::Give(t));
     }
     picture().map(What::Picture).or_else(|| Some(files()).filter(|f| !f.is_empty()).map(What::Files))
 }
-fn put_here(h: &Heard) {
+pub fn put_here(h: &Heard) {
     let _ = match h {
         Heard::Text(t) => crate::clipboard::set_text(t),
         Heard::Pasted(p) => std::fs::read(p)
@@ -562,7 +564,11 @@ fn put_here(h: &Heard) {
     same_now();
 }
 /// Where the browsers of this person put what they get.
-fn downloads() -> std::path::PathBuf {
+/// For the name of a file: now, in seconds.
+pub fn stamp() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+pub fn downloads() -> std::path::PathBuf {
     use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
     // SAFETY: the text is ours and is given back.
     unsafe {
@@ -1022,7 +1028,7 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
         match what {
             Do::Enter if left.elapsed() > KEEPS => way.lose(),
             Do::Enter => {}
-            Do::Screen(..) | Do::On(_) | Do::Learn | Do::Reach(_) | Do::Carry(_) | Do::Device(_) => {}
+            Do::Screen(..) | Do::On(_) | Do::Learn | Do::Reach(_) | Do::Carry(_) | Do::Device(_) | Do::Pad(_) => {}
             Do::Home => {
                 Walk { hid, way: &mut way, before: None }.leave();
                 way.lose();

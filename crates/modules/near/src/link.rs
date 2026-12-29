@@ -94,6 +94,15 @@ impl Way {
         }
         Err("the image is on, and still no screen".into())
     }
+    /// One of the services it offers.
+    pub async fn service<S: idevice::RsdService>(&mut self) -> Result<S, Fault> {
+        S::connect_rsd(&mut self.line, &mut self.offers).await.map_err(at("service"))
+    }
+    /// Which one it is, as Apple counts them.
+    pub fn model(&self) -> String {
+        let v = self.offers.properties.get("ProductType").and_then(|v| v.as_string());
+        v.unwrap_or_default().to_owned()
+    }
     pub fn has(&self, service: &str) -> bool {
         self.offers.services.contains_key(service)
     }
@@ -134,6 +143,7 @@ impl Way {
             from: None,
             high: 0,
             lost: 0,
+            heard: Instant::now(),
             told: Instant::now(),
             paced: Instant::now(),
             begun: Instant::now(),
@@ -179,6 +189,8 @@ pub struct Screen {
     from: Option<u32>,
     high: u32,
     lost: u32,
+    /// When anything came last, a picture or only a word that it is still there.
+    heard: Instant,
     told: Instant,
     paced: Instant,
     begun: Instant,
@@ -187,16 +199,22 @@ pub struct Screen {
     pub count: Count,
 }
 impl Screen {
-    /// The next picture, whole, as HEVC with its marks. Nothing when the phone has ended it.
-    pub async fn next(&mut self) -> Result<Vec<u8>, Fault> {
+    /// The next picture, whole, as HEVC with its marks. Nothing when none has come for a moment.
+    pub async fn next(&mut self) -> Result<Option<Vec<u8>>, Fault> {
         loop {
             self.tell().await;
-            let got = tokio::time::timeout(Duration::from_millis(400), self.line.recv()).await;
+            let got = tokio::time::timeout(Duration::from_millis(50), self.line.recv()).await;
             let d = match got {
-                Err(_) => continue,
+                Err(_) => {
+                    if self.heard.elapsed() > Duration::from_secs(6) {
+                        return Err("the phone is silent".into());
+                    }
+                    return Ok(None);
+                }
                 Ok(d) => d.map_err(at("receive"))?,
             };
             self.peer = Some(d.source_port);
+            self.heard = Instant::now();
             if show::is_rtcp(&d.data) {
                 continue;
             }
@@ -226,7 +244,7 @@ impl Screen {
                     if let Some(to) = self.peer {
                         let _ = self.line.send_to(to, show::build_frame_ack(self.ssrc, ts)).await;
                     }
-                    return Ok(out);
+                    return Ok(Some(out));
                 }
             }
         }
@@ -310,7 +328,8 @@ pub fn probe(keys: &Keys, to: Option<SocketAddr>, dir: &std::path::Path) -> Resu
                 let mut first = None;
                 while begun.elapsed() < Duration::from_secs(8) {
                     match tokio::time::timeout(Duration::from_secs(4), s.next()).await {
-                        Ok(Ok(_)) => first = first.or(Some(begun.elapsed().as_millis())),
+                        Ok(Ok(Some(_))) => first = first.or(Some(begun.elapsed().as_millis())),
+                        Ok(Ok(None)) => {}
                         Ok(Err(e)) => {
                             eprintln!("near: ended: {e}");
                             break;
