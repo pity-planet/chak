@@ -132,7 +132,8 @@ fn configure(t: &Tap) -> Done {
     if alias != "Chak Wi-Fi" {
         tool("netsh.exe", &["interface", "set", "interface", &name, "newname=Chak Wi-Fi"])?;
     }
-    tool("netsh.exe", &["interface", "ipv4", "set", "address", "name=Chak Wi-Fi", "source=dhcp"])?;
+    // A new one has it so already, which netsh calls a failure.
+    let _ = tool("netsh.exe", &["interface", "ipv4", "set", "address", "name=Chak Wi-Fi", "source=dhcp"]);
     fs::write(home().join("tap.txt"), &t.guid).map_err(at("TAP selection"))
 }
 
