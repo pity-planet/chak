@@ -8,7 +8,6 @@ const PARTS: &[&str] = &[
     "winawdl_radio.exe",
     "awdld.exe",
     "wintun.dll",
-    r"tap\tapinstall.exe",
     r"tap\OemVista.inf",
     r"tap\tap0901.sys",
     r"tap\tap0901.cat",
@@ -22,7 +21,9 @@ fn copy(from: &Path, to: &Path) -> Done {
     for e in std::fs::read_dir(from).map_err(at("folder"))?.flatten() {
         let (a, b) = (e.path(), to.join(e.file_name()));
         if to == home()
-            && ["key", "tap.txt"].iter().any(|n| e.file_name().eq_ignore_ascii_case(std::ffi::OsStr::new(n)))
+            && ["key", "tap.txt", "tap.owned", "tap.pending", "own.txt", "state.txt", "print.txt"]
+                .iter()
+                .any(|n| e.file_name().eq_ignore_ascii_case(std::ffi::OsStr::new(n)))
         {
             continue;
         }
@@ -87,79 +88,25 @@ fn task(name: &str, what: &str, begins: &str) -> Done {
     let _ = std::fs::remove_file(file);
     done.map(drop)
 }
-/// Match a present adapter by its driver and recorded instance, never by its editable name.
-fn tap(remove: bool) -> Done {
-    let script = r"
-$ErrorActionPreference = 'Stop'
-Set-Location 'C:\Program Files\Chak AirDrop'
-function Get-ChakTapIds {
-    $class = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
-    Get-ItemProperty ($class + '\????') | Where-Object { $_.ComponentId -eq 'tap0901' -and $_.NetCfgInstanceId } |
-        ForEach-Object { [guid]$_.NetCfgInstanceId }
-}
-function Find-ChakTap($ids) {
-    Get-NetAdapter -IncludeHidden | Where-Object { $_.Status -ne 'Not Present' -and $ids -contains [guid]$_.InterfaceGuid }
-}
-$before = @(Get-ChakTapIds)
-$adapter = $null
-if (Test-Path tap.txt) {
-    $id = [guid](Get-Content tap.txt -Raw).Trim()
-    if ($before -contains $id) { $adapter = Find-ChakTap @($id) }
-}
-if ($remove) {
-    if ($adapter) {
-        if (!$adapter.PnPDeviceID) { throw 'missing device id' }
-        & C:\Windows\System32\pnputil.exe /remove-device $adapter.PnPDeviceID
-        if ($LASTEXITCODE) { exit 1 }
-    }
-    exit 0
-}
-if (!$adapter) {
-    Push-Location tap
-    & .\tapinstall.exe install OemVista.inf tap0901
-    if ($LASTEXITCODE) { exit 1 }
-    Pop-Location
-    for ($i = 0; $i -lt 30; $i++) {
-        $added = @(Get-ChakTapIds | Where-Object { $before -notcontains $_ })
-        if ($added.Count -gt 1) { throw 'ambiguous TAP' }
-        $adapter = Find-ChakTap $added
-        if ($adapter) { break }
-        Start-Sleep -Milliseconds 500
-    }
-    if (!$adapter) { throw 'missing TAP' }
-    Set-Content tap.txt -Encoding Ascii -NoNewline -Value (([guid]$adapter.InterfaceGuid).ToString('B'))
-}
-if ($adapter.Name -ne 'Chak Wi-Fi') { Rename-NetAdapter -InputObject $adapter -NewName 'Chak Wi-Fi' }
-Set-NetIPInterface -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -Dhcp Enabled -ErrorAction SilentlyContinue
-exit 0
-";
-    let mode = if remove { "$remove=$true" } else { "$remove=$false" };
-    tool(
-        r"WindowsPowerShell\v1.0\powershell.exe",
-        &["-NoProfile", "-NonInteractive", "-Command", &format!("{mode}\n{script}")],
-    )
-    .map(drop)
-}
 pub fn setup() -> Done {
+    back()?;
+    let selection = home().join("tap.txt");
+    if selection.try_exists().map_err(at("TAP selection"))? {
+        std::fs::remove_file(selection).map_err(at("TAP selection"))?;
+    }
+    let result = install();
+    Card::find()?.take_back()?;
+    result
+}
+
+fn install() -> Done {
     let own = std::env::current_exe().map_err(at("own"))?;
     let from = own.parent().ok_or("own")?.to_owned();
     if let Some(p) = PARTS.iter().find(|p| !from.join(p).is_file()) {
         return Err(format!("{p} is missing"));
     }
-    Card::find()?;
     let to = home();
-    let marker = to.join("tap.txt");
-    let old =
-        if marker.try_exists().map_err(at("tap"))? { Some(std::fs::read(&marker).map_err(at("tap"))?) } else { None };
     if from != to {
-        if to.exists() {
-            back()?;
-            std::fs::remove_dir_all(&to).map_err(at("old"))?;
-        }
-        std::fs::create_dir_all(&to).map_err(at("folder"))?;
-        if let Some(id) = old {
-            std::fs::write(&marker, id).map_err(at("tap"))?;
-        }
         copy(&from, &to)?;
     }
     let key = to.join("key");
@@ -191,7 +138,7 @@ pub fn setup() -> Done {
     task("Chak AirDrop", "run", "")?;
     // Whatever happens, a computer that starts has its network.
     task("Chak AirDrop back", "back", "<BootTrigger><Enabled>true</Enabled></BootTrigger>")?;
-    tap(false)?;
+    crate::tap::ensure()?;
     crate::card::note("off");
     Ok(())
 }
@@ -201,7 +148,7 @@ fn wall() {
 }
 pub fn remove() -> Done {
     back()?;
-    tap(true)?;
+    crate::tap::remove()?;
     let _ = std::fs::remove_file(home().join("tap.txt"));
     forget_driver();
     let _ = trust(false);

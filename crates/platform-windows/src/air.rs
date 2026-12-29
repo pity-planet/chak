@@ -106,7 +106,25 @@ pub fn setup(exe: &Path) -> AppResult<()> {
     if fine && ready() {
         Ok(())
     } else {
-        Err(AppError::new(ErrorCode::Internal, "에어드롭을 준비하지 못했습니다."))
+        let failure = state().to_ascii_lowercase();
+        let reason = if failure.contains("tap") {
+            "가상 네트워크 어댑터를 준비하지 못했습니다."
+        } else if failure.contains("cert") || failure.contains("print") {
+            "드라이버 인증서를 확인하지 못했습니다."
+        } else if failure.contains("card") {
+            "무선 네트워크 카드를 확인하지 못했습니다."
+        } else if failure.contains("pnputil") || failure.contains("driver") {
+            "네트워크 드라이버를 설치하지 못했습니다."
+        } else if failure.contains("task") {
+            "에어드롭 작업을 등록하지 못했습니다."
+        } else if failure.contains("netsh") {
+            "네트워크 설정을 적용하지 못했습니다."
+        } else if failure.contains("missing") || failure.contains("copy") {
+            "설치 파일을 확인해 주세요."
+        } else {
+            "에어드롭 도우미 설치에 실패했습니다."
+        };
+        Err(AppError::new(ErrorCode::Internal, reason))
     }
 }
 /// What an Apple device says over Bluetooth before an AirDrop. It names nobody, so only those answer that are there for all.

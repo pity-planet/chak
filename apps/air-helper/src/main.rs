@@ -9,6 +9,8 @@ mod card;
 #[cfg(windows)]
 mod setup;
 #[cfg(windows)]
+mod tap;
+#[cfg(windows)]
 mod wlan;
 
 #[cfg(windows)]

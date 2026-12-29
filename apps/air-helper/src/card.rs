@@ -39,12 +39,47 @@ pub fn note(text: &str) {
 pub fn tool(name: &str, with: &[&str]) -> Done<String> {
     let exe = PathBuf::from(r"C:\Windows\System32").join(name);
     let o = Command::new(exe).args(with).creation_flags(CREATE_NO_WINDOW.0).output().map_err(at("tool"))?;
-    let said = String::from_utf8_lossy(&o.stdout).into_owned();
+    let said = decode(&o.stdout);
     if o.status.success() {
         Ok(said)
     } else {
-        Err(format!("{name} {}: {}", with.first().unwrap_or(&""), o.status))
+        let stderr = decode(&o.stderr);
+        let detail = diagnostic(&stderr, &said).unwrap_or_default();
+        Err(format!("{name}: {} {detail}", o.status))
     }
+}
+
+fn decode(bytes: &[u8]) -> String {
+    std::str::from_utf8(bytes).map(str::to_owned).unwrap_or_else(|_| encoding_rs::EUC_KR.decode(bytes).0.into_owned())
+}
+
+// Only installation tools go through tool(). Never log arguments or radio/profile output.
+fn diagnostic(stderr: &str, stdout: &str) -> Option<String> {
+    stderr
+        .lines()
+        .rev()
+        .chain(stdout.lines().rev())
+        .map(str::trim)
+        .find(|line| {
+            let lower = line.to_lowercase();
+            !line.is_empty()
+                && !line.starts_with('+')
+                && ![
+                    "ssid",
+                    "password",
+                    "passphrase",
+                    "key=",
+                    "psk",
+                    "암호",
+                    "비밀번호",
+                    "프로필",
+                    "profile",
+                    "키 콘텐츠",
+                ]
+                .iter()
+                .any(|word| lower.contains(word))
+        })
+        .map(|line| line.chars().take(240).collect())
 }
 
 pub struct Card {
@@ -80,12 +115,15 @@ impl Card {
         HSTRING::from(self.id.split("&SUBSYS").next().unwrap_or(&self.id))
     }
     pub(crate) fn says(&self, key: &DEVPROPKEY) -> String {
+        Self::property(&self.id, key)
+    }
+    pub(crate) fn property(id: &str, key: &DEVPROPKEY) -> String {
         let (mut node, mut kind) = (0, DEVPROPTYPE::default());
         let mut b = [0u16; 260];
         let mut long = size_of_val(&b) as u32;
         // SAFETY: `long` is the size of `b` in bytes, and all of them live through the call.
         unsafe {
-            if CM_Locate_DevNodeW(&mut node, &HSTRING::from(self.id.as_str()), CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS
+            if CM_Locate_DevNodeW(&mut node, &HSTRING::from(id), CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS
                 || CM_Get_DevNode_PropertyW(node, key, &mut kind, Some(b.as_mut_ptr().cast()), &mut long, 0)
                     != CR_SUCCESS
             {
@@ -259,6 +297,7 @@ pub fn run() -> Done {
         card.take_back()?;
     }
     wlan::restore(&card)?;
+    crate::tap::check_selected()?;
     let station = wlan::save(&card)?;
     let went = card.lend().and_then(|()| {
         note("on");
@@ -285,4 +324,11 @@ pub fn back() -> Done {
     cleared?;
     note("off");
     Ok(())
+}
+
+#[test]
+fn tool_diagnostics() {
+    assert_eq!(diagnostic("reason\n\n", "other").as_deref(), Some("reason"));
+    assert_eq!(diagnostic("password=redacted", "detail\n").as_deref(), Some("detail"));
+    assert_eq!(diagnostic("", "SSID: redacted"), None);
 }
