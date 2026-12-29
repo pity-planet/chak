@@ -49,9 +49,9 @@ fn named(files: &[String]) -> String {
         [one, more @ ..] => format!("{one} 외 {}개", more.len()),
     }
 }
-fn ask(app: &AppHandle, o: &Offer) -> bool {
-    touch();
-    if !(OPEN.load(Ordering::SeqCst) || air_is_on()) || app.state::<Arc<App>>().platform.is_locked() {
+fn ask(app: &AppHandle, o: &Offer, radio: bool) -> bool {
+    let visible = || if radio { air_is_on() } else { OPEN.load(Ordering::SeqCst) };
+    if !visible() || app.state::<Arc<App>>().platform.is_locked() {
         return false;
     }
     let (to, from) = channel();
@@ -67,15 +67,9 @@ fn ask(app: &AppHandle, o: &Offer) -> bool {
     say(app, format!("{who}의 에어드롭"), what, buttons, 40.0);
     let yes = from.recv_timeout(Duration::from_secs(42)).unwrap_or(false);
     held(&ANSWER).take();
-    touch();
+    let yes = yes && visible();
     if let Some(l) = o.links.first().filter(|_| yes) {
-        // The person has seen where it leads and said yes to it. Wait for the card only if the router is unavailable.
-        let mut air = held(&AIR);
-        if let Some(a) = air.as_mut().filter(|a| !a.net) {
-            (a.ends, a.link) = (true, Some(l.clone()));
-        } else {
-            let _ = app.state::<Arc<App>>().platform.open_url(l);
-        }
+        let _ = app.state::<Arc<App>>().platform.open_url(l);
     }
     yes
 }
@@ -89,7 +83,7 @@ fn start(app: &AppHandle) -> AppResult<()> {
         let l = TcpListener::bind(("0.0.0.0", 0)).map_err(|e| failed(format!("{:?}", e.kind())))?;
         let own = l.local_addr().map_err(|e| failed(format!("{:?}", e.kind())))?.port();
         let name = app.state::<Arc<App>>().platform.host_name();
-        take(app, l, &name).map_err(failed)?;
+        take(app, l, &name, false).map_err(failed)?;
         *port = Some(own);
     }
     let mut shown = held(&SHOWN);
@@ -100,7 +94,7 @@ fn start(app: &AppHandle) -> AppResult<()> {
     Ok(())
 }
 /// Takes what is given to `l`, once the person has said yes.
-fn take(app: &AppHandle, l: TcpListener, name: &str) -> Result<(), String> {
+fn take(app: &AppHandle, l: TcpListener, name: &str, radio: bool) -> Result<(), String> {
     let (h, g) = (app.clone(), app.clone());
     let came = Arc::new(move |r: Result<Vec<std::path::PathBuf>, String>| match r {
         Ok(all) => {
@@ -117,41 +111,32 @@ fn take(app: &AppHandle, l: TcpListener, name: &str) -> Result<(), String> {
         }
     });
     let into = ol_platform_windows::mirror::downloads();
-    ol_drop::serve(l, name, &into, Arc::new(move |o| ask(&h, o)), came)
+    ol_drop::serve(l, name, &into, Arc::new(move |o| ask(&h, o, radio)), came)
 }
 // ---- over the air
 
-impl Air {
-    fn idle(&self) -> Duration {
-        Duration::from_secs(if self.net { 30 * 60 } else { 5 * 60 })
-    }
-}
 struct Air {
-    /// `starting`, `on` or `ending`.
     now: &'static str,
-    net: bool,
-    touched: Instant,
+    visible: bool,
     ends: bool,
-    /// To be opened once the network is back.
-    link: Option<String>,
     around: Vec<(String, SocketAddr)>,
 }
 static AIR: Mutex<Option<Air>> = Mutex::new(None);
 fn air_is_on() -> bool {
-    held(&AIR).as_ref().is_some_and(|a| a.now == "on")
+    held(&AIR).as_ref().is_some_and(|a| a.now == "on" && a.visible && !a.ends)
 }
-fn touch() {
+pub fn release() {
     if let Some(a) = held(&AIR).as_mut() {
-        a.touched = Instant::now();
+        a.ends = true;
+        a.now = "ending";
     }
 }
 fn view(a: &App) -> Value {
     let air = held(&AIR);
-    let left = air.as_ref().map(|a| a.idle().saturating_sub(a.touched.elapsed()).as_secs());
     let around = air.iter().flat_map(|a| &a.around).map(|(n, at)| json!({ "name": n, "at": at.to_string() }));
     json!({
         "on": is_on(a), "ready": helper::ready(), "can": helper::ready() || helper::parts().is_some(),
-        "air": air.as_ref().map_or("off", |a| a.now), "net": air.as_ref().is_some_and(|a| a.net), "left": left, "around": around.collect::<Vec<_>>(),
+        "air": air.as_ref().map_or("off", |a| a.now), "net": air.as_ref().is_some_and(|a| matches!(a.now, "on" | "standby")), "left": null, "around": around.collect::<Vec<_>>(),
     })
 }
 fn told(app: &AppHandle) {
@@ -160,8 +145,12 @@ fn told(app: &AppHandle) {
 }
 fn set(app: &AppHandle, now: &'static str) {
     if let Some(a) = held(&AIR).as_mut() {
-        a.now = now;
-        a.net = now == "on" && helper::state() == "on net";
+        if !a.ends {
+            a.now = now;
+        }
+        if now != "on" {
+            a.around.clear();
+        }
     }
     told(app);
 }
@@ -170,97 +159,122 @@ fn fly(app: &AppHandle) -> AppResult<()> {
     if !helper::ready() {
         return Err(AppError::new(ErrorCode::Unsupported, "설정의 아이폰 화면에서 에어드롭을 먼저 준비하세요."));
     }
+    let previous;
     {
         let mut air = held(&AIR);
-        if air.is_some() {
+        if let Some(a) = air.as_mut() {
+            a.visible = true;
             return Ok(());
         }
+        previous = helper::changed();
         helper::begin()?;
-        *air = Some(Air {
-            now: "starting",
-            net: false,
-            touched: Instant::now(),
-            ends: false,
-            link: None,
-            around: Vec::new(),
-        });
+        *air = Some(Air { now: "starting", visible: true, ends: false, around: Vec::new() });
     }
     told(app);
     let app = app.clone();
     std::thread::spawn(move || {
-        let went = stay(&app);
+        let went = stay(&app, previous);
         set(&app, "ending");
-        helper::end();
         let t = Instant::now();
-        while t.elapsed() < Duration::from_secs(45) && !matches!(helper::state().as_str(), "off" | "") {
-            if helper::state().starts_with("failed") {
-                eprintln!("airdrop helper: {}", helper::state());
-                if went.is_ok() {
-                    let _ = helper::rescue();
-                }
-                break;
+        let state = loop {
+            let s = helper::state();
+            if s == "off" || s.starts_with("failed") || t.elapsed() >= Duration::from_secs(75) {
+                break s;
+            }
+            if !helper::end() && t.elapsed() > Duration::from_secs(2) {
+                break s;
             }
             std::thread::sleep(Duration::from_millis(300));
+        };
+        if state != "off" && state != "failed: net" {
+            let _ = helper::rescue();
         }
-        let link = held(&AIR).take().and_then(|a| a.link);
-        if let Some(l) = link {
-            let _ = app.state::<Arc<App>>().platform.open_url(&l);
-        }
+        held(&AIR).take();
         told(&app);
-        if let Err(e) = went {
-            eprintln!("airdrop: {e}");
-            say(&app, "에어드롭을 켜지 못했습니다".into(), "인터넷은 곧 돌아옵니다".into(), Vec::new(), 6.0);
+        if state == "failed: net" {
+            say(
+                &app,
+                "이 Wi-Fi 연결을 유지할 수 없었습니다".into(),
+                "인터넷이 다시 연결됐습니다".into(),
+                Vec::new(),
+                6.0,
+            );
+        } else if state != "off" {
+            say(&app, "Wi-Fi를 복원하는 중입니다".into(), "잠시 후 연결을 확인하세요".into(), Vec::new(), 6.0);
+        } else if went.is_err() {
+            say(&app, "에어드롭을 켜지 못했습니다".into(), "원래 Wi-Fi로 돌아왔습니다".into(), Vec::new(), 6.0);
         }
     });
     Ok(())
 }
-fn stay(app: &AppHandle) -> Result<(), String> {
+fn stay(app: &AppHandle, previous: Option<std::time::SystemTime>) -> Result<(), String> {
     let t = Instant::now();
     let mut began = false;
-    let (index, own) = loop {
-        helper::keep();
-        let s = helper::state();
-        began |= s == "taking" || s.starts_with("on");
-        if held(&AIR).as_ref().is_none_or(|a| a.ends) {
-            return Ok(());
-        }
-        if began && s.starts_with("failed") || t.elapsed() > Duration::from_secs(60) {
-            return Err(format!("no link: {s}"));
-        }
-        if let Some(l) = helper::link().filter(|_| s.starts_with("on")) {
-            break l;
-        }
-        std::thread::sleep(Duration::from_millis(300));
-    };
-    // The door is opened once; who may come in is asked each time.
-    static DOOR: AtomicBool = AtomicBool::new(false);
-    if !DOOR.load(Ordering::SeqCst) {
-        let l = TcpListener::bind((Ipv6Addr::UNSPECIFIED, 8771)).map_err(|e| format!("door: {:?}", e.kind()))?;
-        take(app, l, NAME)?;
-        DOOR.store(true, Ordering::SeqCst);
-    }
-    let near = Near::new(Way { index, own }, &id(), Some(8771))?;
-    near.look(true);
-    let _beacon = helper::Beacon::new();
-    touch();
-    set(app, "on");
-    say(app, "에어드롭을 켰습니다".into(), format!("아이폰의 공유 › AirDrop에서 {NAME}을 고르세요"), Vec::new(), 6.0);
-    // Who does not want to talk to everybody is left alone for a while.
-    let mut missing = false;
-    let asked = Arc::new(Mutex::new(HashMap::<SocketAddr, Instant>::new()));
     loop {
         helper::keep();
-        std::thread::sleep(Duration::from_millis(400));
-        if held(&AIR).as_ref().is_none_or(|a| a.ends || a.touched.elapsed() > a.idle()) {
+        began |= helper::changed() != previous;
+        let s = helper::state();
+        began |= s == "taking" || s == "returning";
+        if began && held(&AIR).as_ref().is_none_or(|a| a.ends) {
             return Ok(());
         }
-        let state = helper::state();
-        if state == "on net" && held(&AIR).as_ref().is_some_and(|a| !a.net) {
-            set(app, "on");
-        } else if (missing || !state.is_empty()) && !state.starts_with("on") {
-            return Err(state);
+        if s == "on net" {
+            break;
         }
-        missing = state.is_empty();
+        if began && (s.starts_with("failed") || matches!(s.as_str(), "returning" | "off"))
+            || t.elapsed() > Duration::from_secs(100)
+        {
+            return Err("no station".into());
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let mut discovery = None;
+    let mut asked = HashMap::<SocketAddr, Instant>::new();
+    let mut since = Instant::now();
+    loop {
+        if !helper::keep() {
+            return Err("helper ended".into());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        let visible = {
+            let air = held(&AIR);
+            let Some(a) = air.as_ref().filter(|a| !a.ends) else { return Ok(()) };
+            a.visible
+        };
+        let state = helper::state();
+        if !state.is_empty() && state != "on net" {
+            return Err("station ended".into());
+        }
+        if !visible {
+            discovery = None;
+            asked.clear();
+            since = Instant::now();
+            if held(&AIR).as_ref().is_some_and(|a| a.now != "standby") {
+                set(app, "standby");
+            }
+            continue;
+        }
+        if discovery.is_none() {
+            let Ok(near) = discover(app) else {
+                if since.elapsed() > Duration::from_secs(10) {
+                    if let Some(a) = held(&AIR).as_mut() {
+                        a.visible = false;
+                    }
+                    say(app, "에어드롭을 켜지 못했습니다".into(), "인터넷 연결은 유지됩니다".into(), Vec::new(), 6.0);
+                }
+                continue;
+            };
+            discovery = Some((near, helper::Beacon::new()));
+            set(app, "on");
+            say(
+                app,
+                "에어드롭을 켰습니다".into(),
+                format!("아이폰의 공유 › AirDrop에서 {NAME}을 고르세요"),
+                Vec::new(),
+                6.0,
+            );
+        }
+        let Some((near, _)) = &discovery else { continue };
         let there = near.there();
         let gone = held(&AIR).as_mut().is_some_and(|a| {
             let n = a.around.len();
@@ -272,21 +286,35 @@ fn stay(app: &AppHandle) -> Result<(), String> {
         }
         for to in there {
             let known = held(&AIR).as_ref().is_some_and(|a| a.around.iter().any(|p| p.1 == to));
-            let mut all = asked.lock().unwrap_or_else(PoisonError::into_inner);
-            if known || all.get(&to).is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
+            if known || asked.get(&to).is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
                 continue;
             }
-            all.insert(to, Instant::now());
+            asked.insert(to, Instant::now());
             let app = app.clone();
             std::thread::spawn(move || {
                 let Ok(name) = ol_drop::hello(to) else { return };
-                if let Some(a) = held(&AIR).as_mut().filter(|a| a.around.iter().all(|p| p.1 != to)) {
+                if let Some(a) =
+                    held(&AIR).as_mut().filter(|a| a.visible && a.now == "on" && a.around.iter().all(|p| p.1 != to))
+                {
                     a.around.push((name, to));
                 }
                 told(&app);
             });
         }
     }
+}
+fn discover(app: &AppHandle) -> Result<Near, String> {
+    let (index, own) = helper::link().ok_or("no link")?;
+    // The door is opened once; who may come in is asked each time.
+    static DOOR: AtomicBool = AtomicBool::new(false);
+    if !DOOR.load(Ordering::SeqCst) {
+        let l = TcpListener::bind((Ipv6Addr::UNSPECIFIED, 8771)).map_err(|e| format!("door: {:?}", e.kind()))?;
+        take(app, l, NAME, true)?;
+        DOOR.store(true, Ordering::SeqCst);
+    }
+    let near = Near::new(Way { index, own }, &id(), Some(8771))?;
+    near.look(true);
+    Ok(near)
 }
 /// What the others see. The name of the computer is often nothing anybody would know again.
 const NAME: &str = "Chak";
@@ -332,6 +360,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         helper::setup(
             &exe.ok_or_else(|| AppError::new(ErrorCode::Unsupported, "이 앱에는 에어드롭 부품이 없습니다."))?,
         )?;
+        told(&h);
         Ok(view(&a))
     });
     let h = handle.clone();
@@ -346,13 +375,19 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         if a.demo {
             return Err(AppError::new(ErrorCode::Unsupported, "데모에서는 다른 기기와 연결하지 않습니다."));
         }
-        let is = held(&AIR).is_some();
+        let is = held(&AIR).as_ref().is_some_and(|a| a.visible);
         if parse_args::<Args>(args)?.on.unwrap_or(!is) {
             fly(&h)?;
         } else if let Some(a) = held(&AIR).as_mut() {
-            a.ends = true;
+            a.visible = false;
         }
         Ok(view(&a))
+    });
+    let h = handle.clone();
+    r.register(write("airdrop.release"), move |_, args| {
+        parse_args::<NoArgs>(args)?;
+        release();
+        Ok(view(&h.state::<Arc<App>>()))
     });
     // Who is there. Takes some seconds, for they answer when they like.
     r.register(read("airdrop.look"), move |_, args| {
@@ -374,9 +409,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             return Ok(json!({ "sent": null }));
         }
         let name = if to.is_ipv6() { NAME.to_owned() } else { h.state::<Arc<App>>().platform.host_name() };
-        touch();
         let went = ol_drop::send(to, &name, &files);
-        touch();
         match went {
             Ok(true) => Ok(json!({ "sent": true })),
             Ok(false) => Err(AppError::new(ErrorCode::PermissionDenied, "상대가 받지 않았습니다.")),

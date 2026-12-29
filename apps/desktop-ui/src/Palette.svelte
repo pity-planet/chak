@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { call, CommandError, subscribe, type AppInfo, type Found, type Iphone, type Link, type Preset, type SelectionContext, type SharePeer, type WindowInfo } from "./lib/api";
+  import { call, CommandError, subscribe, type AirDrop, type AppInfo, type Found, type Iphone, type Link, type Preset, type SelectionContext, type SharePeer, type WindowInfo } from "./lib/api";
   import AppIcon from "./lib/AppIcon.svelte";
   import { picOf, way, when } from "./lib/places";
   import { score } from "./lib/search";
@@ -45,6 +45,7 @@
   /** How it opens: a list, favourites and recent apps as orbs, or every app. Typing always goes to the list. */
   type Look = "list" | "ring" | "grid" | "files" | "phone";
   /** The iPhone beside this computer. Windows only; the Mac has all of this in the system. */
+  let air = $state.raw<AirDrop | null>(null);
   let phone = $state.raw<Iphone | null>(null);
   const LOOKS = $derived<[Look, string, Pic][]>([["list", "목록", "list"], ["ring", "원형", "ring"], ["grid", "모든 앱", "grid"], ["files", "파일", "notes"], ...(phone ? [["phone", "아이폰", "phone"] as [Look, string, Pic]] : [])]);
   const KEPT: readonly string[] = ["list", "ring", "grid", "files", "phone"];
@@ -70,7 +71,7 @@
       quiet(call("apps.recent", {}), []),
       quiet(call("links.list", {}), []),
     ]);
-    if (!MAC) phone = await call("iphone.get", {}).catch(() => null);
+    if (!MAC) [phone, air] = await Promise.all([call("iphone.get", {}).catch(() => null), call("airdrop.get", {}).catch(() => null)]);
     if (!phone && look === "phone") look = "list";
     peers = modules.some((m) => m.id === "share" && m.enabled) ? (await call("share.status", {}).then((s) => s.peers.filter((p) => p.linked), () => [])) : [];
     canFloat = windowModule && (await call("over.list", {}).then(() => true, () => false));
@@ -82,6 +83,7 @@
     void load();
     const stop = subscribe(({ type, payload }) => {
       if (type === "find.changed") again++;
+      if (type === "airdrop.changed") air = payload as AirDrop;
       if (type === "iphone.changed") phone = payload as Iphone;
       if (type === "slide.visibility") { if ((payload as { visible: boolean }).visible) void load(); else query = ""; }
     }, () => {});
@@ -141,6 +143,13 @@
       out.push({ ...pick("total_size", "전체 크기 보기"), detail: `${kinds} ${selection.count}개` }, pick("copy_names", "이름 복사"), pick("copy_paths", "경로 복사"));
     } else if (selection.kind === "text") {
       out.push({ ...pick("count_text", "글자 수 세기"), detail: `${selection.characters}자 선택됨` }, pick("copy_plain_text", "줄바꿈 없이 복사"));
+    }
+    if (air && air.air !== "ending") {
+      const on = air.air === "off" || air.air === "standby";
+      out.push({ id: "airdrop", group: "시스템", label: on ? "에어드롭 켜기" : "에어드롭 끄기", run: async () => {
+        if (!air?.ready) await call("surface.show", { page: "iphone" });
+        else air = await call("airdrop.air", { on });
+      } });
     }
     const byId = new Map(apps.map((a) => [a.id, a]));
     const app = (a: AppInfo, group: string): Item => ({
@@ -212,7 +221,7 @@
     if (look === "phone" && !query.trim()) return [...calls, ...told];
     if (!query.trim()) return [...calls, ...told.slice(0, 3), ...items];
     return [...(look === "phone" ? [] : items), ...calls, ...told]
-      .map((item, i) => ({ item, i, s: item.id === "iphone" && NAMES.test(query) ? -1e6 : score(query, `${item.label} ${item.detail ?? ""}`) }))
+      .map((item, i) => ({ item, i, s: item.id === "iphone" && NAMES.test(query) ? -1e6 : score(query, `${item.label} ${item.detail ?? ""}${item.id === "airdrop" ? " airdrop 아이폰 에어드랍" : ""}`) }))
       .filter((x): x is { item: Item; i: number; s: number } => x.s !== null)
       .sort((a, b) => a.s - b.s || a.i - b.i)
       .slice(0, 60)

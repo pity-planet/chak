@@ -25,9 +25,6 @@ pub fn at<E: std::fmt::Display>(what: &'static str) -> impl FnOnce(E) -> String 
 const CARDS: &[(&str, &str)] = &[("VEN_8086&DEV_A840", "149 --width 80 --he80 --aggregate --bz-block-ack")];
 /// How long the app may be silent before the card goes back.
 const SILENT: Duration = Duration::from_secs(30);
-/// Give the card back even if the app keeps asking.
-const LONGEST: Duration = Duration::from_secs(8 * 60 * 60);
-
 /// Where all of it lies. Never taken from outside.
 pub fn home() -> PathBuf {
     PathBuf::from(r"C:\Program Files\Chak AirDrop")
@@ -224,31 +221,95 @@ fn part(exe: &str, with: &[&str]) -> Done<Child> {
 fn ended(c: &mut Child) -> bool {
     !matches!(c.try_wait(), Ok(None))
 }
-fn speak(card: &Card, stop: &Flag, alive: &Flag, station: bool) -> Done {
+#[derive(Default)]
+struct Station {
+    joined: bool,
+    lost: Option<Duration>,
+}
+
+impl Station {
+    fn line(&mut self, line: &[u8], now: Duration) {
+        let text = String::from_utf8_lossy(line).to_ascii_lowercase();
+        let (station, state) = if let Some((_, s)) = text.rsplit_once("station:") {
+            (true, s)
+        } else if let Some((_, s)) = text.rsplit_once("event: wifi ") {
+            (false, s)
+        } else {
+            return;
+        };
+        match state.split_whitespace().next().unwrap_or("").trim_end_matches([':', ',']) {
+            "connected" | "up" => {
+                self.joined |= station && state.trim_start().starts_with("connected");
+                self.lost = None;
+            }
+            "disconnected" | "disconnect" | "down" | "lost" | "failed" | "connecting" | "reconnecting"
+            | "deauthenticated" | "deauth" | "disassociated" | "disassoc" | "retrying"
+                if self.joined =>
+            {
+                self.lost.get_or_insert(now);
+            }
+            _ => {}
+        }
+    }
+    fn expired(&self, now: Duration) -> bool {
+        (!self.joined && now >= Duration::from_secs(25)) || self.lost.is_some_and(|t| now - t > Duration::from_secs(40))
+    }
+}
+
+#[test]
+fn station_deadlines() {
+    let sec = Duration::from_secs;
+    let mut s = Station::default();
+    s.line(b"event: wifi connected", sec(1));
+    assert!(!s.expired(sec(24)) && s.expired(sec(25)));
+    s.line(b"station: connected", sec(2));
+    s.line(b"event: wifi disconnected", sec(10));
+    s.line(b"station: reconnecting", sec(30));
+    assert!(!s.expired(sec(50)) && s.expired(sec(51)));
+    s.line(b"event: wifi connected", sec(52));
+    assert!(!s.expired(sec(100)));
+    s.line(b"station: disconnected", sec(101));
+    assert!(s.expired(sec(142)));
+}
+
+fn speak(card: &Card, stop: &Flag, alive: &Flag) -> Done {
     let firmware = home().join("firmware").to_string_lossy().into_owned();
     let mut how: Vec<&str> = card.how.split(' ').collect();
     how.extend(["--firmware", &firmware]);
     let config = wlan::file();
-    if station {
-        how.extend(["--sta-config", config.to_str().ok_or("station path")?]);
-    }
-    let mut radio = part("winawdl_radio", &how)?;
+    how.extend(["--sta-config", config.to_str().ok_or("station path")?]);
+    let mut radio = part("winawdl_radio", &how).map_err(|_| "net")?;
+    let begun = Instant::now();
     std::thread::sleep(Duration::from_millis(1000));
     let mut link = part("awdld", &["-c", "149", "-r"]);
-    let (begun, mut heard, mut tries) = (Instant::now(), Instant::now(), 0);
-    let mut log = station.then(|| std::fs::File::open(home().join("winawdl_radio.log")).ok()).flatten();
+    let mut heard = begun;
+    let mut next_link = begun;
+    let mut log = std::fs::File::open(home().join("winawdl_radio.log"));
+    let mut station = Station::default();
     let mut tail = Vec::new();
     let mut end = Ok(());
-    while !stop.is_up() && begun.elapsed() < LONGEST {
-        if let Some(f) = &mut log {
-            const UP: &[u8] = b"station: connected";
+    while !stop.is_up() {
+        let now = begun.elapsed();
+        let joined = station.joined;
+        if let Ok(f) = &mut log {
             let _ = f.take(65536).read_to_end(&mut tail);
-            if tail.windows(UP.len()).any(|s| s == UP) {
-                note("on net");
-                let _ = wlan::clear();
-                log = None;
+            if let Some(i) = tail.iter().rposition(|b| *b == b'\n') {
+                for line in tail[..i].split(|b| *b == b'\n') {
+                    station.line(line, now);
+                }
+                tail.drain(..=i);
             }
-            tail.drain(..tail.len().saturating_sub(UP.len()));
+            if tail.len() > 65536 {
+                tail.clear();
+            }
+        }
+        if station.expired(now) || ended(&mut radio) {
+            end = Err("net".into());
+            break;
+        }
+        if !joined && station.joined {
+            note("on net");
+            let _ = wlan::clear();
         }
         if alive.is_up() {
             heard = Instant::now();
@@ -256,18 +317,10 @@ fn speak(card: &Card, stop: &Flag, alive: &Flag, station: bool) -> Done {
         if heard.elapsed() > SILENT {
             break;
         }
-        if ended(&mut radio) {
-            end = Err("the radio ended".into());
-            break;
-        }
-        if link.as_mut().map_or(true, ended) {
-            tries += 1;
-            if tries > 8 {
-                end = Err("the link ended".into());
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(700));
+        // A broken AirDrop link must not tear down a working station.
+        if Instant::now() >= next_link && link.as_mut().map_or(true, ended) {
             link = part("awdld", &["-c", "149", "-r"]);
+            next_link = Instant::now() + Duration::from_secs(5);
         }
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -298,11 +351,13 @@ pub fn run() -> Done {
     }
     wlan::restore(&card)?;
     crate::tap::check_selected()?;
-    let station = wlan::save(&card)?;
-    let went = card.lend().and_then(|()| {
-        note("on");
-        speak(&card, &stop, &alive, station)
-    });
+    let went = if !wlan::save(&card)? {
+        Err("net".into())
+    } else if stop.is_up() {
+        Ok(())
+    } else {
+        card.lend().and_then(|()| speak(&card, &stop, &alive))
+    };
     note("returning");
     let cleared = wlan::clear();
     card.take_back()?;

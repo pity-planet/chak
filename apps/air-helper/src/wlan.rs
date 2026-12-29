@@ -44,7 +44,7 @@ fn tag(xml: &str, name: &str) -> Option<String> {
     }
 }
 
-fn config(ssid: &[u8], mac: [u8; 6], ch: u32, tap: &str, xml: &str) -> Option<Vec<u8>> {
+fn config(ssid: &[u8], mac: [u8; 6], ch: u32, tap: &str, xml: &str, live: DOT11_AUTH_ALGORITHM) -> Option<Vec<u8>> {
     let auth = tag(xml, "authentication")?;
     let key = match auth.as_str() {
         "open" if tag(xml, "encryption")? == "none" => "open=1".to_owned(),
@@ -72,7 +72,7 @@ fn config(ssid: &[u8], mac: [u8; 6], ch: u32, tap: &str, xml: &str) -> Option<Ve
         return None;
     }
     let [a, b, c, d, e, f] = mac;
-    let sae = if auth == "WPA3SAE" { "require_sae=1\n" } else { "" };
+    let sae = if live == DOT11_AUTH_ALGO_WPA3_SAE { "require_sae=1\n" } else { "" };
     let rest = format!("\nbssid={a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}\nchannel={ch}\ntap={tap}\nba=1\ntap_writers=1\nhe=0\n{key}\n{sae}");
     Some([b"ssid=", ssid, rest.as_bytes()].concat())
 }
@@ -169,7 +169,14 @@ impl Wlan {
         };
         let tap = fs::read_to_string(home().join("tap.txt")).ok()?;
         let xml = self.profile(&name(&c.strProfileName), WLAN_PROFILE_GET_PLAINTEXT_KEY).ok()?;
-        config(wanted, chosen.dot11Bssid, channel(chosen.ulChCenterFrequency)?, &tap, &xml)
+        config(
+            wanted,
+            chosen.dot11Bssid,
+            channel(chosen.ulChCenterFrequency)?,
+            &tap,
+            &xml,
+            c.wlanSecurityAttributes.dot11AuthAlgorithm,
+        )
     }
 }
 
@@ -182,6 +189,7 @@ pub fn save(card: &Card) -> Done<bool> {
     let (w, names) = Wlan::open(card)?;
     let current = w.current();
     let former = current.as_ref().map(|c| name(&c.strProfileName)).filter(|n| names.contains(n));
+    let Some(text) = current.as_ref().filter(|_| former.is_some()).and_then(|c| w.station(c)) else { return Ok(false) };
     let mut profiles = Vec::new();
     for n in names {
         let xml = w.profile(&n, 0)?;
@@ -196,7 +204,6 @@ pub fn save(card: &Card) -> Done<bool> {
         let _ = fs::remove_file(tmp);
         result.map_err(at("profiles"))?;
     }
-    let Some(text) = current.as_ref().and_then(|c| w.station(c)) else { return Ok(false) };
     if fs::write(file(), text).is_err() {
         clear()?;
         return Ok(false);
@@ -212,21 +219,40 @@ pub fn restore(card: &Card) -> Done {
     let (former, profiles): Saved =
         serde_json::from_slice(&fs::read(&path).map_err(at("profiles"))?).map_err(|_| "bad profile backup")?;
     let start = Instant::now();
-    let (w, existing) = loop {
-        match Wlan::open(card) {
-            Ok(pair) => break pair,
-            Err(e) if start.elapsed() >= Duration::from_secs(15) => return Err(e),
+    loop {
+        let last = start.elapsed() >= Duration::from_secs(30);
+        match put_back(card, former.as_deref(), &profiles, last) {
+            Ok(()) => return fs::remove_file(&path).map_err(at("profiles")),
+            Err(e) if !retry(&e) || last => return Err(e),
             _ => std::thread::sleep(Duration::from_millis(250)),
         }
-    };
+    }
+}
+
+fn retry(e: &str) -> bool {
+    matches!(e, "WLAN 5023" | "WLAN 2" | "WLAN 1168" | "WLAN 21" | "not all profiles are back")
+        || e.starts_with("interface:")
+}
+
+fn put_back(card: &Card, former: Option<&str>, profiles: &[(String, String)], last: bool) -> Done {
+    let (w, existing) = Wlan::open(card)?;
     let mut order = Vec::new();
-    let mut done = Ok(());
+    let mut pending = None;
+    let mut remember = |code| {
+        if let Err(e) = check(code) {
+            if retry(&e) {
+                pending = Some(e);
+            }
+        }
+    };
     // SAFETY: the strings live through each call, including every pointer in the order array.
     unsafe {
         for (n, xml) in profiles {
-            let code = WlanSetProfile(w.0, &w.1, 0, &HSTRING::from(xml), PCWSTR::null(), true, None, &mut 0);
-            done = done.and(check(code));
-            order.push(n);
+            if !existing.contains(n) {
+                let code = WlanSetProfile(w.0, &w.1, 0, &HSTRING::from(xml), PCWSTR::null(), true, None, &mut 0);
+                remember(code);
+            }
+            order.push(n.clone());
         }
         for n in existing {
             if !order.contains(&n) {
@@ -236,8 +262,8 @@ pub fn restore(card: &Card) -> Done {
         let wide: Vec<_> = order.iter().map(HSTRING::from).collect();
         let names: Vec<_> = wide.iter().map(|s| PCWSTR(s.as_ptr())).collect();
         // That all are there matters. Windows may well move the one it connects to.
-        let _ = WlanSetProfileList(w.0, &w.1, &names, None);
-        if let Some(n) = former {
+        remember(WlanSetProfileList(w.0, &w.1, &names, None));
+        if let Some(n) = former.filter(|n| !w.current().is_some_and(|c| name(&c.strProfileName) == *n)) {
             let profile = HSTRING::from(n);
             let params = WLAN_CONNECTION_PARAMETERS {
                 wlanConnectionMode: wlan_connection_mode_profile,
@@ -245,20 +271,32 @@ pub fn restore(card: &Card) -> Done {
                 dot11BssType: dot11_BSS_type_infrastructure,
                 ..Default::default()
             };
-            let _ = WlanConnect(w.0, &w.1, &params, None);
+            remember(WlanConnect(w.0, &w.1, &params, None));
         }
     }
-    done?;
+    // On the final pass the profile list decides, even if Windows is still busy reordering it.
+    if !last {
+        if let Some(e) = pending {
+            return Err(e);
+        }
+    }
     let now = Wlan::open(card)?.1;
-    if order.iter().any(|n| !now.contains(n)) {
+    if profiles.iter().any(|(n, _)| !now.contains(n)) {
         return Err("not all profiles are back".into());
     }
-    fs::remove_file(path).map_err(at("profiles"))
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn interface_not_ready() {
+        for code in [5023, 2, 1168, 21] {
+            assert!(retry(&check(code).unwrap_err()));
+        }
+        assert!(!retry(&check(5).unwrap_err()));
+    }
     #[test]
     fn channels() {
         for (khz, ch) in [(2412000, 1), (2472000, 13), (2484000, 14), (5220000, 44), (5745000, 149), (5825000, 165)] {
@@ -276,14 +314,17 @@ mod tests {
     }
     #[test]
     fn station_text() {
-        let make = |xml: &str| config(&[255], [0, 1, 2, 3, 4, 255], 44, "{id}", xml);
+        let make = |xml: &str| config(&[255], [0, 1, 2, 3, 4, 255], 44, "{id}", xml, DOT11_AUTH_ALGO_RSNA_PSK);
         let open = "<authentication>open</authentication><encryption>none</encryption>";
         assert!(
             make(open).unwrap()
                 == b"ssid=\xff\nbssid=00:01:02:03:04:ff\nchannel=44\ntap={id}\nba=1\ntap_writers=1\nhe=0\nopen=1\n"
         );
         let xml="<authentication>WPA3SAE</authentication><protected>false</protected><keyType>passPhrase</keyType><keyMaterial>1234&amp;678</keyMaterial>";
-        assert!(make(xml).unwrap().ends_with(b"passphrase=1234&678\nrequire_sae=1\n"));
+        assert!(make(xml).unwrap().ends_with(b"passphrase=1234&678\n"));
+        assert!(config(&[255], [0; 6], 7, "{id}", xml, DOT11_AUTH_ALGO_WPA3_SAE)
+            .unwrap()
+            .ends_with(b"passphrase=1234&678\nrequire_sae=1\n"));
         let raw = xml.replace("WPA3SAE", "WPA2PSK").replace("passPhrase", "networkKey");
         assert!(make(&raw).is_none());
         assert!(make(&raw.replace("1234&amp;678", &"a".repeat(64)))
@@ -292,7 +333,7 @@ mod tests {
         assert!(make(&xml.replace("WPA3SAE", "WPA2")).is_none());
         assert!(make(&xml.replace("1234", "&#10;1234")).is_none());
         for c in [0, 10, 13] {
-            assert!(config(&[c], [0; 6], 1, "{id}", open).is_none())
+            assert!(config(&[c], [0; 6], 1, "{id}", open, DOT11_AUTH_ALGO_80211_OPEN).is_none())
         }
     }
 }

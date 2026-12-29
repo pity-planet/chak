@@ -14,7 +14,7 @@
   let drop = $state.raw<AirDrop | null>(null);
   let round = $state.raw<{ name: string; at: string }[] | null>(null), looks = $state(false);
   const give = (at: string) => act(async () => { const r = await call("airdrop.send", { at }); return r.sent ? "보냈습니다" : undefined; });
-  const AIR = { off: "", starting: "Wi-Fi를 넘겨받는 중", on: "켜짐", ending: "Wi-Fi를 복원하는 중" } as const;
+  const AIR = { off: "", starting: "Wi-Fi를 넘겨받는 중", on: "켜짐", standby: "대기 중", ending: "Wi-Fi를 복원하는 중" } as const;
   const seek = () => act(async () => { looks = true; try { round = await call("airdrop.look", {}); } finally { looks = false; } });
   /** All that are paired; asked for once, since it takes a moment. */
   let all = $state<AppleDevice[]>([]);
@@ -79,9 +79,10 @@
   {#if drop}
     <h2>에어드롭 (시험 중)</h2>
     <div class="group">
-      <div class="row"><span class="grow">아이폰과 아이패드<span class="note" id="why-air">{drop.air === "on" ? `아이폰의 공유 › AirDrop에서 Chak을 고르세요. ${drop.net ? "인터넷이 유지됩니다. 30분" : "Wi-Fi 인터넷 연결을 확인할 수 없습니다. 5분"} 동안 쓰지 않으면 저절로 꺼집니다` : drop.ready ? "아이폰은 설정 › 일반 › AirDrop을 ‘모든 사람’으로 두세요" : drop.can ? "준비하려면 관리자 허용이 필요합니다" : "이 앱에 Wi-Fi 카드를 다루는 부품이 없습니다"}{#if drop.ready || drop.can} 켜거나 끌 때 인터넷이 10~20초 동안 끊깁니다.{#if drop.air === "off"} 일부 네트워크에서는 끌 때까지 인터넷을 쓸 수 없습니다.{/if}{/if}</span></span>
+      <div class="row"><span class="grow">아이폰과 아이패드<span class="note" id="why-air">{drop.air === "on" ? "아이폰의 공유 › AirDrop에서 Chak을 고르세요." : drop.air === "standby" ? "이 PC는 보이지 않습니다. 다시 켜면 바로 쓸 수 있습니다." : drop.ready ? "아이폰은 설정 › 일반 › AirDrop을 ‘모든 사람’으로 두세요." : drop.can ? "준비하려면 관리자 허용이 필요합니다." : "이 앱에 Wi-Fi 카드를 다루는 부품이 없습니다."}{#if drop.ready || drop.can} 처음 켤 때만 인터넷이 10~20초 동안 끊깁니다. 끄면 인터넷 연결을 유지한 채 대기합니다.{/if}</span></span>
         {#if drop.air !== "off"}<State tone={drop.air === "on" ? "good" : "wait"} text={AIR[drop.air]} />{/if}
         {#if drop.ready}<Switch checked={drop.air === "on" || drop.air === "starting"} disabled={drop.air === "ending"} label="아이폰과 아이패드와 에어드롭" describedby="why-air" onchange={(on) => act(async () => { drop = await call("airdrop.air", { on }); })} />{:else if drop.can}<button class="btn strong" type="button" onclick={() => act(async () => { drop = await call("airdrop.setup", {}); })}>준비하기</button>{/if}</div>
+      {#if drop.net}<div class="row"><span class="grow">Windows에서 Wi-Fi 관리하기<span class="note">되돌리는 동안 인터넷이 잠시 끊깁니다.</span></span><button class="btn" type="button" onclick={() => act(async () => { drop = await call("airdrop.release", {}); })}>원래 Wi-Fi로 되돌리기</button></div>{/if}
       {#if drop.air === "on"}<div class="row"><span class="grow">보낼 곳{#if !drop.around.length}<span class="note">가까운 기기를 찾는 중입니다. 받는 기기의 화면이 켜져 있어야 합니다</span>{/if}</span>{#each drop.around as p (p.at)}<button class="btn" type="button" onclick={() => give(p.at)}>{p.name}</button>{/each}</div>{/if}
       <div class="row"><span class="grow">같은 Wi-Fi의 맥과 주고받기<span class="note" id="why-drop">맥의 터미널에서 defaults write com.apple.NetworkBrowser BrowseAllInterfaces 1 을 한 번 실행하고 다시 로그인하면 서로 보입니다</span></span><Switch checked={drop.on} label="같은 Wi-Fi의 맥과 주고받기" describedby="why-drop" onchange={(on) => act(async () => { drop = await call("airdrop.set", { on }); })} /></div>
       <div class="row"><span class="grow">가까운 기기{#if round && !round.length}<span class="note">지금은 없습니다</span>{/if}</span>{#each round ?? [] as p (p.at)}<button class="btn" type="button" onclick={() => give(p.at)}>{p.name}</button>{/each}<button class="btn" type="button" disabled={looks} onclick={seek}>{looks ? "찾는 중" : "찾기"}</button></div>

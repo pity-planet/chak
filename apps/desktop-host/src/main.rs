@@ -255,6 +255,8 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
                 }
             }
             if p == Presence::Awake {
+                #[cfg(windows)]
+                airdrop::release();
                 app.state::<Arc<share::Shares>>().wake();
             }
             focus::presence_changed(&app, p);

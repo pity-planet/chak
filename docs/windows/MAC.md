@@ -2,6 +2,7 @@
 
 윈도우에서 바뀐 것 가운데 맥에 필요한 것만 모았습니다. 이 문서만 읽어도 시작할 수 있습니다. 자세한 내용은 [REPORT.md](REPORT.md)에 있습니다.
 
+- 공용 `Palette.svelte`, `settings/Iphone.svelte`, `lib/api.ts`, `lib/deeds.ts`에 Windows 에어드롭 대기와 Wi-Fi 복원 명령을 추가했다. 맥 검색창에서는 호출하지 않는다.
 - 가지: `windows` (Pull Request 1). 맥에서 확인하기 전에는 `main`에 합치지 않습니다.
 - `crates/platform-macos`는 윈도우에서 한 줄도 고치지 않았습니다.
 - **윈도우 PC에서는 맥용으로 컴파일해 보지 못했습니다.** 빌드가 되는지부터 확인합니다.

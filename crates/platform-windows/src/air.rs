@@ -22,12 +22,21 @@ use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLE
 const HOME: &str = r"C:\Program Files\Chak AirDrop";
 /// Whether an administrator has set it up.
 pub fn ready() -> bool {
-    Path::new(HOME).join("print.txt").is_file() && Path::new(HOME).join("tap.txt").is_file()
+    (Path::new(HOME).join("print.txt").is_file() && Path::new(HOME).join("tap.txt").is_file()) && is_current()
+}
+/// An older helper than the one that came with this app has to be set up anew.
+fn is_current() -> bool {
+    let of = |p: &Path| p.metadata().ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
+    parts().is_none_or(|new| of(&new) == of(&Path::new(HOME).join("chak-air.exe")))
 }
 /// Where it can be set up from, when it lies beside this app.
 pub fn parts() -> Option<PathBuf> {
     let p = std::env::current_exe().ok()?.parent()?.join("airdrop").join("chak-air.exe");
     p.is_file().then_some(p)
+}
+/// Distinguish a quick failure from the previous run's final state.
+pub fn changed() -> Option<std::time::SystemTime> {
+    Path::new(HOME).join("state.txt").metadata().ok()?.modified().ok()
 }
 /// What the helper says it does: `taking`, `on`, `returning`, `off`, or `failed: ` and why.
 pub fn state() -> String {
@@ -49,21 +58,23 @@ pub fn begin() -> AppResult<()> {
 pub fn rescue() -> AppResult<()> {
     task("Chak AirDrop back")
 }
-fn raise(name: PCWSTR) {
+fn raise(name: PCWSTR) -> bool {
     // SAFETY: the handle is closed right after its only use.
     unsafe {
         if let Ok(h) = OpenEventW(EVENT_MODIFY_STATE, false, name) {
-            let _ = SetEvent(h);
+            let sent = SetEvent(h).is_ok();
             let _ = CloseHandle(h);
+            return sent;
         }
     }
+    false
 }
 /// Without this now and then the helper gives the card back by itself.
-pub fn keep() {
-    raise(w!(r"Global\ChakAirAlive"));
+pub fn keep() -> bool {
+    raise(w!(r"Global\ChakAirAlive"))
 }
-pub fn end() {
-    raise(w!(r"Global\ChakAirStop"));
+pub fn end() -> bool {
+    raise(w!(r"Global\ChakAirStop"))
 }
 /// The link, once it is there: its number, and this computer's address on it.
 pub fn link() -> Option<(u32, Ipv6Addr)> {

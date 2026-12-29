@@ -219,7 +219,7 @@ export interface NearState { paired: boolean; waits: boolean; pin: string | null
 /** The network this computer makes for phones and tablets. Windows only. */
 export interface DirectState { on: boolean; guests: number; name: string; svg: string }
 /** Windows only. `air`: the Wi-Fi card lent to it, which takes the network away meanwhile; `left`: seconds until that ends by itself. */
-export interface AirDrop { on: boolean; ready: boolean; can: boolean; net: boolean; air: "off" | "starting" | "on" | "ending"; left: number | null; around: { name: string; at: string }[] }
+export interface AirDrop { on: boolean; ready: boolean; can: boolean; net: boolean; air: "off" | "starting" | "standby" | "on" | "ending"; left: number | null; around: { name: string; at: string }[] }
 /** A screen of this computer on a tablet. Windows only. */
 export interface PadState { on: boolean; seen: boolean; address: string; svg: string }
 export interface Iphone {
@@ -836,6 +836,7 @@ interface Commands {
   "airdrop.set": [{ on: boolean }, AirDrop];
   "airdrop.setup": [Record<string, never>, AirDrop];
   "airdrop.air": [{ on?: boolean }, AirDrop];
+  "airdrop.release": [Record<string, never>, AirDrop];
   "airdrop.look": [Record<string, never>, { name: string; at: string }[]];
   "airdrop.send": [{ at: string }, { sent: boolean | null }];
   "iphone.direct": [Record<string, never>, DirectState];
