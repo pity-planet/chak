@@ -39,6 +39,7 @@ pub fn level(app: &AppHandle, display: &str, level: f64) {
             buttons: Vec::new(),
             hold: Some(0.9),
             page: "dial",
+            open: None,
         };
         std::thread::sleep(RESTS / 3);
         if TURN.load(Ordering::SeqCst) != turn {

@@ -28,7 +28,7 @@ pub struct Form {
     pub scale: f64,
 }
 /// How far a point is outside of the form; less than nothing inside.
-fn outside(f: &Form, x: f64, y: f64) -> f64 {
+pub(crate) fn outside(f: &Form, x: f64, y: f64) -> f64 {
     let r = f.radius.min(f.at.w / 2.0).min(f.at.h / 2.0);
     let dx = (x - f.at.x - f.at.w / 2.0).abs() - f.at.w / 2.0 + r;
     let dy = (y - f.at.y - f.at.h / 2.0).abs() - f.at.h / 2.0 + r;
@@ -141,6 +141,11 @@ impl Shown {
             }
             let _ = DeleteDC(paper);
             let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+            // Under a window that is not above all others it must not be either, or it would lie on it.
+            if GetWindowLongW(HWND(owner as _), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0 {
+                let _ =
+                    SetWindowPos(window, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
             (fine && SetWindowPos(window, Some(HWND(owner as _)), 0, 0, 0, 0, how).is_ok()).then_some(s)
         }
     }

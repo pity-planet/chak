@@ -36,10 +36,23 @@ struct Up {
     card: Rect,
     edge: Edge,
     k: f64,
-    many: bool,
-    wide: bool,
+    how: How,
+}
+/// Whether others wait behind it, whether it is the wide one, and whether it is a phone, whose corners are rounder.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct How {
+    pub many: bool,
+    pub wide: bool,
+    pub phone: bool,
 }
 impl Up {
+    fn radius(&self) -> f64 {
+        if self.how.phone {
+            ol_platform_windows::mirror::radius(self.card.w, self.card.h)
+        } else {
+            8.0 * self.k
+        }
+    }
     fn window(&self) -> Rect {
         let (rim, end, handle) = (RIM * self.k, END * self.k, HANDLE * self.k);
         let c = &self.card;
@@ -54,22 +67,36 @@ impl Up {
         let (from, wide) = if self.edge == Edge::Right { (c.x - rim, c.w + rim) } else { (c.x, c.w + rim) };
         let side = if self.edge == Edge::Right { from } else { c.x + c.w };
         // A corner of the window is round, and what shows there is ours.
-        let corner = 8.0 * k;
+        let corner = self.radius();
         let (half, reach) = if open { OPEN } else { REST };
         let (half, reach) = ((half + 14.0) * k, reach * k);
         let handle = if self.edge == Edge::Right { from - reach } else { c.x + c.w + rim };
-        vec![
+        let mut all = vec![
             Spot::Box(Rect::new(from, 0.0, wide, c.y + 1.0)),
             Spot::Box(Rect::new(from, c.y + c.h - 1.0, wide, w.h - c.y - c.h + 1.0)),
             Spot::Box(Rect::new(side, 0.0, rim + 1.0, w.h)),
             Spot::Box(Rect::new(c.x, c.y, corner / 3.0, corner)),
             Spot::Box(Rect::new(handle, w.h / 2.0 - half, reach + 1.0, 2.0 * half)),
-        ]
+        ];
+        if self.how.phone {
+            // What of its corners is ours, in steps.
+            for i in 0..16 {
+                let (y, deep) = (corner * f64::from(i) / 16.0, corner / 16.0 + 1.0);
+                let away = corner - y;
+                let wide = corner - (corner * corner - away * away).max(0.0).sqrt() + 2.0;
+                for x in [c.x, c.x + c.w - wide] {
+                    all.push(Spot::Box(Rect::new(x, c.y + y, wide, deep)));
+                    all.push(Spot::Box(Rect::new(x, c.y + c.h - y - deep, wide, deep)));
+                }
+            }
+        }
+        all
     }
     fn value(&self, turn: u64, way: &str, reduce: bool) -> Value {
         let (w, k) = (self.window(), self.k);
         json!({
-            "turn": turn, "way": way, "edge": self.edge, "w": w.w / k, "h": w.h / k, "many": self.many, "wide": self.wide,
+            "turn": turn, "way": way, "edge": self.edge, "w": w.w / k, "h": w.h / k, "many": self.how.many, "wide": self.how.wide,
+            "phone": self.how.phone, "radius": self.radius() / k,
             "card": [(self.card.x - w.x) / k, (self.card.y - w.y) / k, self.card.w / k, self.card.h / k], "reduce": reduce,
         })
     }
@@ -127,16 +154,8 @@ fn tell(app: &AppHandle, up: &Up, way: &str, reduce: bool) -> u64 {
 }
 
 /// Lets the form come and shows the window in it. `seat` puts that window at its place, which nobody sees.
-pub fn come(
-    app: &AppHandle,
-    card: Rect,
-    edge: Edge,
-    k: f64,
-    (many, wide): (bool, bool),
-    reduce: bool,
-    seat: impl FnOnce(Option<isize>),
-) {
-    let up = Up { card, edge, k, many, wide };
+pub fn come(app: &AppHandle, card: Rect, edge: Edge, k: f64, how: How, reduce: bool, seat: impl FnOnce(Option<isize>)) {
+    let up = Up { card, edge, k, how };
     let Some(h) = window(app) else { return seat(None) };
     let there = held(&UP).replace(up).is_some();
     if overlay::put(h, up.window()).is_err() {
@@ -244,7 +263,7 @@ mod tests {
     fn the_window_lies_free_in_the_form() {
         for edge in [Edge::Left, Edge::Right] {
             let card = Rect::new(if edge == Edge::Left { 0.0 } else { 2112.0 }, 56.0, 768.0, 1688.0);
-            let up = Up { card, edge, k: 2.0, many: true, wide: false };
+            let up = Up { card, edge, k: 2.0, how: How { many: true, wide: false, phone: edge == Edge::Left } };
             let w = up.window();
             // Flush with the side of the screen, with room for the handle at the other.
             assert_eq!(if edge == Edge::Left { w.x } else { w.x + w.w }, if edge == Edge::Left { 0.0 } else { 2880.0 });

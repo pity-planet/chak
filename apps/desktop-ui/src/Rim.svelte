@@ -10,7 +10,7 @@
   import { follow } from "./look/paint";
   import Pix, { type Pic } from "./look/Pix.svelte";
 
-  const END = 31, RIM = 6, RADIUS = 8, ROW = 34, WIDE = 118, STAGE = [150, 200] as const;
+  const END = 31, RIM = 6, ROW = 34, WIDE = 118, STAGE = [150, 200] as const;
   const LIVELY: Spring = [300, 25], CALM: Spring = [210, 28];
   let v = $state<RimFlow | null>(null);
   let open = $state(false), lid = $state(true), settled = $state(false), over = $state(-1);
@@ -27,12 +27,13 @@
   const place = (along: number, far: number) => [right ? v!.w - far : far, along] as const;
   const rows = $derived<[string, Pic, string][]>(!v ? [] : [
     ["in", right ? "right" : "left", "넣기"], ...(v.many ? [["next", "stack", "다음 앱"] as [string, Pic, string]] : []),
-    ["width", v.wide ? "minus" : "plus", v.wide ? "좁게" : "넓게"], ["out", "out", "창으로 꺼내기"],
+    ...(v.phone ? [["home", "phone", "홈 화면"], ["apps", "windows", "앱 전환"]] as [string, Pic, string][] : [["width", v.wide ? "minus" : "plus", v.wide ? "좁게" : "넓게"] as [string, Pic, string]]), ["out", "out", "창으로 꺼내기"],
   ]);
   /** The way through to the window, a hair smaller than that, so that nothing shines through between the two. */
   function hole(): string {
-    const [x, y, w, h] = v!.card, a = x + 0.5, b = y + 0.5, c = x + w - 0.5, d = y + h - 0.5, r = RADIUS;
-    return `M${a + r} ${b}H${c - r}Q${c} ${b} ${c} ${b + r}V${d - r}Q${c} ${d} ${c - r} ${d}H${a + r}Q${a} ${d} ${a} ${d - r}V${b + r}Q${a} ${b} ${a + r} ${b}Z`;
+    const [x, y, w, h] = v!.card, a = x + 0.5, b = y + 0.5, c = x + w - 0.5, d = y + h - 0.5, r = v!.radius;
+    const turn = (x: number, y: number) => `A${r} ${r} 0 0 1 ${x} ${y}`;
+    return `M${a + r} ${b}H${c - r}${turn(c, b + r)}V${d - r}${turn(c - r, d)}H${a + r}${turn(a, d - r)}V${b + r}${turn(a + r, b)}Z`;
   }
   function draw() {
     if (!v) return;

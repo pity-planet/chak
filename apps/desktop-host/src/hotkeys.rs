@@ -82,7 +82,7 @@ const ACTIONS: &[ActionDef] = &[
     system_action("help", "선택한 것으로 할 일 또는 검색 열기", "F1", "ring.help", "{}"),
     system_action("ring_open", "링 메뉴 열기/닫기", "Alt+Shift+W", "ring.open", "{}"),
     #[cfg(windows)]
-    system_action("iphone", "아이폰 조작 시작", "Alt+Shift+I", "iphone.drive", r#"{"on":true}"#),
+    system_action("iphone", "아이폰 열기", "Alt+Shift+I", "iphone.open", "{}"),
     window_action("now", "음악·타이머 열기/닫기", "", "slide.toggle", r#"{"page":"now"}"#),
     window_action("today_open", "오늘 열기/닫기", "Alt+Shift+T", "slide.toggle", r#"{"page":"today"}"#),
     window_action("toggle_slide", "옆 패널 열기/닫기", "Alt+Shift+P", "slide.toggle", "{}"),

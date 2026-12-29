@@ -214,6 +214,11 @@ fn inspect(h: HWND) -> Option<WindowInfo> {
     }
 }
 
+/// How the other parts know this window, if it is one that can be used.
+pub(crate) fn id_of(h: HWND) -> Option<String> {
+    identity(h).map(|(k, _)| k.encode())
+}
+
 pub fn list() -> AppResult<Vec<WindowInfo>> {
     extern "system" fn collect(h: HWND, p: LPARAM) -> BOOL {
         // SAFETY: callback is synchronous and the vector is exclusively borrowed.

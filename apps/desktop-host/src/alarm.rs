@@ -441,6 +441,8 @@ fn turn(app: &AppHandle) {
         ],
         hold: None,
         page: "today",
+        #[cfg(windows)]
+        open: None,
     };
     show(app, note, Some(r.token));
     let app = app.clone();
@@ -483,6 +485,8 @@ fn unheard(time: &str, label: &str) -> Note {
         buttons: vec![("확인", "", Value::Null)],
         hold: Some(3600.0),
         page: "today",
+        #[cfg(windows)]
+        open: None,
     }
 }
 // ---- saying something -----------------------------------------------------------------------------------------------
@@ -511,6 +515,9 @@ pub struct Note {
     pub hold: Option<f64>,
     /// The page that shows the same where there is no drop.
     pub page: &'static str,
+    /// What a press on it does, beside its buttons.
+    #[cfg(windows)]
+    pub open: Option<&'static str>,
 }
 
 /// Says something, once no alarm is ringing: nothing takes the place of the button that stops one.
@@ -585,7 +592,7 @@ fn show(app: &AppHandle, n: Note, token: Option<u64>) {
                 About::Timer => ("timer", "ember"),
                 About::Rest => ("games", "lime"),
                 About::Trouble => ("close", "steel"),
-                About::Phone => ("phone", "sky"),
+                About::Phone => ("bell", "sky"),
                 About::Call => ("phone", "lime"),
             };
             let said = crate::air::Said {
@@ -595,10 +602,13 @@ fn show(app: &AppHandle, n: Note, token: Option<u64>) {
                 text: n.text.clone(),
                 buttons: labels.clone(),
                 hold: n.hold,
+                opens: n.open.is_some(),
             };
             let (h, actions) = (app.clone(), n.buttons.clone());
             let heard = Box::new(move |i: Option<usize>| {
-                if let Some(i) = i {
+                if let (Some(crate::air::WHOLE), Some(open)) = (i, n.open) {
+                    crate::commands::run_in_background(&h, open, json!({}));
+                } else if let Some(i) = i {
                     answer(&h, &actions, i);
                 }
             });
@@ -636,6 +646,8 @@ pub fn trouble(app: &AppHandle, what: &str, why: &str) {
         buttons: Vec::new(),
         hold: Some(4.5),
         page: "windows",
+        #[cfg(windows)]
+        open: None,
     };
     #[cfg(target_os = "macos")]
     say(app, note);

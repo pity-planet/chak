@@ -1,7 +1,8 @@
 //! The small sign of Windows itself at the lower edge, which comes up for the keys of the brightness. Those keys reach
 //! nobody, so it cannot be kept from coming as the one for the sound is; it is put away the moment it is there. Switching
-//! windows and other things come in the same kind of window, so only one of this size at this place is meant, and only
-//! right around a change of the brightness.
+//! windows and other things come in the same kind of window, so only one of this size at this place is meant. It is put
+//! away before it is known what it is about: a key that can do no more changes nothing. Who listens finds that out, and
+//! gets it back when it was about something of which this app has no sign.
 
 use ol_core::window::Rect;
 use std::cell::Cell;
@@ -17,6 +18,22 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// The window and the news of the brightness come so close to each other, in either order.
 const NEAR: u64 = 700;
+/// So long the news may take until somebody is asked.
+const LATE: u32 = 220;
+type Explain = Box<dyn Fn() -> bool + Send + Sync>;
+static EXPLAIN: Mutex<Option<Explain>> = Mutex::new(None);
+/// Nobody has said what the last one was about.
+fn ask() {
+    let t = now();
+    if t - LIGHT.load(SeqCst) < NEAR + u64::from(LATE) {
+        return;
+    }
+    let ours = EXPLAIN.lock().unwrap_or_else(PoisonError::into_inner).as_ref().is_none_or(|f| f());
+    if !ours {
+        // SAFETY: only asks; it goes by itself after its time.
+        let _ = unsafe { ShowWindowAsync(HWND(WINDOW.load(SeqCst) as _), SW_SHOWNOACTIVATE) };
+    }
+}
 
 fn now() -> u64 {
     static BEGAN: OnceLock<Instant> = OnceLock::new();
@@ -26,7 +43,10 @@ fn now() -> u64 {
 static LIGHT: AtomicU64 = AtomicU64::new(0);
 static CAME: AtomicU64 = AtomicU64::new(0);
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
-thread_local! { static SHELL: Cell<u32> = const { Cell::new(0) }; }
+thread_local! {
+    static SHELL: Cell<u32> = const { Cell::new(0) };
+    static WAIT: Cell<usize> = const { Cell::new(0) };
+}
 
 /// Small, low and in the middle of what the taskbar leaves of its screen.
 fn is_sign(w: &Rect, screen: &Rect, k: f64) -> bool {
@@ -74,10 +94,16 @@ extern "system" fn shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32,
     }
     let t = now();
     WINDOW.store(h.0 as isize, SeqCst);
-    CAME.store(t, SeqCst);
-    if t - LIGHT.load(SeqCst) < NEAR {
-        put_away(h.0 as isize);
+    // Given back just now.
+    if t - CAME.swap(t, SeqCst) < u64::from(LATE) + 80 && t - LIGHT.load(SeqCst) >= NEAR {
+        return;
     }
+    put_away(h.0 as isize);
+    // SAFETY: a clock of this thread, which has a loop.
+    WAIT.with(|w| unsafe {
+        let _ = KillTimer(None, w.get());
+        w.set(SetTimer(None, 0, LATE, None));
+    });
 }
 fn shell() -> u32 {
     let mut pid = 0;
@@ -87,7 +113,9 @@ fn shell() -> u32 {
 }
 
 static RUNNING: Mutex<Option<(u32, JoinHandle<()>)>> = Mutex::new(None);
-pub fn watch(on: bool) {
+/// `explain` is asked about a sign that nobody has told of: it shows ours and says yes, or says no.
+pub fn watch(on: bool, explain: Option<Explain>) {
+    *EXPLAIN.lock().unwrap_or_else(PoisonError::into_inner) = explain;
     let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
     if running.as_ref().is_some_and(|(_, t)| !t.is_finished()) == on {
         return;
@@ -115,7 +143,10 @@ pub fn watch(on: bool) {
             let clock = SetTimer(None, 0, 20_000, None);
             let mut m = MSG::default();
             while GetMessageW(&mut m, None, 0, 0).0 > 0 {
-                if m.message == WM_TIMER && shell() != SHELL.get() {
+                if m.message == WM_TIMER && m.wParam.0 == WAIT.get() {
+                    let _ = KillTimer(None, WAIT.replace(0));
+                    ask();
+                } else if m.message == WM_TIMER && shell() != SHELL.get() {
                     let _ = UnhookWinEvent(held);
                     held = hook();
                 }
@@ -153,12 +184,12 @@ mod tests {
     #[test]
     #[ignore = "needs somebody to press a key"]
     fn puts_it_away() {
-        watch(true);
+        watch(true, None);
         for _ in 0..60 {
             light();
             std::thread::sleep(Duration::from_millis(100));
         }
         println!("came {} of now {}", CAME.load(SeqCst), now());
-        watch(false);
+        watch(false, None);
     }
 }

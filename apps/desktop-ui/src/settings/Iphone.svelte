@@ -17,7 +17,7 @@
     const stop = subscribe(({ type, payload }) => { if (type === "iphone.changed") s = payload as Iphone; }, load);
     return () => void stop.then((f) => f());
   });
-  const set = (to: { on?: boolean; words?: boolean }) => act(async () => { s = await call("iphone.set", to); });
+  const set = (to: { on?: boolean; screen?: boolean; words?: boolean }) => act(async () => { s = await call("iphone.set", to); });
   const put = (uid: number, yes: boolean) => act(async () => { await call("iphone.act", { uid, yes }); });
   const hush = (app: string, name: string, quiet: boolean) => act(async () => { s = await call("iphone.hush", { app, name, quiet }); });
   const at = (d: string) => (/^\d{8}T\d{4}/.test(d) ? `${d.slice(9, 11)}:${d.slice(11, 13)}` : "");
@@ -36,10 +36,13 @@
     {#if s.name || all.length}<div class="row"><span class="grow">연결할 기기<span class="note">{s.name ? `지금 ‘${s.name}’에 연결합니다` : "이 PC에 블루투스로 추가한 기기입니다"}</span></span>{#if all.length > 1}{#each all as d (d.id)}<button class="btn" type="button" aria-pressed={s.name === d.name} onclick={() => act(async () => { s = await call("iphone.choose", { id: d.id }); })}>{d.name}</button>{/each}{/if}</div>{/if}
     {#if s.on}<div class="row"><span class="grow">화면에 내용 표시<span class="why" id="why-words">끄면 앱 이름만 나옵니다</span></span><Switch checked={s.words} label="화면에 내용 표시" describedby="why-words" onchange={(words) => set({ words })} /></div>{/if}
   </div>
-  <h2>조작</h2>
+  <h2>화면과 조작</h2>
   <div class="group">
-    <div class="row"><span class="grow">아이폰 조작<span class="note">이 PC의 마우스와 키보드로 아이폰을 씁니다. Ctrl과 Alt를 함께 누르면 PC로 돌아옵니다</span></span><button class="btn strong" type="button" onclick={() => act(async () => { await call("iphone.drive", { on: true }); })}>시작</button></div>
-    <div class="row"><span class="grow">아이폰에서 할 일<span class="note">마우스 포인터를 보려면 설정 › 손쉬운 사용 › 터치 › AssistiveTouch를 켜세요. 키보드는 바로 됩니다</span></span></div>
+    <div class="row"><span class="grow">아이폰 화면 받기<span class="note" id="why-screen">{s.receiver ? "아이폰에서 제어 센터 › 화면 미러링 › .wildchak을 누르면 화면이 Slide Over로 나옵니다" : "화면을 받는 프로그램이 이 PC에 없습니다. 마우스와 키보드로 조작하는 것은 됩니다"}</span></span>
+      {#if s.receiver && s.screen}<State tone={s.seen ? "good" : "wait"} text={s.seen ? (s.hands ? "화면과 조작 연결됨" : "화면 연결됨") : "기다리는 중"} />{/if}
+      <Switch checked={s.screen && s.receiver} disabled={!s.receiver} label="아이폰 화면 받기" describedby="why-screen" onchange={(screen) => set({ screen })} /></div>
+    <div class="row"><span class="grow">아이폰 열기<span class="note">{s.receiver ? "마우스를 아이폰 화면에 올리면 아이폰을, 밖으로 빼면 PC를 씁니다" : "Ctrl과 Alt를 함께 누르면 PC로 돌아옵니다"}</span></span><button class="btn strong" type="button" onclick={() => act(async () => { await call("iphone.open", {}); })}>열기</button></div>
+    <div class="row"><span class="grow">아이폰에서 할 일<span class="note">마우스를 쓰려면 설정 › 손쉬운 사용 › 터치 › AssistiveTouch를 켜세요. 키보드는 바로 됩니다</span></span></div>
   </div>
   {#if s.on && s.status === "on"}
     <h2>알림</h2>

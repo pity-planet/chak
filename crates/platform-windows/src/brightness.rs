@@ -1,6 +1,6 @@
-use crate::{displays, logic::*};
+use crate::{displays, logic::*, panel};
 use ol_core::{platform::Brightness, AppResult};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use windows::{
@@ -12,7 +12,6 @@ use windows::{
     },
 };
 pub fn read(change: Option<(String, f64)>) -> AppResult<Vec<Brightness>> {
-    let _ours = change.is_some().then(Ours::begin);
     let screens = displays::list()?;
     let mut result = Vec::new();
     for screen in screens {
@@ -22,6 +21,11 @@ pub fn read(change: Option<(String, f64)>) -> AppResult<Vec<Brightness>> {
         let value = change.as_ref().map(|(_, v)| *v);
         let display_id = screen.id.clone();
         let name = screen.name.clone();
+        if let Some(level) = quick(&screen.id, value) {
+            result.push(Brightness { display_id, name, level: Some(level), reason: None });
+            continue;
+        }
+        let _ours = value.is_some().then(Ours::begin);
         // A timeout on one driver must not discard the other displays.
         let response = crate::apps::shell(move |deadline| {
             let service = connect();
@@ -44,6 +48,27 @@ pub fn read(change: Option<(String, f64)>) -> AppResult<Vec<Brightness>> {
         result.push(Brightness { display_id, name, level, reason });
     }
     Ok(result)
+}
+/// The built-in screen, once it is known which of them that is.
+static INNER: Mutex<Option<String>> = Mutex::new(None);
+/// The last level that was set here on the short way.
+static MINE: AtomicU32 = AtomicU32::new(u32::MAX);
+/// On the short way, where there is one.
+fn quick(id: &str, value: Option<f64>) -> Option<f64> {
+    if INNER.lock().unwrap_or_else(PoisonError::into_inner).as_deref() != Some(id) {
+        return None;
+    }
+    let now = panel::level()?;
+    let Some(v) = value else { return Some(f64::from(now) / 100.0) };
+    let to = hardware_level(v, 0, 100)?;
+    if to != now {
+        MINE.store(to, Ordering::SeqCst);
+        if panel::set(to).is_none() {
+            MINE.store(u32::MAX, Ordering::SeqCst);
+            return None;
+        }
+    }
+    Some(f64::from(to) / 100.0)
 }
 fn external(d: &ol_core::window::Display, value: Option<f64>, deadline: std::time::Instant) -> Option<f64> {
     // SAFETY: confirm display identity and require exactly one physical handle. Always release it.
@@ -221,35 +246,28 @@ pub fn watch(tell: impl Fn(String, f64) + Send + 'static) -> Arc<AtomicBool> {
     on
 }
 fn listen(on: &AtomicBool, tell: &impl Fn(String, f64)) -> Option<()> {
-    let service = connect()?;
-    let level = |row: &IWbemClassObject, key| u32::try_from(&property(row, key)?).ok().filter(|v| *v <= 100);
-    let mut before = displays::list()
-        .ok()?
-        .iter()
-        .find_map(|d| level(&query(&service, "WmiMonitorBrightness", &d.id)?, w!("CurrentBrightness")));
-    // SAFETY: a fixed question, and one initialized output slot for every answer.
-    unsafe {
-        let how = WBEM_FLAG_RETURN_IMMEDIATELY | WBEM_FLAG_FORWARD_ONLY;
-        let ask = BSTR::from("SELECT * FROM WmiMonitorBrightnessEvent");
-        let events = service.ExecNotificationQuery(&"WQL".into(), &ask, how, None).ok()?;
-        while on.load(Ordering::SeqCst) {
-            let (mut row, mut n) = ([None], 0);
-            let status = events.Next(5000, &mut row, &mut n);
-            let Some(row) = row[0].take() else {
-                // Nothing happened for a while, which is no reason to end.
-                if status.is_ok() {
-                    continue;
-                }
-                return None;
-            };
-            let Some(now) = level(&row, w!("Brightness")) else { continue };
-            let name = BSTR::try_from(&property(&row, w!("InstanceName"))?).ok()?;
-            let id = panel_id(&String::from_utf16(&name).ok()?)?.to_string();
-            if by_hand(before.replace(now), now) && !is_ours() && on.load(Ordering::SeqCst) {
-                tell(id, f64::from(now) / 100.0);
-            }
+    let (to, changes) = std::sync::mpsc::channel();
+    panel::listen(Some(Box::new(move |before, now| {
+        let _ = to.send((before, now));
+    })));
+    let mut inner = None;
+    while on.load(Ordering::SeqCst) {
+        if inner.is_none() {
+            // The service for it may not be there yet right after the start.
+            let service = connect();
+            let all = displays::list().unwrap_or_default();
+            let has = |id: &str| service.as_ref().is_some_and(|s| query(s, "WmiMonitorBrightness", id).is_some());
+            inner = all.into_iter().find(|d| has(&d.id)).map(|d| d.id);
+            INNER.lock().unwrap_or_else(PoisonError::into_inner).clone_from(&inner);
+        }
+        let wait = Duration::from_secs(if inner.is_some() { 2 } else { 10 });
+        let Ok((before, now)) = changes.recv_timeout(wait) else { continue };
+        let mine = MINE.compare_exchange(now, u32::MAX, Ordering::SeqCst, Ordering::SeqCst).is_ok();
+        if let Some(id) = inner.as_ref().filter(|_| by_hand(before, now) && !mine && !is_ours()) {
+            tell(id.clone(), f64::from(now) / 100.0);
         }
     }
+    panel::listen(None);
     Some(())
 }
 
@@ -273,6 +291,29 @@ pub fn on_failure(_: impl Fn(String) + Send + Sync + 'static) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "only says how long things take here"]
+    fn how_long_things_take() {
+        use ol_core::PlatformAdapter;
+        let os = crate::WinAdapter::default();
+        let on = watch(|_, _| {});
+        std::thread::sleep(Duration::from_millis(1500));
+        for _ in 0..3 {
+            let time = |name: &str, f: &dyn Fn()| {
+                let t = Instant::now();
+                f();
+                print!("{name} {:.1?}  ", t.elapsed());
+            };
+            time("displays", &|| drop(os.list_displays()));
+            time("audio", &|| drop(os.audio()));
+            let level = os.audio().ok().and_then(|a| a.level);
+            time("set volume", &|| drop(level.map(|l| os.set_volume(l))));
+            time("brightness", &|| drop(os.brightness()));
+            println!();
+        }
+        println!("inner known {}", INNER.lock().unwrap().is_some());
+        on.store(false, Ordering::SeqCst);
+    }
     #[test]
     fn a_key_is_told_from_a_sensor_and_from_ourselves() {
         assert!(by_hand(Some(50), 60) && by_hand(Some(50), 44));

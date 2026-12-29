@@ -96,11 +96,14 @@
   {#if said}
     {#key said.turn}
       <div class={["said", { going }]}>
-        <span class="sign" style:--n="0"><Pix name={said.icon as Pic} size={26} /></span>
-        <div class="words" style:--n="1">
-          {#if figures(said.title)}<Dots text={said.title} size={25} />{:else}<b>{said.title}</b>{/if}
-          <span>{said.text}</span>
-        </div>
+        {#snippet what()}
+          <span class="sign"><Pix name={said!.icon as Pic} size={26} /></span>
+          <span class="words">
+            {#if figures(said!.title)}<Dots text={said!.title} size={25} />{:else}<b>{said!.title}</b>{/if}
+            <span>{said!.text}</span>
+          </span>
+        {/snippet}
+        {#if said.opens}<button class="what" type="button" style:--n="0" onclick={() => answer(99)}>{@render what()}</button>{:else}<div class="what" style:--n="0">{@render what()}</div>{/if}
         {#each [...said.buttons.slice(0, 2)].reverse() as name, i (name)}
           {const at = $derived(said.buttons.slice(0, 2).length - 1 - i)}
           <button class={{ first: at === 0 }} style:--n={2 + i} type="button" onclick={() => answer(at)}>{name}</button>
@@ -115,7 +118,8 @@
   .under { position: absolute; inset: 0; isolation: isolate; background: #000; }
   .said { position: absolute; left: 64px; width: 392px; height: 86px; display: flex; align-items: center; gap: 8px; padding: 2px 14px 0 24px; transition: opacity 100ms; }
   .going { opacity: 0; }
-  .words { flex: 1; min-width: 0; display: grid; gap: 4px; padding-left: 8px; }
+  .what { flex: 1; min-width: 0; display: flex; align-items: center; text-align: left; } button.what { width: auto; height: 62px; margin-left: -12px; padding: 0 0 0 12px; border-radius: 31px; background: none; font-weight: inherit; } button.what:hover { background: #ffffff1f; }
+  .sign { flex: none; } .words { flex: 1; min-width: 0; display: grid; gap: 4px; padding-left: 8px; }
   b, .words span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   b { font-size: 16px; font-weight: 700; line-height: 21px; }
   .words span { font-size: 12.5px; font-weight: 500; opacity: 0.84; }

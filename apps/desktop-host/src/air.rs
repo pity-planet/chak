@@ -244,7 +244,11 @@ pub struct Said {
     pub buttons: Vec<String>,
     /// Seconds until it goes by itself; without them it rings until it is answered.
     pub hold: Option<f64>,
+    /// Whether a press on it does something as well.
+    pub opens: bool,
 }
+/// The number of that press, beside those of the buttons.
+pub const WHOLE: usize = 99;
 const SIZE: (f64, f64) = (520.0, 150.0);
 
 /// Says it on a thread of its own. `failed` is called when the page does not come up.
@@ -256,7 +260,7 @@ pub fn say(app: &AppHandle, said: Said, answer: Answer, failed: impl FnOnce() + 
             let mut p = held(&me.note);
             p.turn += 1;
             p.now = json!({ "turn": p.turn, "icon": said.icon, "title": said.title, "text": said.text,
-                            "buttons": said.buttons, "hue": said.hue, "hold": said.hold });
+                            "buttons": said.buttons, "hue": said.hue, "hold": said.hold, "opens": said.opens });
             p.turn
         };
         *held(&me.answer) = Some((turn, answer));
@@ -290,7 +294,7 @@ pub fn quiet(app: &AppHandle) {
             return;
         }
         p.turn += 1;
-        p.now = json!({ "turn": p.turn, "icon": "", "title": "", "text": "", "buttons": [], "hue": "sky", "hold": 0 });
+        p.now = json!({ "turn": p.turn, "icon": "", "title": "", "text": "", "buttons": [], "hue": "sky", "hold": 0, "opens": false });
         p.now.clone()
     };
     app.state::<Arc<App>>().bus.publish("note.said", None, now);

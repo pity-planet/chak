@@ -511,10 +511,12 @@ pub fn edge_strip(app: &AppHandle, top: Vec<Rect>, areas: Vec<(Rect, Rect, Edge)
     let above = zones(app, p, top.into_iter().map(|s| (s, Place_::Top, s)).collect());
     let open = |app: &AppHandle, _| {
         use crate::bar::{Bar, Top};
-        if is_visible(app) {
+        let top = app.state::<Bar>().prefs().top;
+        // The search takes the place of whatever is open.
+        if is_visible(app) && (top != Top::Search || super::shows(app, "palette")) {
             return;
         }
-        let _ = match app.state::<Bar>().prefs().top {
+        let _ = match top {
             Top::Now => super::show(app, Some("now"), false),
             Top::Search => super::show(app, Some("palette"), true),
             Top::Notices => ol_platform_windows::actions::notices(),

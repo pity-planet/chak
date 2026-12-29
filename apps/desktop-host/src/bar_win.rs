@@ -20,6 +20,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 const KEY: &str = "bar";
+const MOVED: &str = "bar_top_moved";
 const SHELF: &str = "shelf";
 const HEIGHT: f64 = 66.0;
 /// Room at both ends for the hollows, in points.
@@ -180,7 +181,17 @@ fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 impl Bar {
     pub fn load(app: &App) -> AppResult<Self> {
-        let prefs = app.store().setting(KEY)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let mut prefs: Prefs =
+            app.store().setting(KEY)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        // The page of the music was behind the upper edge before the search was, and was saved along with other choices.
+        // Moved over once; whoever chooses it again keeps it.
+        if app.store().setting(MOVED)?.is_none() {
+            if prefs.top == Top::Now {
+                prefs.top = Top::Search;
+                app.store().set_setting(KEY, &json!(prefs).to_string())?;
+            }
+            app.store().set_setting(MOVED, "1")?;
+        }
         Ok(Self {
             prefs: Mutex::new(prefs),
             changing: Mutex::default(),

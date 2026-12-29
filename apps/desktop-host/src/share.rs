@@ -654,6 +654,8 @@ mod far {
             buttons: vec![("끝내기", "share.let_go", json!({}))],
             hold: Some(6.0),
             page: "today",
+            #[cfg(windows)]
+            open: None,
         };
         alarm::say(app, note);
         let sign = Sign(app.clone());

@@ -1,0 +1,918 @@
+//! The window in the form of the phone. The receiver has its own, with a frame and black beside the picture; that one lies
+//! beyond the screen, and what it shows appears here, cut to the picture. Nothing is copied: the system draws it twice.
+
+use super::hands::{self, Do};
+use super::{lies, look, radius, receiver, FORM};
+use crate::drive::keys::{self, Held, Say, Whose};
+use crate::shade::{self, outside, Form};
+use ol_core::window::Rect;
+use std::cell::{Cell, OnceCell, RefCell};
+use std::io::BufRead;
+use std::sync::atomic::{AtomicIsize, Ordering::SeqCst};
+use std::sync::mpsc::{channel, Sender};
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::Ime::ImmAssociateContext;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+#[cfg(feature = "probe")]
+pub const STAND_IN: &str = "--phone-stand-in";
+/// In points: how large the phone is by itself, how thick its edge, and how near its corners it is made larger.
+const TALL: f64 = 844.0;
+const EDGE: f64 = 9.0;
+const GRIP: f64 = 40.0;
+/// How large it is on the phone, in its own points.
+const SCREEN: (f64, f64) = (390.0, 844.0);
+
+/// The middle, and two slices above and below.
+const PICTURES: usize = 5;
+
+const BEGAN: u32 = WM_APP + 1;
+const ASKED: u32 = WM_APP + 2;
+const HEARD: u32 = WM_APP + 3;
+const OVER: u32 = WM_APP + 4;
+const LOOK: usize = 1;
+const SETTLE: usize = 2;
+const REST: usize = 3;
+const AGAIN: usize = 4;
+
+#[derive(Default)]
+struct Glass {
+    me: Cell<HWND>,
+    /// The edge around it while it stands by itself.
+    edge: Cell<HWND>,
+    video: Cell<HWND>,
+    pictures: RefCell<Vec<isize>>,
+    hook: Cell<HWINEVENTHOOK>,
+    shown: Cell<bool>,
+    lies: Cell<bool>,
+    card: Cell<bool>,
+    inside: Cell<bool>,
+    heard: Cell<bool>,
+    buttons: Cell<u8>,
+    turn: Cell<i32>,
+    caps: Cell<bool>,
+    held: RefCell<Held>,
+    hands: OnceCell<Sender<Do>>,
+    again: OnceCell<Sender<()>>,
+}
+thread_local! { static G: Glass = Glass::default(); }
+fn g<T>(f: impl FnOnce(&Glass) -> T) -> T {
+    G.with(f)
+}
+fn say(what: &str) {
+    println!("{what}");
+}
+fn give(d: Do) {
+    g(|g| g.hands.get().map(|h| h.send(d)));
+}
+
+/// How wide it is for its height.
+fn ratio() -> f64 {
+    let r = FORM.0 / FORM.1;
+    if g(|g| g.lies.get()) {
+        1.0 / r
+    } else {
+        r
+    }
+}
+fn scale(h: HWND) -> f64 {
+    // SAFETY: a plain question.
+    f64::from(unsafe { GetDpiForWindow(h) }).max(96.0) / 96.0
+}
+fn frame_of(h: HWND) -> Rect {
+    let mut r = RECT::default();
+    // SAFETY: a live output.
+    let _ = unsafe { GetWindowRect(h, &mut r) };
+    crate::displays::rect(r)
+}
+fn move_to(h: HWND, r: Rect, how: SET_WINDOW_POS_FLAGS) {
+    if frame_of(h) == r {
+        return;
+    }
+    // SAFETY: a window of ours, or one that is only asked.
+    let _ = unsafe {
+        SetWindowPos(
+            h,
+            None,
+            r.x as i32,
+            r.y as i32,
+            r.w as i32,
+            r.h as i32,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | how,
+        )
+    };
+}
+
+// ---- the picture
+
+/// The part of the square window of the receiver that the phone fills.
+fn part(wide: f64, tall: f64, ratio: f64) -> RECT {
+    let (w, h) = if wide / tall > ratio { (tall * ratio, tall) } else { (wide, wide / ratio) };
+    let (x, y) = ((wide - w) / 2.0, (tall - h) / 2.0);
+    // A hair less, so that nothing of the black beside it is seen.
+    RECT {
+        left: x.ceil() as i32 + 1,
+        top: y.ceil() as i32 + 1,
+        right: (x + w).floor() as i32 - 1,
+        bottom: (y + h).floor() as i32 - 1,
+    }
+}
+/// The system draws the picture as a square, whatever form the window has. Where it stands by itself it is laid in slices,
+/// each so far in that its ends lie under the edge: how far in, from where, and to where, of a corner so round.
+fn slices(round: f64, edge: f64) -> [(f64, f64, f64); 2] {
+    let outer = |y: f64| (round - ((round + edge).powi(2) - (round - y).powi(2)).max(0.0).sqrt()).max(0.0);
+    let until = |deep: f64| round - (round.powi(2) - (round - deep).powi(2)).max(0.0).sqrt();
+    let first = outer(0.0) + edge * 0.15;
+    let one = until(first);
+    let second = outer(one) + edge * 0.15;
+    [(first, 0.0, one), (second, one, until(second).max(one))]
+}
+/// What of the window each picture fills: left, top, right, bottom. An empty one is not shown.
+fn places(w: f64, h: f64, by_itself: Option<f64>) -> [[f64; 4]; PICTURES] {
+    let mut all = [[0.0; 4]; PICTURES];
+    let Some(edge) = by_itself else {
+        all[0] = [0.0, 0.0, w, h];
+        return all;
+    };
+    let cut = slices(radius(w, h), edge);
+    let deep = cut[1].2.round();
+    all[0] = [0.0, deep, w, h - deep];
+    for (i, (x, from, to)) in cut.into_iter().enumerate() {
+        let (x, from, to) = (x.round(), from.round(), to.round());
+        all[1 + i] = [x, from, w - x, to];
+        all[3 + i] = [x, h - to, w - x, h - from];
+    }
+    all
+}
+fn lay() {
+    let (me, video, card) = g(|g| (g.me.get(), g.video.get(), g.card.get()));
+    let (mut to, mut from) = (RECT::default(), RECT::default());
+    // SAFETY: live outputs.
+    unsafe {
+        let _ = GetClientRect(me, &mut to);
+        let _ = GetClientRect(video, &mut from);
+    }
+    let (w, h) = (f64::from(to.right).max(1.0), f64::from(to.bottom).max(1.0));
+    let part = part(f64::from(from.right), f64::from(from.bottom), ratio());
+    let (pw, ph) = (f64::from(part.right - part.left), f64::from(part.bottom - part.top));
+    let whole = |[l, t, r, b]: [f64; 4]| RECT { left: l as i32, top: t as i32, right: r as i32, bottom: b as i32 };
+    let all = places(w, h, (!card).then(|| EDGE * scale(me)));
+    for (picture, at) in g(|g| g.pictures.borrow().clone()).into_iter().zip(all) {
+        let [l, t, r, b] = at;
+        let source = [l / w * pw, t / h * ph, r / w * pw, b / h * ph].map(f64::round);
+        let source = whole(source);
+        let p = DWM_THUMBNAIL_PROPERTIES {
+            dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY,
+            rcDestination: whole(at),
+            rcSource: RECT {
+                left: part.left + source.left,
+                top: part.top + source.top,
+                right: part.left + source.right,
+                bottom: part.top + source.bottom,
+            },
+            fVisible: (r > l && b > t).into(),
+            fSourceClientAreaOnly: true.into(),
+            ..Default::default()
+        };
+        // SAFETY: a picture that is ours.
+        let _ = unsafe { DwmUpdateThumbnailProperties(picture, &p) };
+    }
+}
+/// The window of the receiver goes away from the screen and becomes a square, so that the phone fits in either way.
+fn aside(video: HWND) {
+    // SAFETY: a window of the program we have started; it is only asked.
+    unsafe {
+        let _ = SetWindowLongW(video, GWL_STYLE, (WS_POPUP | WS_VISIBLE).0 as i32);
+        let _ = SetWindowLongW(video, GWL_EXSTYLE, (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE).0 as i32);
+        let side = GetSystemMetrics(SM_CYSCREEN).clamp(900, 2532);
+        let how = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS;
+        let _ = SetWindowPos(video, Some(HWND_BOTTOM), -side - 6000, 0, side, side, how);
+    }
+}
+fn take(video: HWND) {
+    let me = g(|g| {
+        g.video.set(video);
+        g.me.get()
+    });
+    aside(video);
+    // SAFETY: both windows are there; the picture is given back in `lose`.
+    unsafe {
+        let all: Vec<isize> = (0..PICTURES).filter_map(|_| DwmRegisterThumbnail(me, video).ok()).collect();
+        g(|g| *g.pictures.borrow_mut() = all);
+        let _ = KillTimer(Some(me), AGAIN);
+        // Until the first picture is in it.
+        SetTimer(Some(me), SETTLE, 350, None);
+    }
+}
+fn lose() {
+    let (me, pictures, shown) = g(|g| {
+        g.video.set(HWND::default());
+        (g.me.get(), g.pictures.take(), g.shown.take())
+    });
+    for picture in pictures {
+        // SAFETY: ours, and not used after this.
+        let _ = unsafe { DwmUnregisterThumbnail(picture) };
+    }
+    if shown {
+        free();
+        give(Do::On(false));
+        say("gone");
+        by_itself(false);
+        // SAFETY: our own window.
+        unsafe {
+            let _ = ShowWindow(me, SW_HIDE);
+            let _ = KillTimer(Some(me), LOOK);
+            // A receiver that has lost its phone may hold on to it. A phone that comes back by itself does so at once.
+            SetTimer(Some(me), AGAIN, 5000, None);
+        }
+    }
+}
+/// Where it stands when it comes up by itself.
+fn home(me: HWND) -> Rect {
+    let k = scale(me);
+    let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: a live output of the size that is told.
+    let _ = unsafe { GetMonitorInfoW(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), &mut m) };
+    let a = crate::displays::rect(m.rcWork);
+    let long = (TALL * k).min(a.h - 60.0 * k);
+    let (w, h) = if ratio() < 1.0 { (long * ratio(), long) } else { (long, long / ratio()) };
+    let (w, h) = (w.round(), h.round());
+    Rect::new((a.x + a.w - w - 48.0 * k).round(), (a.y + (a.h - h) / 2.0).round(), w, h)
+}
+fn settle(me: HWND) {
+    let video = g(|g| g.video.get());
+    let on_side = look(video).and_then(|l| lies(&l)).unwrap_or(false);
+    g(|g| {
+        g.lies.set(on_side);
+        g.shown.set(true);
+        g.card.set(false);
+    });
+    give(Do::On(true));
+    screen();
+    move_to(me, home(me), SWP_NOSENDCHANGING);
+    lay();
+    // SAFETY: our own window. Below the others: whoever waits for it brings it to where it belongs.
+    unsafe {
+        let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+        let _ = SetWindowPos(me, Some(HWND_BOTTOM), 0, 0, 0, 0, how);
+        SetTimer(Some(me), LOOK, 1500, None);
+    }
+    say(&format!("shown {} {}", me.0 as isize, u8::from(on_side)));
+}
+fn screen() {
+    let (w, h) = if g(|g| g.lies.get()) { (SCREEN.1, SCREEN.0) } else { SCREEN };
+    give(Do::Screen(w, h));
+}
+/// Whether the phone has been turned.
+fn check(me: HWND) {
+    let video = g(|g| g.video.get());
+    // SAFETY: plain questions.
+    if !unsafe { IsWindow(Some(video)) }.as_bool() {
+        return lose();
+    }
+    // Nobody sees it where it waits.
+    // SAFETY: as above.
+    if unsafe { MonitorFromWindow(me, MONITOR_DEFAULTTONULL) }.is_invalid() {
+        return;
+    }
+    let now = look(video).and_then(|l| lies(&l));
+    if now.is_some_and(|n| n != g(|g| g.lies.replace(n))) {
+        screen();
+        let r = frame_of(me);
+        let (w, h) = (r.h, r.w);
+        if !g(|g| g.card.get()) {
+            move_to(me, Rect::new((r.x + (r.w - w) / 2.0).round(), r.y, w, h), SWP_NOSENDCHANGING);
+        }
+        lay();
+        say(&format!("turned {}", u8::from(ratio() > 1.0)));
+    }
+}
+extern "system" fn event(_: HWINEVENTHOOK, what: u32, h: HWND, object: i32, _: i32, _: u32, _: u32) {
+    if object != OBJID_WINDOW.0 || h.is_invalid() {
+        return;
+    }
+    let known = g(|g| g.video.get());
+    match what {
+        EVENT_OBJECT_DESTROY | EVENT_OBJECT_HIDE if h == known => lose(),
+        EVENT_OBJECT_SHOW | EVENT_OBJECT_NAMECHANGE if known.is_invalid() => {
+            let mut title = [0; 64];
+            // SAFETY: a buffer of the size that is told; a plain question.
+            let (n, seen) = unsafe { (GetWindowTextW(h, &mut title), IsWindowVisible(h).as_bool()) };
+            if seen && String::from_utf16_lossy(&title[..n.max(0) as usize]) == receiver::TITLE {
+                take(h);
+            }
+        }
+        _ => {}
+    }
+}
+
+// ---- standing by itself
+
+static OWNER: AtomicIsize = AtomicIsize::new(0);
+/// With its own edge, round corners and a shadow, or without them where something else holds it.
+fn by_itself(on: bool) {
+    let (me, edge) = g(|g| {
+        g.card.set(!on);
+        (g.me.get(), g.edge.get())
+    });
+    shade::hide("phone");
+    // SAFETY: windows of ours.
+    unsafe {
+        if on {
+            // At its place before it is seen: from then on the one follows the other.
+            around(me, edge);
+            draw(edge);
+        }
+        let _ = ShowWindow(edge, if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        if on {
+            corners(me);
+            SetTimer(Some(me), REST, 120, None);
+        } else {
+            SetWindowRgn(me, None, true);
+        }
+    }
+    lay();
+}
+/// Its corners lie under the edge, which has the smooth ones.
+fn corners(me: HWND) {
+    let (r, k) = (frame_of(me), scale(me));
+    let d = (2.0 * (radius(r.w, r.h) + k)) as i32;
+    // SAFETY: the form belongs to the system once the window has it.
+    unsafe { SetWindowRgn(me, Some(CreateRoundRectRgn(0, 0, r.w as i32 + 1, r.h as i32 + 1, d, d)), true) };
+}
+/// Whoever moves the window among the others may leave its edge behind.
+fn above(me: HWND, edge: HWND) {
+    let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+    // SAFETY: windows of ours, and only their order.
+    unsafe {
+        let _ = SetWindowPos(edge, Some(me), 0, 0, 0, 0, how);
+        let _ = SetWindowPos(me, Some(edge), 0, 0, 0, 0, how);
+    }
+}
+fn around(me: HWND, edge: HWND) {
+    let (r, e) = (frame_of(me), (EDGE * scale(me)).round());
+    move_to(edge, Rect::new(r.x - e, r.y - e, r.w + 2.0 * e, r.h + 2.0 * e), SET_WINDOW_POS_FLAGS(0));
+}
+/// Black, with a hair of metal at its outside.
+fn draw(edge: HWND) {
+    let (r, k) = (frame_of(edge), scale(edge));
+    let (wide, tall, e) = (r.w as i32, r.h as i32, (EDGE * k).round());
+    if wide < 40 || tall < 40 {
+        return;
+    }
+    let round = radius(r.w - 2.0 * e, r.h - 2.0 * e);
+    let form = |at: Rect, radius: f64| Form { at, radius, within: r, scale: k };
+    let outer = form(Rect::new(0.0, 0.0, r.w, r.h), round + e);
+    let inner = form(Rect::new(e, e, r.w - 2.0 * e, r.h - 2.0 * e), round);
+    let ring = (round + e + 2.0) as i32;
+    // SAFETY: every handle is given back here; the picture has room for all that is written into it.
+    unsafe {
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: wide,
+                biHeight: -tall,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let paper = CreateCompatibleDC(None);
+        let mut bits = std::ptr::null_mut();
+        if let Ok(picture) = CreateDIBSection(Some(paper), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
+            let to = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (wide * tall) as usize);
+            for y in 0..tall {
+                for x in 0..wide {
+                    // The middle is clear, and it is most of it.
+                    let far = |v: i32, all: i32| v >= ring && v < all - ring;
+                    let near = |v: i32, all: i32| f64::from(v) < e + 1.0 || f64::from(all - v) < e + 1.0;
+                    if !(near(x, wide) || near(y, tall)) && (far(x, wide) || far(y, tall)) {
+                        continue;
+                    }
+                    let (px, py) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+                    let out = outside(&outer, px, py);
+                    let a = (0.5 - out).clamp(0.0, 1.0) * (outside(&inner, px, py) + 0.5).clamp(0.0, 1.0);
+                    let metal = 74.0 * (1.0 - (out + 0.9 * k).abs() / (0.9 * k)).clamp(0.0, 1.0);
+                    let c = (metal * a) as u32;
+                    to[(y * wide + x) as usize] = ((a * 255.0) as u32) << 24 | c << 16 | c << 8 | c;
+                }
+            }
+            let old = SelectObject(paper, picture.into());
+            let blend = BLENDFUNCTION { SourceConstantAlpha: 255, AlphaFormat: 1, ..Default::default() };
+            let (size, from) = (SIZE { cx: wide, cy: tall }, POINT::default());
+            let _ = UpdateLayeredWindow(
+                edge,
+                None,
+                None,
+                Some(&size),
+                Some(paper),
+                Some(&from),
+                COLORREF(0),
+                Some(&blend),
+                ULW_ALPHA,
+            );
+            SelectObject(paper, old);
+            let _ = DeleteObject(picture.into());
+        }
+        let _ = DeleteDC(paper);
+    }
+}
+/// The form that is wanted, as wide and high as the phone is.
+fn fit(w: f64, h: f64) -> (f64, f64) {
+    let r = ratio();
+    if w / h > r {
+        ((h * r).round(), h)
+    } else {
+        (w, (w / r).round())
+    }
+}
+fn both(l: LPARAM) -> (i32, i32) {
+    (i32::from(l.0 as i16), i32::from((l.0 >> 16) as i16))
+}
+unsafe extern "system" fn on_edge(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let me = HWND(OWNER.load(SeqCst) as _);
+    // SAFETY: windows of this thread, and what the system hands over for the length of the call.
+    unsafe {
+        match m {
+            WM_NCHITTEST => {
+                let (r, grip) = (frame_of(h), GRIP * scale(h));
+                let (x, y) = both(l);
+                let (x, y) = (f64::from(x) - r.x, f64::from(y) - r.y);
+                let (left, right, up, down) = (x < grip, x > r.w - grip, y < grip, y > r.h - grip);
+                let at = match (left, right, up, down) {
+                    (true, _, true, _) => HTTOPLEFT,
+                    (_, true, true, _) => HTTOPRIGHT,
+                    (true, _, _, true) => HTBOTTOMLEFT,
+                    (_, true, _, true) => HTBOTTOMRIGHT,
+                    _ => HTCAPTION,
+                };
+                return LRESULT(at as isize);
+            }
+            WM_MOUSEACTIVATE => {
+                let _ = SetForegroundWindow(me);
+                return LRESULT(MA_NOACTIVATE as isize);
+            }
+            WM_SIZING => {
+                let r = &mut *(l.0 as *mut RECT);
+                let e = 2.0 * (EDGE * scale(h)).round();
+                let wide = f64::from(r.right - r.left).max(200.0 * scale(h) + e) - e;
+                let (nw, nh) = ((wide + e) as i32, ((wide / ratio()).round() + e) as i32);
+                if matches!(w.0 as u32, WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT) {
+                    r.left = r.right - nw;
+                } else {
+                    r.right = r.left + nw;
+                }
+                if matches!(w.0 as u32, WMSZ_TOPLEFT | WMSZ_TOPRIGHT) {
+                    r.top = r.bottom - nh;
+                } else {
+                    r.bottom = r.top + nh;
+                }
+                return LRESULT(1);
+            }
+            WM_WINDOWPOSCHANGED => {
+                let p = &*(l.0 as *const WINDOWPOS);
+                if !p.flags.contains(SWP_NOSIZE) {
+                    draw(h);
+                }
+                if IsWindowVisible(h).as_bool() {
+                    let (r, e) = (frame_of(h), (EDGE * scale(h)).round());
+                    move_to(me, Rect::new(r.x + e, r.y + e, r.w - 2.0 * e, r.h - 2.0 * e), SWP_NOSENDCHANGING);
+                }
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+        DefWindowProcW(h, m, w, l)
+    }
+}
+
+// ---- the mouse and the keyboard
+
+fn aim(l: LPARAM) {
+    let me = g(|g| g.me.get());
+    let (r, (x, y)) = (frame_of(me), both(l));
+    let (w, h) = if g(|g| g.lies.get()) { (SCREEN.1, SCREEN.0) } else { SCREEN };
+    let at = (f64::from(x) / r.w.max(1.0) * w, f64::from(y) / r.h.max(1.0) * h);
+    if !g(|g| g.inside.replace(true)) {
+        let mut t = TRACKMOUSEEVENT {
+            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE,
+            hwndTrack: me,
+            dwHoverTime: 0,
+        };
+        // SAFETY: a structure of the size that is told.
+        let _ = unsafe { TrackMouseEvent(&mut t) };
+        give(Do::Enter);
+    }
+    give(Do::Aim { x: at.0, y: at.1, buttons: g(|g| g.buttons.get()) });
+}
+fn press(button: u8, down: bool, l: LPARAM) {
+    let me = g(|g| {
+        g.buttons.set(if down { g.buttons.get() | button } else { g.buttons.get() & !button });
+        g.me.get()
+    });
+    // SAFETY: a window of this thread. What is held is followed beyond its edge.
+    unsafe {
+        if down {
+            SetCapture(me);
+            let _ = SetForegroundWindow(me);
+        } else if g(|g| g.buttons.get()) == 0 {
+            let _ = ReleaseCapture();
+        }
+    }
+    aim(l);
+}
+fn key(w: WPARAM, l: LPARAM, up: bool) {
+    let (scan, extended) = (((l.0 >> 16) & 0xFF) as u32, l.0 & (1 << 24) != 0);
+    let caps = g(|g| g.caps.get());
+    let Some(k) = keys::at(scan, extended, w.0 as u16, caps, Whose::Phone) else { return };
+    for s in g(|g| g.held.borrow_mut().next(k, up)) {
+        give(Do::Say(s));
+    }
+}
+fn free() {
+    g(|g| {
+        g.buttons.set(0);
+        *g.held.borrow_mut() = Held::default();
+    });
+    give(Do::Free);
+}
+fn asked(what: usize) {
+    let tap = |m: u16| {
+        give(Do::Say(Say::Media(m)));
+        give(Do::Say(Say::Media(0)));
+    };
+    match what {
+        0 => by_itself(false),
+        1 => by_itself(true),
+        2 => tap(0x0223),
+        3 => (0..2).for_each(|_| tap(0x0223)),
+        4 => {
+            give(Do::Say(Say::Keys([8, 0, 0x2C, 0, 0, 0, 0, 0])));
+            give(Do::Say(Say::Keys([0; 8])));
+        }
+        _ => {}
+    }
+}
+
+unsafe extern "system" fn on_glass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let zero = LRESULT(0);
+    // SAFETY: windows of this thread, and what the system hands over for the length of the call.
+    unsafe {
+        match m {
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_PAINT => {
+                let mut p = PAINTSTRUCT::default();
+                let dc = BeginPaint(h, &mut p);
+                FillRect(dc, &p.rcPaint, HBRUSH(GetStockObject(BLACK_BRUSH).0));
+                let _ = EndPaint(h, &p);
+                return zero;
+            }
+            WM_WINDOWPOSCHANGING => {
+                let p = &mut *(l.0 as *mut WINDOWPOS);
+                if !p.flags.contains(SWP_NOSIZE) && p.cx > 0 && p.cy > 0 {
+                    let (w, h) = fit(f64::from(p.cx), f64::from(p.cy));
+                    (p.cx, p.cy) = (w as i32, h as i32);
+                }
+                // The form it hangs in has the round corners, and stays above it when it gets the keyboard.
+                if !p.flags.contains(SWP_NOZORDER) && g(|g| g.card.get()) && p.hwndInsertAfter != HWND_BOTTOM {
+                    let rim = FindWindowW(w!("Tauri Window"), w!("Slide Over")).unwrap_or_default();
+                    if p.hwndInsertAfter != HWND_NOTOPMOST && !rim.is_invalid() && IsWindowVisible(rim).as_bool() {
+                        p.hwndInsertAfter = rim;
+                    }
+                }
+                return zero;
+            }
+            WM_WINDOWPOSCHANGED => {
+                let p = &*(l.0 as *const WINDOWPOS);
+                if !p.flags.contains(SWP_NOSIZE) {
+                    lay();
+                }
+                let (card, edge) = g(|g| (g.card.get(), g.edge.get()));
+                if !card && IsWindowVisible(edge).as_bool() {
+                    around(h, edge);
+                    if !p.flags.contains(SWP_NOSIZE) {
+                        corners(h);
+                    }
+                    if !p.flags.contains(SWP_NOMOVE | SWP_NOSIZE) {
+                        shade::hide("phone");
+                        SetTimer(Some(h), REST, 180, None);
+                    }
+                }
+                return zero;
+            }
+            WM_TIMER => {
+                if w.0 != LOOK {
+                    let _ = KillTimer(Some(h), w.0);
+                }
+                match w.0 {
+                    LOOK => check(h),
+                    SETTLE => settle(h),
+                    REST if !g(|g| g.card.get()) && !IsIconic(h).as_bool() && IsWindowVisible(h).as_bool() => {
+                        let edge = g(|g| g.edge.get());
+                        above(h, edge);
+                        let (at, k) = (frame_of(edge), scale(h));
+                        let screen = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+                        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+                        let _ = GetMonitorInfoW(screen, &mut m);
+                        let e = EDGE * k;
+                        let radius = radius(at.w - 2.0 * e, at.h - 2.0 * e) + e;
+                        let within = crate::displays::rect(m.rcMonitor);
+                        shade::show("phone", h.0 as isize, Form { at, radius, within, scale: k });
+                    }
+                    AGAIN if g(|g| g.video.get()).is_invalid() => {
+                        g(|g| g.again.get().map(|a| a.send(())));
+                    }
+                    _ => {}
+                }
+                return zero;
+            }
+            WM_SETCURSOR if (l.0 & 0xFFFF) as u32 == HTCLIENT && g(|g| g.heard.get()) => {
+                // The phone has a pointer of its own.
+                SetCursor(None);
+                return LRESULT(1);
+            }
+            WM_MOUSEMOVE => aim(l),
+            WM_MOUSELEAVE => g(|g| g.inside.set(false)),
+            WM_LBUTTONDOWN => press(1, true, l),
+            WM_LBUTTONUP => press(1, false, l),
+            WM_RBUTTONDOWN => press(2, true, l),
+            WM_RBUTTONUP => press(2, false, l),
+            WM_MBUTTONDOWN => press(4, true, l),
+            WM_MBUTTONUP => press(4, false, l),
+            WM_MOUSEWHEEL => {
+                let turned = g(|g| g.turn.get()) + i32::from((w.0 >> 16) as i16);
+                // The phone goes further for one than Windows does for a whole notch.
+                g(|g| g.turn.set(turned % 60));
+                if turned / 60 != 0 {
+                    give(Do::Wheel(turned / 60));
+                }
+                return zero;
+            }
+            // Closing it stays with Windows.
+            WM_SYSKEYDOWN if w.0 as u16 == VK_F4.0 => return DefWindowProcW(h, m, w, l),
+            WM_KEYDOWN | WM_SYSKEYDOWN => {
+                key(w, l, false);
+                return zero;
+            }
+            WM_KEYUP | WM_SYSKEYUP => {
+                key(w, l, true);
+                return zero;
+            }
+            WM_CHAR | WM_SYSCHAR => return zero,
+            WM_SETFOCUS if !g(|g| g.card.get()) => {
+                // It has come before the others: its edge and its shadow come along.
+                shade::hide("phone");
+                SetTimer(Some(h), REST, 60, None);
+            }
+            WM_KILLFOCUS => free(),
+            WM_CLOSE => {
+                g(|g| g.again.get().map(|a| a.send(())));
+                lose();
+                return zero;
+            }
+            BEGAN => {
+                let hook = SetWinEventHook(
+                    EVENT_OBJECT_CREATE,
+                    EVENT_OBJECT_NAMECHANGE,
+                    None,
+                    Some(event),
+                    w.0 as u32,
+                    0,
+                    WINEVENT_OUTOFCONTEXT,
+                );
+                let old = g(|g| g.hook.replace(hook));
+                if !old.is_invalid() {
+                    let _ = UnhookWinEvent(old);
+                }
+                return zero;
+            }
+            ASKED => {
+                asked(w.0);
+                return zero;
+            }
+            HEARD => {
+                g(|g| g.heard.set(w.0 != 0));
+                say(if w.0 != 0 { "hands 1" } else { "hands 0" });
+                return zero;
+            }
+            OVER => PostQuitMessage(0),
+            _ => {}
+        }
+        DefWindowProcW(h, m, w, l)
+    }
+}
+
+fn class(name: PCWSTR, f: WNDPROC) {
+    // SAFETY: static functions and names; the picture is that of this program.
+    unsafe {
+        let module = GetModuleHandleW(None).unwrap_or_default();
+        let c = WNDCLASSW {
+            lpfnWndProc: f,
+            hInstance: module.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hIcon: LoadIconW(Some(module.into()), PCWSTR(32512 as _)).unwrap_or_default(),
+            lpszClassName: name,
+            ..Default::default()
+        };
+        RegisterClassW(&c);
+    }
+}
+pub fn run(device: Option<String>, caps: bool) {
+    // SAFETY: before anything else of this process has asked for a size.
+    let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    receiver::bind();
+    class(w!("ChakPhone"), Some(on_glass));
+    class(w!("ChakPhoneEdge"), Some(on_edge));
+    // SAFETY: windows of this thread, which has the loop they need.
+    unsafe {
+        let make = |ex, name, title, owner| {
+            CreateWindowExW(ex, name, title, WS_POPUP, 0, 0, 390, 844, owner, None, None, None)
+        };
+        let Ok(me) = make(WINDOW_EX_STYLE(0), w!("ChakPhone"), w!("iPhone"), None) else { return };
+        OWNER.store(me.0 as isize, SeqCst);
+        let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        let Ok(edge) = make(ex, w!("ChakPhoneEdge"), w!(""), Some(me)) else { return };
+        // The phone has its own way to write Hangul.
+        ImmAssociateContext(me, Default::default());
+        // Its corners are ours.
+        let square = DWMWCP_DONOTROUND;
+        let _ = DwmSetWindowAttribute(me, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const square).cast(), 4);
+        let (hands, does) = channel();
+        let (again, asked) = channel();
+        g(|g| {
+            g.me.set(me);
+            g.edge.set(edge);
+            g.caps.set(caps);
+            let _ = g.hands.set(hands);
+            let _ = g.again.set(again);
+        });
+        let to = me.0 as isize;
+        let post = move |m: u32, w: usize| {
+            let _ = PostMessageW(Some(HWND(to as _)), m, WPARAM(w), LPARAM(0));
+        };
+        std::thread::spawn(move || receiver::keep(&asked, |id| post(BEGAN, id as usize)));
+        std::thread::spawn(move || {
+            hands::run(&does, device.as_deref(), SCREEN, |on| post(HEARD, usize::from(on)));
+        });
+        // Nobody speaks any more: the app is gone, however it went.
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                let all = ["card", "free", "home", "apps", "search"];
+                if let Some(i) = all.iter().position(|w| *w == line) {
+                    post(ASKED, i);
+                }
+            }
+            post(OVER, 0);
+        });
+        let mut m = MSG::default();
+        while GetMessageW(&mut m, None, 0, 0).0 > 0 {
+            DispatchMessageW(&m);
+        }
+    }
+}
+
+/// A window as the receiver has it, with a picture from a file, for tests.
+#[cfg(feature = "probe")]
+pub fn stand_in() {
+    static PICTURE: std::sync::OnceLock<(i32, i32, Vec<u8>)> = std::sync::OnceLock::new();
+    unsafe extern "system" fn on(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        // SAFETY: a window of this thread and a picture that stays.
+        unsafe {
+            match m {
+                WM_PAINT => {
+                    let mut p = PAINTSTRUCT::default();
+                    let dc = BeginPaint(h, &mut p);
+                    let mut r = RECT::default();
+                    let _ = GetClientRect(h, &mut r);
+                    FillRect(dc, &r, HBRUSH(GetStockObject(BLACK_BRUSH).0));
+                    if let Some((wide, tall, px)) = PICTURE.get() {
+                        let side = GetPropW(h, w!("side")).0 as usize != 0;
+                        let ratio = f64::from(*wide) / f64::from(*tall);
+                        let ratio = if side { 1.0 / ratio } else { ratio };
+                        let to = part(f64::from(r.right), f64::from(r.bottom), ratio);
+                        let info = BITMAPINFO {
+                            bmiHeader: BITMAPINFOHEADER {
+                                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                                biWidth: *wide,
+                                biHeight: -tall,
+                                biPlanes: 1,
+                                biBitCount: 32,
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        };
+                        SetStretchBltMode(dc, HALFTONE);
+                        let (x, y, w, h) = (to.left - 1, to.top - 1, to.right - to.left + 2, to.bottom - to.top + 2);
+                        StretchDIBits(
+                            dc,
+                            x,
+                            y,
+                            w,
+                            h,
+                            0,
+                            0,
+                            *wide,
+                            *tall,
+                            Some(px.as_ptr().cast()),
+                            &info,
+                            DIB_RGB_COLORS,
+                            SRCCOPY,
+                        );
+                    }
+                    let _ = EndPaint(h, &p);
+                    return LRESULT(0);
+                }
+                // A test turns the phone, or takes it away.
+                m if m == WM_APP + 50 => {
+                    let _ = SetPropW(h, w!("side"), Some(HANDLE(w.0 as _)));
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
+                WM_SIZE => {
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
+                WM_DESTROY => PostQuitMessage(0),
+                _ => {}
+            }
+            DefWindowProcW(h, m, w, l)
+        }
+    }
+    let file = std::env::var_os("OL_PHONE_STAND_IN").unwrap_or_default();
+    if let Ok(i) = image::open(file) {
+        let i = i.to_rgba8();
+        let (w, h) = i.dimensions();
+        let mut px = i.into_raw();
+        px.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
+        let _ = PICTURE.set((w as i32, h as i32, px));
+    }
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    class(w!("StandIn"), Some(on));
+    // SAFETY: a window of this thread, which has its loop.
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let style = WS_OVERLAPPEDWINDOW | WS_VISIBLE;
+        let title = w!("AirPlay Video Stream");
+        let made = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("StandIn"),
+            title,
+            style,
+            300,
+            60,
+            900,
+            1400,
+            None,
+            None,
+            None,
+            None,
+        );
+        if made.is_err() {
+            return;
+        }
+        let mut m = MSG::default();
+        while GetMessageW(&mut m, None, 0, 0).0 > 0 {
+            DispatchMessageW(&m);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_picture_is_cut_out() {
+        let r = part(1800.0, 1800.0, 1170.0 / 2532.0);
+        assert_eq!((r.top, r.bottom), (1, 1799));
+        assert!((r.left - 485).abs() < 2 && (r.right - 1315).abs() < 2, "{r:?}");
+        let r = part(1800.0, 1800.0, 2532.0 / 1170.0);
+        assert_eq!((r.left, r.right), (1, 1799));
+    }
+    #[test]
+    fn the_slices_end_under_the_edge() {
+        let (round, edge) = (94.0, 18.0);
+        let cut = slices(round, edge);
+        assert!(cut[0].2 == cut[1].1 && cut[1].2 < round);
+        for (deep, from, to) in cut {
+            let inset = |r: f64, y: f64| round - (r * r - (round - y).powi(2)).max(0.0).sqrt();
+            assert!(deep >= inset(round + edge, from) - 0.01, "it shows outside at {from}");
+            assert!(deep <= inset(round, to) + 0.01, "there is a gap at {to}");
+        }
+        // Below them the whole width lies under the edge.
+        assert!(round - ((round + edge).powi(2) - (round - cut[1].2).powi(2)).sqrt() <= 0.0);
+    }
+    #[test]
+    fn it_keeps_its_form() {
+        assert_eq!(fit(768.0, 1688.0), (768.0, 1662.0));
+        assert_eq!(fit(2000.0, 1000.0), (462.0, 1000.0));
+    }
+}

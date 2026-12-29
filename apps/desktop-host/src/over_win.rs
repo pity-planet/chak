@@ -6,7 +6,7 @@ use crate::commands::{read, write, NoArgs, UI_AND_HOTKEY};
 use crate::slide::{self, Slide};
 use ol_core::window::{Display, Edge, Rect, WindowInfo};
 use ol_core::{parse_args, AppError, AppResult, CommandSpec, ErrorCode, ModuleId, Router};
-use ol_platform_windows::over as native;
+use ol_platform_windows::{mirror, over as native};
 use ol_window::{FoldMode, WindowService};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -80,6 +80,19 @@ fn seat(p: &slide::Prefs, d: &Display) -> Rect {
     let width = wide.min(area.w - 2.0 * GAP * k).round();
     let x = if p.edge == Edge::Left { d.frame.x } else { d.frame.x + d.frame.w - width };
     Rect::new(x, area.y + GAP * k, width, area.h - 2.0 * GAP * k)
+}
+/// The phone keeps its form: as high as there is room, up to its own size, in the middle of the side.
+fn seat_of(i: &Item, p: &slide::Prefs, d: &Display) -> Rect {
+    if !mirror::is(&i.window) {
+        return seat(p, d);
+    }
+    let (area, k) = (&d.work_area, d.scale);
+    let (w, h) = mirror::form();
+    let room = (area.w * 0.62, area.h - 2.0 * GAP * k);
+    let by = (room.0 / w).min(room.1 / h).min(844.0 * k / w.max(h));
+    let (w, h) = ((w * by).round(), (h * by).round());
+    let x = if p.edge == Edge::Left { d.frame.x } else { d.frame.x + d.frame.w - w };
+    Rect::new(x, (area.y + (area.h - h) / 2.0).round(), w, h)
 }
 /// As wide as the window really is, still at its edge.
 fn hung(at: Rect, real: &Rect, edge: Edge) -> Rect {
@@ -192,14 +205,17 @@ fn bring_in(app: &AppHandle, slot: u32, keyboard: bool) -> AppResult<()> {
     let p = app.state::<Slide>().prefs();
     let d = slide::display_in_use(app)?;
     let service = app.state::<WindowService>();
-    let wanted = seat(&p, &d);
+    let wanted = seat_of(&i, &p, &d);
+    if mirror::is(&i.window) {
+        mirror::ask(mirror::Ask::Card);
+    }
     let many = o.state().items.len() > 1;
     service.note_place(slot, wanted)?;
     let put = || -> AppResult<Rect> {
         let real = native::prepare(&i.window, wanted, beyond(&o, p.edge, wanted.w)?)?;
         let home = hung(wanted, &real, p.edge);
         let mut at = Ok(home);
-        crate::rim::come(app, home, p.edge, d.scale, (many, p.over_wide), reduce(app), |rim| {
+        crate::rim::come(app, home, p.edge, d.scale, how(&i, many, &p), reduce(app), |rim| {
             at = native::seat(&i.window, home, rim);
         });
         at
@@ -222,6 +238,9 @@ fn bring_in(app: &AppHandle, slot: u32, keyboard: bool) -> AppResult<()> {
     }
     Ok(())
 }
+fn how(i: &Item, many: bool, p: &slide::Prefs) -> crate::rim::How {
+    crate::rim::How { many, wide: p.over_wide, phone: mirror::is(&i.window) }
+}
 /// The other width, for the card that is out and for all that follow.
 fn widen(app: &AppHandle) -> AppResult<()> {
     let p = app.state::<Slide>().change(app, |p| p.over_wide = !p.over_wide)?;
@@ -233,6 +252,9 @@ fn widen(app: &AppHandle) -> AppResult<()> {
     };
     let Some(slot) = slot else { return Ok(()) };
     let i = o.item(slot)?;
+    if mirror::is(&i.window) {
+        return Ok(());
+    }
     let d = slide::display_in_use(app)?;
     let mut wanted = seat(&p, &d);
     let now = o.app.platform.window(&i.window)?.bounds.w;
@@ -246,7 +268,7 @@ fn widen(app: &AppHandle) -> AppResult<()> {
     let home = hung(wanted, &real, p.edge);
     let many = o.state().items.len() > 1;
     let mut at = Ok(home);
-    crate::rim::come(app, home, p.edge, d.scale, (many, p.over_wide), true, |rim| {
+    crate::rim::come(app, home, p.edge, d.scale, how(&i, many, &p), true, |rim| {
         at = native::seat(&i.window, home, rim);
     });
     let at = at?;
@@ -320,6 +342,46 @@ fn attach(app: &AppHandle, w: &WindowInfo) -> AppResult<()> {
     }
     slide::refresh_edges(app)
 }
+// ---- the phone
+
+/// Its screen has come: it takes its place as a card, and comes out at once.
+pub fn phone_came(app: &AppHandle) -> AppResult<()> {
+    let id = mirror::id().ok_or_else(|| AppError::new(ErrorCode::NotFound, "아이폰 화면을 찾지 못했습니다."))?;
+    let w = app.state::<Arc<App>>().platform.window(&id)?;
+    attach(app, &w)
+}
+fn phone(app: &AppHandle) -> Option<u32> {
+    let id = mirror::id()?;
+    of(app).state().items.iter().find(|i| i.window == id).map(|i| i.slot)
+}
+/// It was turned, and has another form now.
+pub fn phone_turned(app: &AppHandle) {
+    let Some(slot) = phone(app) else { return };
+    let out = {
+        let o = of(app);
+        let s = o.state();
+        s.shown && s.current == Some(slot)
+    };
+    if out {
+        crate::rim::drop_it(app);
+        of(app).state().shown = false;
+        log(bring_in(app, slot, false));
+    }
+}
+/// `id` is what its window was.
+pub fn phone_went(app: &AppHandle, id: &str) {
+    let slot = of(app).state().items.iter().find(|i| i.window == id).map(|i| i.slot);
+    if let Some(slot) = slot {
+        log(remove(app, slot));
+    }
+}
+/// Brings it out, wherever it is.
+pub fn phone_show(app: &AppHandle) -> AppResult<()> {
+    match phone(app) {
+        Some(slot) => bring_in(app, slot, true),
+        None => phone_came(app),
+    }
+}
 fn remove(app: &AppHandle, slot: u32) -> AppResult<()> {
     release(app, slot)?;
     slide::refresh_edges(app)
@@ -338,7 +400,12 @@ fn release(app: &AppHandle, slot: u32) -> AppResult<()> {
     } else {
         crate::rim::go(app, reduce(app), free);
     }
-    freed?;
+    if mirror::is(&i.window) {
+        // It stands by itself from now on, with an edge of its own.
+        mirror::ask(mirror::Ask::Free);
+    } else {
+        freed?;
+    }
     {
         let mut s = o.state();
         s.items.retain(|i| i.slot != slot);
@@ -584,6 +651,8 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             ("next", _) => next(&h)?,
             ("width", _) => widen(&h)?,
             ("out", Some(slot)) => remove(&h, slot)?,
+            ("home", Some(_)) => drop(mirror::ask(mirror::Ask::Home)),
+            ("apps", Some(_)) => drop(mirror::ask(mirror::Ask::Apps)),
             _ => return Err(AppError::invalid("없는 단추입니다.")),
         }
         Ok(of(&h).view())

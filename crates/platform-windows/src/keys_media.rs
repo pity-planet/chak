@@ -27,6 +27,23 @@ pub struct Press {
     /// With Shift and Alt: a quarter of a step, as on the Mac.
     pub fine: bool,
 }
+/// What this app sends by itself is not taken again.
+const PASS: usize = 0x4B41_4843;
+/// Lets the system do it after all.
+pub fn pass_on(key: Key) {
+    let vk = match key {
+        Key::VolumeUp => VK_VOLUME_UP,
+        Key::VolumeDown => VK_VOLUME_DOWN,
+        Key::Mute => VK_VOLUME_MUTE,
+        Key::BrightnessUp | Key::BrightnessDown => return,
+    };
+    let one = |up| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: up, dwExtraInfo: PASS, ..Default::default() } },
+    };
+    // SAFETY: two whole structures of the size that is told.
+    unsafe { SendInput(&[one(KEYBD_EVENT_FLAGS(0)), one(KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32) };
+}
 /// Whether a key is ours at this moment. Asked for every press and has to answer at once.
 type Wants = Arc<dyn Fn(Key) -> bool + Send + Sync>;
 type Listener = Arc<dyn Fn(Press) + Send + Sync>;
@@ -56,7 +73,7 @@ extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
     // SAFETY: valid for the length of the call, as the system promises for this hook.
     let e = unsafe { *(l.0 as *const KBDLLHOOKSTRUCT) };
-    let Some(key) = key_of(e.vkCode) else { return pass() };
+    let Some(key) = key_of(e.vkCode).filter(|_| e.dwExtraInfo != PASS) else { return pass() };
     let up = e.flags.0 & LLKHF_UP.0 != 0;
     let ours = STATE.with_borrow_mut(|s| {
         let Some(s) = s.as_mut() else { return false };

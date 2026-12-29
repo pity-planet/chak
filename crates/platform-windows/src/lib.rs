@@ -80,12 +80,16 @@ mod load;
 #[cfg(windows)]
 pub mod meter;
 #[cfg(windows)]
+pub mod mirror;
+#[cfg(windows)]
 mod names;
 #[cfg(windows)]
 mod net;
 pub mod over;
 #[cfg(windows)]
 pub mod overlay;
+#[cfg(windows)]
+pub mod panel;
 #[cfg(windows)]
 mod papers;
 #[cfg(windows)]

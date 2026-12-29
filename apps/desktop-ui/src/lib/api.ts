@@ -27,7 +27,7 @@ export interface HudSign { turn: number; side: "left" | "right"; reduce: boolean
 /** A line of a menu; one without an id is a rule. */
 export interface MenuLine { id: string; text: string; checked?: boolean; off: boolean; sub: MenuLine[] }
 export interface MenuFlow { turn: number; way: "lay" | "open" | "gone"; lines: MenuLine[]; main?: [number, number]; sub?: [number, number] | null; reduce: boolean }
-export interface RimFlow { turn: number; way: "come" | "stay" | "shut" | "go" | "none" | "open"; edge: "left" | "right"; w: number; h: number; card: [number, number, number, number]; many: boolean; wide: boolean; reduce: boolean }
+export interface RimFlow { turn: number; way: "come" | "stay" | "shut" | "go" | "none" | "open"; edge: "left" | "right"; w: number; h: number; card: [number, number, number, number]; many: boolean; wide: boolean; phone: boolean; radius: number; reduce: boolean }
 /** Windows only. `moves`: whether this version lets it go to another side. */
 export interface Taskbar { edge: "left" | "top" | "right" | "bottom"; hides: boolean; moves: boolean; thin: boolean }
 /** Windows only. How the panel comes or goes: look/liquid.ts. */
@@ -61,7 +61,7 @@ export interface AirDrop {
   glow: { hue: string; x: number; y: number; rx: number; ry: number; rest: number } | null;
 }
 /** Windows only. What is said at the upper edge; without a title, that it is over. */
-export interface Said { turn: number; icon: string; title: string; text: string; buttons: string[]; hue: string; hold: number | null }
+export interface Said { turn: number; icon: string; title: string; text: string; buttons: string[]; hue: string; hold: number | null; opens: boolean }
 export interface Status {
   version: string;
   os: string;
@@ -214,7 +214,7 @@ export interface DayEvent { uid: string; title: string; location: string | null;
 /** How things stand with a list of the Mac; null where there is none. */
 export interface AppleDevice { id: string; name: string; model: string; phone: boolean; near: boolean }
 export interface Iphone {
-  on: boolean; words: boolean; name: string; battery: number | null; status: "off" | "missing" | "away" | "refused" | "on"; quiet: Record<string, string>;
+  on: boolean; screen: boolean; receiver: boolean; seen: boolean; hands: boolean; words: boolean; name: string; battery: number | null; status: "off" | "missing" | "away" | "refused" | "on"; quiet: Record<string, string>;
   notices: { uid: number; app: string; name: string; title: string; text: string; date: string; rings: boolean; yes: string | null; no: string | null }[];
 }
 export type Link2Mac = "off" | "asking" | "on" | "refused" | null;
@@ -812,7 +812,8 @@ interface Commands {
   "slide.pin": [Record<string, never>, SlidePrefs];
   "slide.hide": [Record<string, never>, null];
   "iphone.get": [Record<string, never>, Iphone];
-  "iphone.set": [{ on?: boolean; words?: boolean }, Iphone];
+  "iphone.set": [{ on?: boolean; screen?: boolean; words?: boolean }, Iphone];
+  "iphone.open": [Record<string, never>, null];
   "iphone.hush": [{ app: string; name: string; quiet: boolean }, Iphone];
   "iphone.devices": [Record<string, never>, AppleDevice[]];
   "iphone.choose": [{ id: string }, Iphone];

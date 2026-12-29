@@ -418,7 +418,8 @@ fn main() {
     }
     // The same for the helper that gives the taskbar back.
     #[cfg(windows)]
-    if ol_platform_windows::veil::guard() || ol_platform_windows::drag::guard() {
+    if ol_platform_windows::veil::guard() || ol_platform_windows::drag::guard() || ol_platform_windows::mirror::serve()
+    {
         return;
     }
     // The helper that gives the system Dock back never becomes an app.
@@ -488,6 +489,7 @@ fn main() {
                     let _ = drag_snap::refresh(handle, false);
                     gestures::stop();
                     ol_platform_windows::veil::stop();
+                    ol_platform_windows::mirror::stop();
                 }
                 #[cfg(windows)]
                 shot::clear(handle);

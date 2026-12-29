@@ -28,16 +28,20 @@ fn next(level: f64, up: bool, fine: bool, lowest: f64) -> (f64, bool) {
     (to, (to - level).abs() < 1e-6)
 }
 
-static LOUD: AtomicBool = AtomicBool::new(false);
-static SILENT: AtomicBool = AtomicBool::new(false);
+static LOUD: AtomicBool = AtomicBool::new(cfg!(windows));
+static SILENT: AtomicBool = AtomicBool::new(cfg!(windows));
 static BRIGHT: AtomicBool = AtomicBool::new(false);
 static WORK: Mutex<Option<Sender<Press>>> = Mutex::new(None);
 
 /// What can be served now: an output with a level, one that can be silenced, a display that can be told its brightness.
 fn look(state: &App) {
-    let audio = state.platform.audio().ok();
-    LOUD.store(audio.as_ref().is_some_and(|a| a.level.is_some()), Ordering::Relaxed);
-    SILENT.store(audio.is_some_and(|a| a.muted.is_some()), Ordering::Relaxed);
+    // One that does not answer right now, as after the start or after a sleep, is asked when a key is pressed.
+    if let Ok(a) = state.platform.audio() {
+        LOUD.store(a.level.is_some(), Ordering::Relaxed);
+        SILENT.store(a.muted.is_some(), Ordering::Relaxed);
+        #[cfg(windows)]
+        heard(&a);
+    }
     // Windows tells nobody of those keys, and asking a display takes it a while.
     let light = if cfg!(windows) { Vec::new() } else { state.platform.brightness().unwrap_or_default() };
     BRIGHT.store(light.iter().any(|b| b.level.is_some() && brightness::is_direct(&b.display_id)), Ordering::Relaxed);
@@ -123,6 +127,9 @@ impl Moved {
         let was = self.follow.level;
         let to = self.follow.go(up);
         let edge = if self.right { Edge::Right } else { Edge::Left };
+        // First what is seen, then what is done.
+        let (frame, reduce) = (self.display.frame, slide::reduce_motion(app));
+        on_main(move |m| hud::show(m, frame, edge, to, false, reduce))?;
         if to != was && self.right {
             let platform = &app.state::<Arc<App>>().platform;
             if platform.set_volume(to)?.muted == Some(true) && to > was {
@@ -133,8 +140,7 @@ impl Moved {
             #[cfg(windows)]
             crate::dark::level(app, &self.display.id, to);
         }
-        let (frame, reduce) = (self.display.frame, slide::reduce_motion(app));
-        on_main(move |m| hud::show(m, frame, edge, to, false, reduce))
+        Ok(())
     }
     fn end(self, app: &AppHandle) {
         let state = app.state::<Arc<App>>();
@@ -257,6 +263,35 @@ fn press(app: &AppHandle, p: Press, pending: &mut Option<(Audio, f64)>) -> AppRe
     Ok(())
 }
 
+/// The sound as this app last knew it, in hundredths and whether it is off.
+#[cfg(windows)]
+static SOUND: Mutex<Option<(i32, bool)>> = Mutex::new(None);
+#[cfg(windows)]
+fn heard(a: &Audio) -> bool {
+    let now = ((a.level.unwrap_or(0.0) * 100.0).round() as i32, a.muted == Some(true));
+    SOUND.lock().unwrap_or_else(PoisonError::into_inner).replace(now).is_some_and(|b| b != now)
+}
+/// Windows has shown a sign that nobody here knows of. A headset may have changed the sound; a key for the brightness may
+/// have been at its end. Of anything else this app has no sign.
+#[cfg(windows)]
+fn explain(app: &AppHandle) -> bool {
+    let state = app.state::<Arc<App>>();
+    if let Ok(a) = state.platform.audio() {
+        if heard(&a) {
+            show(app, None, Edge::Right, if a.muted == Some(true) { 0.0 } else { a.level.unwrap_or(0.0) }, false);
+            state.bus.publish("control.changed", None, json!({ "audio": a }));
+            return true;
+        }
+    }
+    let Some(level) = crate::native::panel::level().filter(|l| !(1..=99).contains(l)) else { return false };
+    let id = state.platform.brightness().ok().and_then(|l| {
+        l.into_iter()
+            .find(|b| b.level.is_some_and(|v| (v * 100.0 - f64::from(level)).abs() < 1.0))
+            .map(|b| b.display_id)
+    });
+    show(app, id.as_deref(), Edge::Left, f64::from(level) / 100.0, true);
+    true
+}
 /// Shows what the keys for the brightness did. Windows keeps those keys to itself, and only tells the outcome.
 #[cfg(windows)]
 fn follow_light(app: &AppHandle, wanted: bool) {
@@ -269,7 +304,8 @@ fn follow_light(app: &AppHandle, wanted: bool) {
         on.store(false, Ordering::SeqCst);
     }
     // Its own sign goes away for ours.
-    crate::native::flyout::watch(wanted);
+    let h = app.clone();
+    crate::native::flyout::watch(wanted, wanted.then(|| Box::new(move || explain(&h)) as Box<_>));
     if wanted {
         let h = app.clone();
         *watch = Some(brightness::watch(move |id, level| {
@@ -322,6 +358,9 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
         if let Err(e) = press(&h, p, &mut pending) {
             if matches!(p.key, Key::BrightnessUp | Key::BrightnessDown) {
                 let _ = brightness::system_key(p.key == Key::BrightnessUp, p.fine);
+            } else {
+                #[cfg(windows)]
+                keys_media::pass_on(p.key);
             }
             eprintln!("key failed: {}: {}", e.code.as_str(), e.message);
         }

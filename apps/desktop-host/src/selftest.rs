@@ -4339,6 +4339,8 @@ fn clock_test(app: &tauri::AppHandle) -> bool {
                 buttons: vec![("끄기", "", Value::Null), ("5분 뒤", "", Value::Null)],
                 hold: None,
                 page: "today",
+                #[cfg(windows)]
+                open: None,
             };
             crate::alarm::say(&app, note());
             let _ = on_main(|m| island::slow(m, 0.05));

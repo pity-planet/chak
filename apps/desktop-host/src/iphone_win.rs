@@ -1,12 +1,15 @@
 //! Windows: the notices of an iPhone that is paired with this computer. A drop at the upper edge says them as they come,
 //! and the page of the phone lists them. They are only kept in memory and gone when the app ends.
+//!
+//! And its screen: the phone sends it to this computer, where it takes its place in Slide Over.
 
 use crate::alarm::{self, About, Note};
 use crate::app::App;
-use crate::commands::{read, write, NoArgs};
-use ol_core::{parse_args, AppError, AppResult, ErrorCode, Router};
+use crate::commands::{read, write, NoArgs, UI_AND_HOTKEY};
+use ol_core::{parse_args, AppError, AppResult, CommandSpec, ErrorCode, Router};
 use ol_platform_windows::drive::{To, Told};
 use ol_platform_windows::iphone::{self, News, Notice, Status};
+use ol_platform_windows::mirror;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -20,6 +23,8 @@ const MOST: usize = 60;
 #[serde(rename_all = "camelCase", default)]
 struct Prefs {
     on: bool,
+    /// Whether this computer waits for the screen of the phone.
+    screen: bool,
     /// Whether the drop shows the words, or only the app they are from.
     words: bool,
     /// The device that was chosen, where there are several.
@@ -29,7 +34,7 @@ struct Prefs {
 }
 impl Default for Prefs {
     fn default() -> Self {
-        Self { on: false, words: true, device: None, quiet: BTreeMap::new() }
+        Self { on: true, screen: true, words: true, device: None, quiet: BTreeMap::new() }
     }
 }
 #[derive(Default)]
@@ -41,6 +46,10 @@ struct State {
     notices: Vec<Notice>,
     /// The one the drop says right now, as far as is known.
     said: Option<u32>,
+    /// What its window is called, while its screen is here.
+    window: Option<String>,
+    /// Whether it has taken the mouse and the keyboard.
+    hands: bool,
 }
 #[derive(Default)]
 pub struct Phone(Mutex<State>);
@@ -57,16 +66,86 @@ fn view(app: &AppHandle) -> Value {
     let p = prefs(app.state::<Arc<App>>().inner());
     let phone = app.state::<Phone>();
     let s = phone.state();
-    json!({ "on": p.on, "words": p.words, "quiet": p.quiet, "status": s.status.unwrap_or(Status::Off),
+    json!({ "on": p.on, "screen": p.screen, "receiver": mirror::receiver_there(), "seen": s.window.is_some(),
+            "hands": s.hands, "words": p.words, "quiet": p.quiet, "status": s.status.unwrap_or(Status::Off),
             "name": s.name, "battery": s.battery, "notices": s.notices })
 }
 fn changed(app: &AppHandle) {
     app.state::<Arc<App>>().bus.publish("iphone.changed", None, view(app));
 }
 
+/// Waits for the screen of the phone as long as it is wanted. A demo has one that is made up, and only when it is given.
+fn refresh_screen(app: &AppHandle, a: &App) {
+    static RUNS: Mutex<Option<(Option<String>, bool)>> = Mutex::new(None);
+    let p = prefs(a);
+    let caps = a.store().setting("caps_hangul").ok().flatten().as_deref() == Some("1");
+    let real = !a.demo || std::env::var_os("OL_PHONE_STAND_IN").is_some();
+    let wanted = (p.screen && real && !a.is_paused() && mirror::receiver_there()).then_some((p.device, caps));
+    let mut runs = RUNS.lock().unwrap_or_else(PoisonError::into_inner);
+    if *runs == wanted {
+        return;
+    }
+    mirror::stop();
+    came(app, mirror::Said::Gone);
+    if let Some((device, caps)) = &wanted {
+        let h = app.clone();
+        mirror::start(device.as_deref(), *caps, Arc::new(move |s| came(&h, s)));
+    }
+    *runs = wanted;
+}
+fn came(app: &AppHandle, said: mirror::Said) {
+    match said {
+        mirror::Said::Shown(_) => {
+            app.state::<Phone>().state().window = mirror::id();
+            if let Err(e) = crate::over::phone_came(app) {
+                // It still can be used where it is.
+                eprintln!("phone: {}", e.message);
+                mirror::ask(mirror::Ask::Free);
+            }
+        }
+        mirror::Said::Turned => return crate::over::phone_turned(app),
+        mirror::Said::Hands(on) => app.state::<Phone>().state().hands = on,
+        mirror::Said::Gone => {
+            let was = {
+                let phone = app.state::<Phone>();
+                let mut s = phone.state();
+                s.hands = false;
+                s.window.take()
+            };
+            let Some(id) = was else { return };
+            crate::over::phone_went(app, &id);
+        }
+    }
+    changed(app);
+}
+/// Brings the screen of the phone. While there is none, it says what is to be done at the phone, which alone can begin.
+fn open(app: &AppHandle) -> AppResult<()> {
+    let a = app.state::<Arc<App>>().inner().clone();
+    if app.state::<Phone>().state().window.is_some() {
+        return crate::over::phone_show(app);
+    }
+    if !mirror::receiver_there() {
+        return drive_phone(app);
+    }
+    if !prefs(&a).screen {
+        let p = Prefs { screen: true, ..prefs(&a) };
+        a.store().set_setting(PREFS, &json!(p).to_string())?;
+        changed(app);
+    }
+    refresh_screen(app, &a);
+    say(app, About::Phone, "아이폰에서 화면 미러링을 누르세요", "제어 센터 › 화면 미러링 › .wildchak", 9.0);
+    Ok(())
+}
+fn drive_phone(app: &AppHandle) -> AppResult<()> {
+    let a = app.state::<Arc<App>>();
+    let goal = if a.demo { To::Paper } else { To::Phone(prefs(&a).device) };
+    drive(app, goal, None)
+}
+
 /// Begins or ends as the person has chosen.
 pub fn refresh(app: &AppHandle) {
     let a = app.state::<Arc<App>>().inner().clone();
+    refresh_screen(app, &a);
     if prefs(&a).on && !a.is_paused() {
         let h = app.clone();
         let say = Arc::new(move |n| heard(&h, n));
@@ -83,7 +162,8 @@ pub fn refresh(app: &AppHandle) {
         let phone = app.state::<Phone>();
         let said = {
             let mut s = phone.state();
-            std::mem::take(&mut *s).said
+            let keep = State { window: s.window.take(), hands: s.hands, ..State::default() };
+            std::mem::replace(&mut *s, keep).said
         };
         if said.is_some() {
             alarm::quiet(app);
@@ -204,7 +284,7 @@ fn heard(app: &AppHandle, news: News) {
                 // A call stays until it is taken or over.
                 let hold = (!n.rings || buttons.is_empty()).then_some(if code(&n).is_some() { 12.0 } else { 5.0 });
                 let about = if n.rings { About::Call } else { About::Phone };
-                alarm::say(app, Note { about, title, text, buttons, hold, page: "today" });
+                alarm::say(app, Note { about, title, text, buttons, hold, page: "today", open: Some("iphone.open") });
             }
         }
     }
@@ -220,15 +300,23 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         #[serde(deny_unknown_fields)]
         struct Args {
             on: Option<bool>,
+            screen: Option<bool>,
             words: Option<bool>,
         }
-        let Args { on, words } = parse_args(args)?;
+        let Args { on, screen, words } = parse_args(args)?;
         let a = h.state::<Arc<App>>().inner().clone();
         let was = prefs(&a);
-        let now = Prefs { on: on.unwrap_or(was.on), words: words.unwrap_or(was.words), ..was.clone() };
+        let now = Prefs {
+            on: on.unwrap_or(was.on),
+            screen: screen.unwrap_or(was.screen),
+            words: words.unwrap_or(was.words),
+            ..was.clone()
+        };
         a.store().set_setting(PREFS, &json!(now).to_string())?;
         if now.on != was.on {
             refresh(&h);
+        } else {
+            refresh_screen(&h, &a);
         }
         changed(&h);
         Ok(view(&h))
@@ -262,7 +350,12 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         a.store().set_setting(PREFS, &json!(p).to_string())?;
         // Begins anew with the other one.
         iphone::stop();
-        *h.state::<Phone>().state() = State::default();
+        {
+            let phone = h.state::<Phone>();
+            let mut s = phone.state();
+            let keep = State { window: s.window.take(), hands: s.hands, ..State::default() };
+            *s = keep;
+        }
         refresh(&h);
         changed(&h);
         Ok(view(&h))
@@ -290,6 +383,11 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         Ok(view(&h))
     });
     let h = handle.clone();
+    r.register(CommandSpec { sources: UI_AND_HOTKEY, ..write("iphone.open") }, move |_, args| {
+        parse_args::<NoArgs>(args)?;
+        open(&h).map(|()| Value::Null)
+    });
+    let h = handle.clone();
     r.register(write("iphone.drive"), move |_, args| -> AppResult<Value> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -297,9 +395,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             on: bool,
         }
         if parse_args::<Args>(args)?.on {
-            let goal =
-                if h.state::<Arc<App>>().demo { To::Paper } else { To::Phone(prefs(&h.state::<Arc<App>>()).device) };
-            drive(&h, goal, None)?;
+            drive_phone(&h)?;
         } else {
             ol_platform_windows::drive::stop();
         }
@@ -372,7 +468,7 @@ pub fn drive(app: &AppHandle, goal: To, computer: Option<&str>) -> AppResult<()>
 }
 fn say(app: &AppHandle, about: About, title: &str, text: &str, hold: f64) {
     let (title, text) = (title.to_owned(), text.to_owned());
-    alarm::say(app, Note { about, title, text, buttons: Vec::new(), hold: Some(hold), page: "today" });
+    alarm::say(app, Note { about, title, text, buttons: Vec::new(), hold: Some(hold), page: "today", open: None });
 }
 
 /// A phone that exists only here, for tests.

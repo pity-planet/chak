@@ -158,6 +158,8 @@ fn ended(v: &View, played: bool) -> alarm::Note {
         buttons,
         hold: Some(15.0),
         page: "progress",
+        #[cfg(windows)]
+        open: None,
     };
     let saved = if played { "하던 게임은 저장했습니다" } else { "다시 집중할 시간입니다" };
     match v.plan {
