@@ -25,6 +25,11 @@ const PARTED: f64 = 3.0;
 /// A tap of the trackpad is over at once; for the phone it lasts at least so long. The other button is a finger that rests.
 const TAP: Duration = Duration::from_millis(45);
 const REST: Duration = Duration::from_millis(620);
+/// So high above the lower edge lies the bar that leads home. The phone only takes a swipe from there from its own glass, so
+/// a press on it and a swipe up from it are its home button here.
+const BAR: f64 = 16.0;
+/// How far up two fingers go for that, in millimetres.
+const UP: f64 = 4.0;
 /// So long a finger rests before it has taken something up.
 const HOLDS: Duration = Duration::from_millis(480);
 const BEAT: Duration = Duration::from_millis(8);
@@ -155,6 +160,8 @@ enum Pair {
     Pan(Spot),
     /// Around where they were on the trackpad and on the glass.
     Zoom(Spot, Spot),
+    /// From the bar at the lower edge, and whether that has led home already.
+    Bar(Spot, bool),
 }
 /// The fingers on the glass, in points. Each call is one moment for the phone.
 struct Hand {
@@ -164,10 +171,12 @@ struct Hand {
     pair: Pair,
     /// Which two of the trackpad they are.
     ids: (usize, usize),
+    /// They have asked for the home screen.
+    home: bool,
 }
 impl Hand {
     fn new(out: impl Fn(Vec<Finger>) + 'static) -> Self {
-        Self { size: (390.0, 844.0), on: Vec::new(), out: Box::new(out), pair: Pair::Off, ids: (0, 0) }
+        Self { size: (390.0, 844.0), on: Vec::new(), out: Box::new(out), pair: Pair::Off, ids: (0, 0), home: false }
     }
     fn tell(&self, gone: &[(u8, Spot)]) {
         let one =
@@ -236,6 +245,10 @@ impl Hand {
                     self.pair = Pair::Zoom(mid(c, d), pointer);
                     return self.pad(f, pointer);
                 }
+                if gone > MEANT && pointer.1 > self.size.1 - BAR {
+                    self.pair = Pair::Bar(mid(c, d), false);
+                    return true;
+                }
                 if gone > MEANT && parted < PARTED {
                     self.put(&[(0, self.within(pointer))]);
                     self.pair = Pair::Pan(mid(c, d));
@@ -253,7 +266,11 @@ impl Hand {
                 let both = [(0, one(a)), (1, one(b))];
                 self.put(&both);
             }
-            Pair::Off => {}
+            Pair::Bar(was, false) if was.1 - now.1 > UP => {
+                self.pair = Pair::Bar(was, true);
+                self.home = true;
+            }
+            Pair::Off | Pair::Bar(..) => {}
         }
         true
     }
@@ -262,6 +279,11 @@ impl Hand {
 fn button(media: u16, down: bool) {
     // The home button of the phone has another number than the key for it.
     give(Give::Button(0x0C, if media == 0x0223 { 0x40 } else { media }, down));
+}
+fn home() {
+    button(0x0223, true);
+    std::thread::sleep(TAP);
+    button(0x0223, false);
 }
 fn stroke(with: u8, key: u8) {
     give(Give::Keys([with, 0, 0, 0, 0, 0, 0, 0]));
@@ -280,6 +302,8 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
     // What the wheel still has to go.
     let (mut wheel, mut rested) = (0.0f64, 0u8);
     let mut held = 0u16;
+    // The bar at the lower edge is pressed.
+    let mut bar = false;
     // Whether the finger has rested where it landed, as it does to take something up.
     let (mut landed, mut lifted) = ((0.0, 0.0), false);
     loop {
@@ -316,7 +340,14 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
             Some(Do::Screen(w, h)) => hand.size = (w, h),
             Some(Do::Aim { x, y, buttons: b }) => {
                 pointer = (x, y);
-                if b != 0 && buttons == 0 {
+                if b == 1 && buttons == 0 && y > hand.size.1 - BAR {
+                    bar = true;
+                } else if bar {
+                    if b == 0 {
+                        bar = false;
+                        home();
+                    }
+                } else if b != 0 && buttons == 0 {
                     (until, wheel, rested) = (None, 0.0, 0);
                     hand.lift();
                     hand.put(&[(0, hand.within(pointer))]);
@@ -345,6 +376,9 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
                 if hand.pad(&f, pointer) {
                     (wheel, rested) = (0.0, 0);
                 }
+                if std::mem::take(&mut hand.home) {
+                    home();
+                }
             }
             Some(Do::Wheel(n)) if buttons == 0 => (wheel, rested) = (wheel + f64::from(n) * NOTCH, 6),
             Some(Do::Say(Say::Keys(k))) => {
@@ -359,13 +393,9 @@ pub fn run(from: &Receiver<Do>, tell: impl Fn(News) + Clone + Send + 'static, he
                 }
                 held = m;
             }
-            Some(Do::Home) => {
-                button(0x0223, true);
-                std::thread::sleep(TAP);
-                button(0x0223, false);
-            }
+            Some(Do::Home) => home(),
             Some(Do::Free) => {
-                (buttons, wheel, rested, until) = (0, 0.0, 0, None);
+                (buttons, wheel, rested, until, bar) = (0, 0.0, 0, None, false);
                 hand.pair = Pair::Off;
                 hand.lift();
                 give(Give::Keys([0; 8]));
@@ -532,9 +562,7 @@ fn back(was: &Seen) {
     std::thread::sleep(Duration::from_millis(700));
     if same(&now, &seen()) {
         // There is none: it was the home screen.
-        button(0x0223, true);
-        std::thread::sleep(TAP);
-        button(0x0223, false);
+        home();
     }
 }
 /// Under a name that is free. Says which.
@@ -668,6 +696,17 @@ mod tests {
         let both = &t[1];
         assert!(both.len() == 2 && both.iter().all(|f| f.down) && both[1].id == 1);
         assert_eq!(t[2].iter().map(|f| (f.id, f.down)).collect::<Vec<_>>(), [(1, true), (0, false)]);
+    }
+    #[test]
+    fn up_from_the_lower_edge_is_home() {
+        let (mut h, told) = hand();
+        for i in 0..8 {
+            h.pad(&two(50.0, 60.0 - f64::from(i), 20.0), (195.0, 838.0));
+        }
+        assert!(std::mem::take(&mut h.home) && told.borrow().is_empty());
+        // Once for each time.
+        h.pad(&two(50.0, 40.0, 20.0), (195.0, 838.0));
+        assert!(!h.home);
     }
     #[test]
     fn fingers_that_part_are_two() {
