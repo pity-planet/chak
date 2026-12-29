@@ -21,9 +21,22 @@ struct Item {
     app_id: String,
     name: String,
 }
+impl Item {
+    /// What it is known by the next time it is here. The window of the phone belongs to this app, so it has a word of its own.
+    fn key(&self) -> &str {
+        if mirror::is(&self.window) {
+            "phone"
+        } else {
+            &self.app_id
+        }
+    }
+}
 
+const KEPT: &str = "over.kept";
 #[derive(Default)]
 struct State {
+    /// The apps that stay out until they are put away by hand.
+    kept: Vec<String>,
     items: Vec<Item>,
     /// Slot of the card that is out, or was last.
     current: Option<u32>,
@@ -45,7 +58,9 @@ pub struct Over {
 
 impl Over {
     pub fn new(app: &Arc<App>) -> Self {
-        Self { app: app.clone(), state: Mutex::default(), moving: Mutex::default() }
+        let kept = app.store().setting(KEPT).ok().flatten().and_then(|v| serde_json::from_str(&v).ok());
+        let state = Mutex::new(State { kept: kept.unwrap_or_default(), ..State::default() });
+        Self { app: app.clone(), state, moving: Mutex::default() }
     }
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -62,7 +77,7 @@ impl Over {
         json!({
             "items": s.items.iter().map(|i| json!({
                 "slot": i.slot, "appId": i.app_id, "appName": i.name,
-                "shown": s.shown && s.current == Some(i.slot),
+                "shown": s.shown && s.current == Some(i.slot), "kept": s.kept.iter().any(|k| k == i.key()),
             })).collect::<Vec<_>>(),
             // One that can be brought although it is not here now.
             "adding": held_until().is_some_and(|t| t > Instant::now()),
@@ -242,6 +257,28 @@ fn bring_in(app: &AppHandle, slot: u32, keyboard: bool) -> AppResult<()> {
     }
     Ok(())
 }
+/// Whether the card goes when something else is chosen.
+fn leaves(app: &AppHandle, slot: u32) -> bool {
+    let o = of(app);
+    let kept = o.item(slot).is_ok_and(|i| o.state().kept.iter().any(|k| k == i.key()));
+    !kept && app.state::<Slide>().prefs().over_leaves
+}
+/// Lets the card stay out, or go again as the others do.
+fn keep(app: &AppHandle, slot: u32) -> AppResult<()> {
+    let o = of(app);
+    let key = o.item(slot)?.key().to_owned();
+    let kept = {
+        let mut s = o.state();
+        match s.kept.iter().position(|k| *k == key) {
+            Some(at) => drop(s.kept.remove(at)),
+            None => s.kept.push(key),
+        }
+        s.kept.clone()
+    };
+    o.app.store().set_setting(KEPT, &json!(kept).to_string())?;
+    o.announce();
+    Ok(())
+}
 fn how(i: &Item, many: bool, p: &slide::Prefs) -> crate::rim::How {
     crate::rim::How { many, wide: p.over_wide, phone: mirror::is(&i.window) }
 }
@@ -299,9 +336,7 @@ fn mind(app: &AppHandle, slot: u32, home: Rect) {
             }
             let Ok(i) = o.item(slot) else { return };
             // Another window or the desktop was pressed, also when that was in front all the time.
-            if presses.take().is_some_and(|p| native::elsewhere(&i.window, p))
-                && app.state::<Slide>().prefs().over_leaves
-            {
+            if presses.take().is_some_and(|p| native::elsewhere(&i.window, p)) && leaves(&app, slot) {
                 // What was pressed comes to the front first, or the window used before would take its place.
                 std::thread::sleep(Duration::from_millis(70));
                 return log(push_out(&app));
@@ -502,7 +537,7 @@ pub fn front_changed(app: &AppHandle, _pid: i32) {
     };
     match (card, out) {
         // Something else was chosen: the card goes, if the person wants it so.
-        (None, Some(_)) if app.state::<Slide>().prefs().over_leaves => {
+        (None, Some(slot)) if leaves(app, slot) => {
             log(push_out(app));
         }
         // One that waits beyond the screen has the keyboard, and nobody may type into something unseen.
@@ -688,6 +723,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             }
             ("phone", _) => crate::iphone::bring(&h)?,
             ("width", _) => widen(&h)?,
+            ("keep", Some(slot)) => keep(&h, slot)?,
             ("out", Some(slot)) => remove(&h, slot)?,
             ("home", Some(_)) => drop(mirror::ask(mirror::Ask::Home)),
             ("fetch", Some(_)) => drop(mirror::fetch()),

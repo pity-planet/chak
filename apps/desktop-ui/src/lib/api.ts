@@ -333,7 +333,8 @@ export interface BarPrefs {
 }
 /** Apps that slide in from the side, in the order they were put there. */
 export interface OverState {
-  items: { slot: number; appId: string; appName: string; shown: boolean }[];
+  /** `kept`: stays out when something else is chosen. Windows only. */
+  items: { slot: number; appId: string; appName: string; shown: boolean; kept?: boolean }[];
   /** Windows only: a phone that is not among them can be brought. */
   phone?: boolean;
   /** The list of apps was opened to put one here. */

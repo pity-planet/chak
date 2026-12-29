@@ -6,6 +6,7 @@
   import AppIcon from "./lib/AppIcon.svelte";
   import type { Name } from "./look/light";
   import { clock as hm, nextEvent, run } from "./look/cards";
+  import { small } from "./look/dots";
   import Dots from "./look/Dots.svelte";
   import Ground from "./look/Ground.svelte";
   import { flow } from "./look/light.svelte";
@@ -50,6 +51,10 @@
   let battery = $derived(day?.battery ?? null);
   /** The gauges are white as everything else in the Dock. A colour only says that something needs a look. */
   const CALM = "#ffffffeb", WARN = "#ff6a55";
+  /** The battery in fine dots: its shell, one of the four parts in it, and the share below. */
+  const at = (all: [number, number][]) => all.map(([x, y]) => `M${x + 0.5} ${y + 0.5}h0`).join("");
+  const SHELL = at([...Array.from({ length: 17 }, (_, x) => [[x + 1, 0], [x + 1, 6]] as [number, number][]).flat(), ...[1, 2, 3, 4, 5].flatMap((y): [number, number][] => [[0, y], [18, y]]), [19, 2.5], [19, 3.5]]);
+  const CELL = at([0, 1, 2].flatMap((x) => [0, 1, 2].map((y): [number, number] => [x, y])));
   let alarm = $state<AlarmState | null>(null);
   // ---- tiles that unfold. The card stands on the upper edge of the Dock; nothing in the Dock moves or is covered.
   let unfolded = $state<string | null>(null);
@@ -296,7 +301,8 @@
   <button type="button" class="tile ring" onclick={()=>pic==="battery"?open("battery"):activity()} aria-label={`${label} ${text}%`} title={label} style:--tone={tone}><svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="18" /><circle class="on" cx="22" cy="22" r="18" pathLength="100" stroke-dasharray={`${Math.max(0.5, Math.min(1, value) * 100)} 100`} /></svg><Pix name={pic} size={11} /><b>{text}</b></button>
 {/snippet}
 {#snippet power()}
-  {#if battery}{const low = $derived(battery.percent <= 20 && !battery.plugged)}<button type="button" class={["tile", "cells", { low }]} onclick={() => open("battery")} aria-label={`배터리 ${battery.percent}%${battery.charging ? ", 충전 중" : ""}`} title={battery.charging ? "충전 중" : "배터리"}><span aria-hidden="true">{#each [0, 1, 2, 3] as n (n)}<i style:--full={Math.min(1, Math.max(0, battery.percent / 25 - n))}></i>{/each}</span><b>{battery.percent}%</b></button>{/if}
+  {#if battery}{const low = $derived(battery.percent <= 20 && !battery.plugged)}<button type="button" class={["tile", "cells", "led", { low, white: p?.clock !== "led" }]} onclick={() => open("battery")} aria-label={`배터리 ${battery.percent}%${battery.charging ? ", 충전 중" : ""}`} title={battery.charging ? "충전 중" : "배터리"}>
+    {const share = $derived(small(String(battery.percent)))}<svg viewBox="0 0 20 16.5" aria-hidden="true"><path d={SHELL} opacity="0.55" />{#each [0, 1, 2, 3] as n (n)}<path d={CELL} transform={`translate(${2 + n * 4} 2)`} opacity={battery.percent > n * 25 ? 1 : 0.16} />{/each}<path d={share.path} transform={`translate(${(19 - share.columns * 1.4) / 2} 9.3) scale(1.4)`} /></svg></button>{/if}
 {/snippet}
 {#snippet graph(kind: string, name: string, value: string, lines: [number[], string, number][], label: string)}
   <button type="button" class={["tile", "graph", kind]} onclick={activity} aria-label={kind === "net" ? label : `${label}, ${value}`} title={label}><p><b style:color={lines[1] && lines[0]?.[1]}>{name}</b><span style:color={lines[1]?.[1]}>{value}</span></p><svg viewBox="0 0 84 20" preserveAspectRatio="none" aria-hidden="true">{#each lines as [values, tone, top], i (i)}<path d={curve(values, 84, 18, top)} stroke={tone} transform="translate(0 1)" />{/each}</svg></button>
@@ -373,9 +379,8 @@
   .seat.up .tile { box-shadow: 0 0 0 1px #ffffff40; background-color: #3a3c42; }
   .line { width: 11px; height: 36px; flex: none; padding: 0 5px; background: #ffffff33 content-box; }
   p { display: flex; justify-content: space-between; gap: 10px; margin: 0; } b { font-weight: 650; } small { font-size: 10.5px; color: #ffffffb8; } em { overflow: hidden; font-style: normal; text-overflow: ellipsis; white-space: nowrap; }
-  .cells { flex-direction: column; justify-content: center; gap: 5px; padding: 0 10px; color: #fff; } .cells b { font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }
-  .cells span { position: relative; display: flex; gap: 1.5px; padding: 2px; border: 1.5px solid #ffffffb3; border-radius: 4.5px; } .cells span::after { content: ""; position: absolute; left: calc(100% + 2.5px); top: 50%; width: 2px; height: 5px; border-radius: 0 1px 1px 0; background: #ffffffb3; translate: 0 -50%; }
-  .cells i { width: 5px; height: 9px; border-radius: 1.5px; background: linear-gradient(90deg, #ffffffeb calc(var(--full) * 100%), #ffffff24 0); } .cells.low i { background: linear-gradient(90deg, #ff6a55 calc(var(--full) * 100%), #ffffff24 0); }
+  .cells { justify-content: center; padding: 0 9px; } .cells.led { background-image: none; } .cells.white { color: #fff; } .cells.low { color: #ff6a55; }
+  .cells > svg { flex: none; width: 40px; height: 33px; overflow: visible; } .cells > svg path { fill: none; stroke: currentColor; stroke-width: 0.82; stroke-linecap: round; }
   .ring { position: relative; flex-direction: column; justify-content: center; gap: 1px; width: 50px; padding: 0; color: #fff; } .ring :global(svg:not(:first-child)) { color: var(--tone); } .ring > svg { position: absolute; inset: 3px; width: 44px; height: 44px; transform: rotate(-90deg); } circle { fill: none; stroke: #ffffff24; stroke-width: 2.8; } .on { stroke: var(--tone); stroke-linecap: round; transition: stroke-dasharray 500ms; } .ring b { font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }
   .clock { justify-content: center; min-width: 104px; font-variant-numeric: tabular-nums; } .clock .face { z-index: 1; display: grid; } .clock .face :global(svg) { max-width: none; } .clock, .play { position: relative; overflow: hidden; } .play > button { z-index: 1; }
   .set { z-index: 1; display: grid; gap: 4px; margin-left: 13px; padding-left: 12px; border-left: 1px solid #ffffff3d; color: #fff; } .set > span { display: flex; align-items: center; gap: 6px; } .set em { font-size: 19px; font-weight: 650; line-height: 1; } .two em { font-size: 14.5px; }

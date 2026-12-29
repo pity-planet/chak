@@ -39,3 +39,12 @@ export function dots(text: string): { path: string; columns: number } {
   const { on, columns } = grid(text);
   return { path: on.map(([x, y]) => `M${x + 0.5} ${y + 0.5}h0`).join(""), columns };
 }
+
+/** Five rows high, for a number that has only a little room. */
+const SMALL = ["### #.# #.# #.# ###", ".#. ##. .#. .#. ###", "### ..# ### #.. ###", "### ..# ### ..# ###", "#.# #.# ### ..# ..#", "### #.. ### ..# ###", "### #.. ### #.# ###", "### ..# ..# ..# ..#", "### #.# ### #.# ###", "### #.# ### ..# ###"];
+/** A share in small dots, with its sign. */
+export function small(digits: string): { path: string; columns: number } {
+  const all = [...[...digits].map((d) => SMALL[Number(d)] ?? ""), "#.# ..# .#. #.. #.#"].map((g) => g.split(" "));
+  const path = all.flatMap((rows, i) => rows.flatMap((row, y) => [...row].flatMap((d, x) => (d === "#" ? [`M${i * 4 + x + 0.5} ${y + 0.5}h0`] : [])))).join("");
+  return { path, columns: all.length * 4 - 1 };
+}

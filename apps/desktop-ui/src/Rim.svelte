@@ -10,11 +10,13 @@
   import { follow } from "./look/paint";
   import Pix, { type Pic } from "./look/Pix.svelte";
 
-  const END = 31, RIM = 6, ROW = 34, WIDE = 118, STAGE = [150, 200] as const;
+  const END = 31, RIM = 6, ROW = 34, WIDE = 118, STAGE = [150, 430] as const;
   const LIVELY: Spring = [300, 25], CALM: Spring = [210, 28];
   let v = $state<RimFlow | null>(null);
   /** What else hangs here. The newest five have room. */
   let stack = $state.raw<OverState>({ items: [] });
+  /** Whether this one stays when something else is chosen. */
+  const kept = $derived(stack.items.some((i) => i.shown && i.kept));
   const others = $derived(stack.items.length > 1 ? stack.items.slice(-5) : []);
   let open = $state(false), lid = $state(true), settled = $state(false), over = $state(-1);
   let form: HTMLElement, ring: HTMLElement, tab: HTMLElement, glow = $state<HTMLElement>(), light: EdgeLight | null = null;
@@ -29,7 +31,7 @@
   /** Along the side and away from the screen's edge, as points of the page. */
   const place = (along: number, far: number) => [right ? v!.w - far : far, along] as const;
   const rows = $derived<[string, Pic, string][]>(!v ? [] : [
-    ["in", right ? "right" : "left", "넣기"],
+    ["in", right ? "right" : "left", "넣기"], ["keep", "pin", kept ? "고정 풀기" : "고정"],
     ...others.map((i) => [`slot ${i.slot}`, i.shown ? "ok" : "stack", i.appName] as [string, Pic, string]),
     ...(stack.phone && !v.phone ? [["phone", "phone", "아이폰"] as [string, Pic, string]] : []), ["add", "plus", "앱 추가"],
     ...(v.phone ? [["home", "phone", "홈 화면"], ["apps", "windows", "앱 전환"], ["fetch", "copy", "복사 가져오기"], ["choose", "down", "파일 받기"], ["size", "phone", "크기"]] as [string, Pic, string][] : [["width", v.wide ? "minus" : "plus", v.wide ? "좁게" : "넓게"] as [string, Pic, string]]), ["out", "out", "창으로 꺼내기"],
@@ -114,13 +116,13 @@
   {#if v}
     <div class="light" bind:this={glow} style:left={`${right ? v.card[0] - RIM - STAGE[0] : v.card[0] + v.card[2] + RIM}px`}></div>
     <div class={["stage", { right }]} style:left={`${right ? v.card[0] - RIM - WIDE : v.card[0] + v.card[2] + RIM}px`} style:width={`${WIDE}px`}>
-      <span class={["sign", { gone: open }]}><Pix name={right ? "right" : "left"} size={11} /></span>
+      <span class={["sign", { gone: open }]}><Pix name={kept ? "pin" : right ? "right" : "left"} size={11} /></span>
       <div class={["rows", { open }]} style:height={`${rows.length * ROW}px`}>
         {#each rows as [id, pic, name], i (id)}
           {#if id === "size"}
             <div class="two" role="group" aria-label={name} onpointerenter={() => point(i)}>{#each [["smaller", "minus", "작게"], ["larger", "plus", "크게"]] as const as [to, sign, say] (to)}<button type="button" tabindex={open ? 0 : -1} aria-label={say} title={say} onclick={() => (open ? size(to) : unfold())}><Pix name={sign} size={11} /></button>{/each}</div>
           {:else}
-            <button type="button" title={name} aria-current={pic === "ok" || undefined} tabindex={open ? 0 : -1} onpointerenter={() => point(i)} onclick={() => (open ? pick(id) : unfold())}><Pix name={pic} size={11} /><span class="name">{name}</span></button>
+            <button type="button" title={name} aria-current={pic === "ok" || undefined} tabindex={open ? 0 : -1} onpointerenter={() => point(i)} aria-pressed={id === "keep" ? kept : undefined} onclick={() => (!open ? unfold() : id === "keep" ? size(id) : pick(id))}><Pix name={pic} size={11} /><span class="name">{name}</span></button>
           {/if}
         {/each}
       </div>
@@ -135,7 +137,7 @@
   .stage { position: absolute; top: 0; bottom: 0; }
   .sign { position: absolute; top: 50%; left: 8px; translate: -50% -50%; transition: opacity 200ms 120ms; } .right .sign { left: auto; right: 8px; translate: 50% -50%; } .gone { opacity: 0; transition: opacity 80ms; }
   .rows { position: absolute; top: 50%; left: 8px; right: 8px; translate: 0 -50%; opacity: 0; pointer-events: none; transition: opacity 80ms; } .rows.open { opacity: 1; pointer-events: auto; transition: opacity 200ms 80ms; }
-  .light { position: absolute; top: calc(50% - 100px); width: 150px; height: 200px; pointer-events: none; } .light :global(.glow) { display: block; width: 100%; height: 100%; }
+  .light { position: absolute; top: calc(50% - 215px); width: 150px; height: 430px; pointer-events: none; } .light :global(.glow) { display: block; width: 100%; height: 100%; }
   .name { overflow: hidden; text-overflow: ellipsis; }
   .two { display: flex; gap: 4px; } .two button { justify-content: center; padding: 0; background: #ffffff1f; }
   button { position: relative; display: flex; align-items: center; gap: 7.5px; width: 100%; height: 30px; margin: 2px 0; padding: 0 0 0 10.5px; border: 0; border-radius: 15px; background: none; color: #fff; font-size: 12px; font-weight: 500; text-align: left; white-space: nowrap; } button:hover { background: #ffffff33; }

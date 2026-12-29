@@ -59,6 +59,9 @@
   let pending = $state(0);
   /** Null where this system cannot float other apps. */
   let beside = $state<OverState["items"] | null>(null);
+  /** Windows only: how the phone can be brought here. Nothing where it is among them already, or cannot be. */
+  let phone = $state<"ready" | "new" | null>(null);
+  const seePhone = (o: OverState) => { if (o.phone) phone = "ready"; else void call("near.get", {}).then((n) => (phone = n.paired ? null : "new"), () => (phone = null)); };
   let apps = $state<AppInfo[]>([]);
   let dock = $state<string[]>([]);
   let layouts = $state<Layout[]>([]);
@@ -96,7 +99,7 @@
   }
 
   async function load() {
-    if (page === "windows" || page === "dock") beside = await call("over.list", {}).then((o) => o.items, () => null);
+    if (page === "windows" || page === "dock") beside = await call("over.list", {}).then((o) => { seePhone(o); return o.items; }, () => null);
     if (page === "windows") {
       try {
         [front, windows] = await Promise.all([call("window.foreground", {}), call("window.list", {})]);
@@ -158,7 +161,7 @@
       const p = (payload ?? {}) as Record<string, unknown>;
       if (type === "slide.navigate" && isPage(p["page"])) go(p["page"]);
       else if (type === "slide.changed") prefs = payload as SlidePrefs;
-      else if (type === "over.changed") beside = (payload as OverState).items;
+      else if (type === "over.changed") { beside = (payload as OverState).items; seePhone(payload as OverState); }
       else if (type === "settings.changed") settings = payload as Settings;
       else if (type === "slide.visibility" && !p["visible"]) {
         shown = false;
@@ -387,7 +390,7 @@
           {/if}
         </section>
         {#if beside}
-          {#if beside.length}
+          {#if beside.length || phone}
             <h2>Slide Over 앱</h2>
             <section class="group">
               {#each beside as o (o.slot)}
@@ -398,6 +401,13 @@
                   <button class="btn" type="button" onclick={() => act(async () => { beside = (await call("over.remove", { slot: o.slot })).items; })}>제거</button>
                 </div>
               {/each}
+              {#if phone}
+                <div class="row">
+                  <Pix name="phone" size={20} />
+                  <span class="grow"><b>아이폰</b><small>{phone === "ready" ? "화면을 옆에 띄우고 조작합니다" : "처음 한 번 짝을 지으면 여기서 바로 엽니다"}</small></span>
+                  <button class="btn strong" type="button" onclick={() => (phone === "ready" ? act(async () => { await call("over.tool", { what: "phone" }); await leave(); }) : openSettings("iphone"))}>{phone === "ready" ? "연결" : "짝짓기"}</button>
+                </div>
+              {/if}
             </section>
           {/if}
         {:else if slots.length}
