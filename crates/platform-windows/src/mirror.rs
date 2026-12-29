@@ -5,11 +5,14 @@
 //! That window belongs to a helper, this same program started with a word: it is then a window like that of any other app
 //! for everything that handles windows, and whatever happens to the receiver happens there.
 
+pub mod cable;
 mod find;
 mod glass;
 mod hands;
 pub mod kind;
 mod receiver;
+mod screen;
+pub mod valeria;
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
