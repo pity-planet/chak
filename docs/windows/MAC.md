@@ -45,13 +45,16 @@
 | `crates/modules/near`, `Cargo.toml` | 아이폰과 직접 통신하는 새 모듈입니다. 윈도우 쪽에서만 씁니다. 작업 공간 전체를 빌드하면 맥에서도 컴파일됩니다. | 전체 빌드가 되는지 |
 | `Rim.svelte`, `windows.json`, `api.ts`의 `OverState` | 윈도우 Slide Over 손잡이에 담은 앱 목록과 ‘앱 추가’가 생겼습니다. 맥의 손잡이는 `platform-macos`의 `tab.rs`가 그립니다. | 맥에도 같은 목록을 넣을지 사용자와 정합니다 |
 | `look/drop.ts`의 `hung`, `gestures.rs`, `Gestures.svelte`, `alarm.rs` | 모서리 둥글기를 따로 줄 수 있습니다(주지 않으면 전과 같음). 세 손가락 옆으로 쓸기(`aside`)와 `gestures.taken`이 늘었습니다. 맥에서는 꺼져 있고 보이지 않습니다. | 트랙패드 설정 화면과 저장된 값이 전과 같은지 |
+| `Shelf.svelte`, `shelf/tiles.ts`, `bar.rs` | Dock에 배터리 단추(`battery`)가 따로 생겼습니다. CPU, 메모리, 배터리, 네트워크, 발열의 색을 흰색으로 맞추고 경고일 때만 색을 씁니다. | 배터리 단추를 넣고 빼기, 단추의 색 |
+| `Tune.svelte`, `SongClock.svelte` | 음악 배경의 카드 화면은 움직이는 숫자만 그립니다(전에는 두 번 그림). | 카드 화면에서 숫자가 움직이는지 |
+| `Palette.svelte`, `Slide.svelte` | 검색 위쪽에 설정 단추가 생겼습니다. 앱 목록은 `over.list`의 `adding`이 참일 때 Slide Over로 엽니다(윈도우만). | 설정 단추, 앱 목록에서 앱 열기 |
+| `crates/modules/drop` | 에어드롭의 약속을 주고받는 새 모듈입니다. 윈도우에서만 씁니다. 실제 맥과 시험이 필요합니다: 맥에서 `BrowseAllInterfaces`를 켜고 윈도우의 설정 › 아이폰 › 에어드롭을 켠 뒤 서로 보이는지 봅니다. | 전체 빌드, 에어드롭 시험 |
 | `capabilities/main.json` | 윈도우 화면 이름이 늘었습니다. | 없음 |
 | `apps/desktop-host/Cargo.toml`, `.gitattributes` | 시험 기능이 윈도우 쪽도 켭니다. 글꼴 파일은 줄바꿈을 바꾸지 않습니다. | 맥에서 `selftest` 빌드가 되는지 |
 
 ## 4. 맥에 옮길 만한 것
 
-- **밝기가 1~2%씩 이어서 움직이기.** 윈도우는 `brightness.rs`의 `aim`과 `glide`입니다. 맥의 키 반응과 비교해 필요하면 옮깁니다.
-- **위쪽 가운데를 밀면 바로 검색 입력.** 전에 "음악·타이머"가 저장된 사람은 값이 그대로여서 검색이 나오지 않습니다. 윈도우는 `bar_win.rs`에서 한 번만 옮깁니다. 맥의 `bar.rs`에는 넣지 않았으니 사용자에게 물어봅니다.
+- 밝기가 1~2%씩 이어서 움직이는 것과 위쪽 가운데를 밀면 바로 검색을 입력하는 것은 **맥에 이미 있습니다**(사용자 확인, 2026-12-29). 옮길 필요가 없습니다.
 - **이 컴퓨터를 아이패드에서 쓰기.** 윈도우는 `pad.rs`와 `pad.html`입니다. 페이지는 그대로 쓸 수 있고, 맥에서는 화면을 찍는 부분과 `CGEvent`로 누르는 부분만 새로 쓰면 됩니다. 맥에는 사이드카가 있어 필요한지 사용자에게 물어봅니다.
 - 화면이 있는 제안은 [improvements](improvements/README.md)에 있습니다.
 
