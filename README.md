@@ -6,7 +6,7 @@
 
 [한국어](README.ko.md)
 
-> **Status: early.** Chak runs on macOS (Apple Silicon, macOS 13 or later) and is not notarized yet. The Windows code compiles and passes type checks, but it has never been run on a Windows PC. See [Platform support](#platform-support).
+> **Status: early.** Chak runs on macOS (Apple Silicon, macOS 13 or later, not notarized) and on Windows 11 (test version, not signed). **[Download for Windows](https://github.com/pity-planet/chak/releases/tag/v0.6.0-windows.1)**. On Windows it is used every day on one PC so far. See [Platform support](#platform-support).
 
 <!-- TODO: a 10-second recording of the real app: a window sliding in, then out. -->
 
@@ -37,17 +37,28 @@
 
 Each function has its own switch. What you turn off does not run.
 
+## Only on Windows
+
+- **Your iPhone on the PC** (iOS 27): its screen in Slide Over, used with mouse, trackpad and keyboard. Copy and paste both ways, drag files in and out. Paired once by cable, wireless after that. Nothing to install on the iPhone.
+- **AirDrop** (experimental): send to and receive from an iPhone while the internet goes on. For now only with an Intel BE201 Wi-Fi card. Switching it on interrupts the internet for 10 to 20 seconds.
+
 ## Platform support
 
 | | macOS (Apple Silicon) | Windows 11 | Linux |
 |---|---|---|---|
-| State | Works, in daily use | Compiles, never run on a real PC | Not started |
-| Installer | `.dmg`, not notarized | None yet | None |
-| Missing | | Trackpad gestures, widget Dock, weather, text recognition | Everything |
+| State | Works, in daily use | Test version, in daily use on one PC | Not started |
+| Installer | `.dmg`, not notarized | [`.exe`, not signed](https://github.com/pity-planet/chak/releases/tag/v0.6.0-windows.1) | None |
+| Missing | iPhone and AirDrop below are part of macOS already | Tested on one PC only; AirDrop needs an Intel BE201 card | Everything |
 
 Also untested on macOS: more than one display, a full pass with VoiceOver, and some of the trackpad gestures with real fingers. Item by item: [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) (Korean).
 
 The interface is in Korean only for now. Help with translation is welcome.
+
+## Install (Windows)
+
+1. Download `Chak-0.6.0-setup.exe` from [Releases](https://github.com/pity-planet/chak/releases/tag/v0.6.0-windows.1).
+2. Windows warns because the app is not signed: choose **More info > Run anyway**.
+3. For the iPhone or AirDrop, open **Settings > iPhone** (아이폰) in Chak and follow the steps there.
 
 ## Install (macOS)
 
