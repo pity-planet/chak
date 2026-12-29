@@ -1,4 +1,3 @@
-use crate::steps::{Act, Steps};
 use crate::{displays, logic::*, panel};
 use ol_core::{platform::Brightness, AppResult};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -244,26 +243,36 @@ pub fn watch(tell: impl Fn(&str, f64, Option<bool>) + Send + 'static) -> Arc<Ato
     });
     on
 }
-enum Heard {
-    Level(Option<u32>, u32, Instant),
-    Sign(Instant),
+/// A key of Windows goes a tenth at once. The light glides there instead, as with a slider, to the very level that Windows
+/// has chosen, so that the two never disagree.
+const TENTH: u32 = 10;
+/// A hundredth each time, so that quick presses run into each other without a stop.
+const BEAT: Duration = Duration::from_millis(11);
+/// So long after a glide a level that Windows writes once more is put right.
+const GUARD: Duration = Duration::from_millis(300);
+
+/// Whether a key has led there: a tenth from where the last one led to, or to an end.
+fn by_key(goal: u32, now: u32) -> bool {
+    now.abs_diff(goal) == TENTH || (now == 0 || now == 100) && (1..TENTH).contains(&now.abs_diff(goal))
 }
-static EAR: Mutex<Option<std::sync::mpsc::Sender<Heard>>> = Mutex::new(None);
-/// The sign of Windows has come up, for whatever reason.
-pub(crate) fn sign() {
-    if let Some(ear) = EAR.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
-        let _ = ear.send(Heard::Sign(Instant::now()));
+/// One beat on the way there: evenly, and faster only when it is far behind.
+fn glide(level: u32, goal: u32) -> u32 {
+    let by = level.abs_diff(goal).div_ceil(12);
+    if goal > level {
+        level + by
+    } else {
+        level - by
     }
 }
 fn listen(on: &AtomicBool, tell: &impl Fn(&str, f64, Option<bool>)) -> Option<()> {
     let (to, news) = std::sync::mpsc::channel();
-    *EAR.lock().unwrap_or_else(PoisonError::into_inner) = Some(to.clone());
     panel::listen(Some(Box::new(move |before, now| {
-        let _ = to.send(Heard::Level(before, now, Instant::now()));
+        let _ = to.send((before, now));
     })));
-    let (mut inner, mut steps) = (None::<String>, Steps::default());
-    // For finding out what the keys of another computer do: levels and times, nothing else.
-    let log = std::env::var_os("OL_LIGHT_LOG").map(|_| Instant::now());
+    let mut inner = None::<String>;
+    let mut goal = panel::level();
+    // Where the light is on its way, what was set last, and until when that is watched over.
+    let (mut level, mut put, mut until) = (goal.unwrap_or(0), None, None::<Instant>);
     while on.load(Ordering::SeqCst) {
         if inner.is_none() {
             // The service for it may not be there yet right after the start.
@@ -273,35 +282,42 @@ fn listen(on: &AtomicBool, tell: &impl Fn(&str, f64, Option<bool>)) -> Option<()
             inner = all.into_iter().find(|d| has(&d.id)).map(|d| d.id);
             INNER.lock().unwrap_or_else(PoisonError::into_inner).clone_from(&inner);
         }
+        let gliding = until.is_some() && goal.is_some_and(|g| g != level);
         let most = Duration::from_secs(if inner.is_some() { 2 } else { 10 });
-        let next = news.recv_timeout(steps.wait(Instant::now()).unwrap_or(most));
-        if let Some(began) = log {
-            match &next {
-                Ok(Heard::Sign(at)) => eprintln!("light {} sign", at.duration_since(began).as_millis()),
-                Ok(Heard::Level(b, n, at)) => eprintln!("light {} {b:?} -> {n}", at.duration_since(began).as_millis()),
-                Err(_) => {}
-            }
-        }
-        let act = match next {
-            Ok(Heard::Sign(at)) => steps.sign(at),
-            Ok(Heard::Level(_, now, _))
-                if MINE.compare_exchange(now, u32::MAX, Ordering::SeqCst, Ordering::SeqCst).is_ok() || is_ours() =>
-            {
-                continue;
-            }
-            Ok(Heard::Level(Some(before), now, at)) => steps.level(before, now, at),
-            Ok(Heard::Level(None, ..)) => continue,
-            Err(_) => steps.late(Instant::now()),
+        // Waiting for news is only exact to a sixtieth of a second, sleeping is.
+        let next = if gliding {
+            std::thread::sleep(BEAT);
+            news.try_iter().find(|n| put != Some(n.1))
+        } else {
+            news.recv_timeout(most).ok()
         };
         let Some(id) = inner.as_deref() else { continue };
-        if let Some(a) = act {
-            if let Some(began) = log {
-                eprintln!("light {} {a:?}", began.elapsed().as_millis());
+        if let Some((before, now)) = next {
+            if MINE.compare_exchange(now, u32::MAX, Ordering::SeqCst, Ordering::SeqCst).is_ok() || is_ours() {
+                (goal, level, until) = (Some(now), now, None);
+            } else if put == Some(now) {
+                // The own step.
+            } else if goal.is_some_and(|g| by_key(g, now)) {
+                // The light first: until then it stands where Windows has put it at once.
+                level = if gliding { level } else { before.unwrap_or(level) };
+                (goal, until) = (Some(now), Some(Instant::now() + GUARD));
+                level = glide(level, now);
+                put = Some(level);
+                panel::put(level);
+                tell(id, f64::from(now) / 100.0, Some(now == 0 || now == 100));
+            } else if let Some(g) = goal.filter(|_| until.is_some_and(|u| Instant::now() < u)) {
+                level = if gliding { level } else { g };
+                put = Some(level);
+                panel::put(level);
+            } else {
+                (goal, level, until) = (Some(now), now, None);
+                tell(id, f64::from(now) / 100.0, None);
             }
-            match a {
-                Act::Show(l) => tell(id, f64::from(l) / 100.0, Some(l == 0 || l == 100)),
-                Act::Other(l) => tell(id, f64::from(l) / 100.0, None),
-            }
+        } else if let Some(g) = goal.filter(|_| gliding) {
+            level = glide(level, g);
+            put = Some(level);
+            panel::put(level);
+            until = Some(Instant::now() + GUARD);
         }
     }
     panel::listen(None);
@@ -350,6 +366,18 @@ mod tests {
         }
         println!("inner known {}", INNER.lock().unwrap().is_some());
         on.store(false, Ordering::SeqCst);
+    }
+    #[test]
+    fn the_light_glides_to_where_the_key_has_led() {
+        for (from, to) in [(50, 60), (60, 50), (10, 0), (94, 100)] {
+            let (mut l, mut n) = (from, 0);
+            while l != to {
+                l = glide(l, to);
+                n += 1;
+            }
+            assert!((4..=12).contains(&n), "{from} to {to} in {n}");
+        }
+        assert!(by_key(50, 60) && by_key(50, 40) && by_key(6, 0) && !by_key(50, 53) && !by_key(50, 50));
     }
     #[test]
     fn what_this_app_does_the_long_way_is_known() {

@@ -109,8 +109,6 @@ mod share;
 #[cfg(windows)]
 pub mod shot;
 #[cfg(windows)]
-mod steps;
-#[cfg(windows)]
 pub mod swipe;
 #[cfg(windows)]
 pub mod taskbar;

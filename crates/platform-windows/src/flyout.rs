@@ -104,7 +104,6 @@ extern "system" fn shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32,
         return;
     }
     put_away(h.0 as isize);
-    crate::brightness::sign();
     // SAFETY: a clock of this thread, which has a loop.
     WAIT.with(|w| unsafe {
         let _ = KillTimer(None, w.get());
