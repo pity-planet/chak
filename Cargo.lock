@@ -773,6 +773,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "chak-air"
+version = "0.6.0"
+dependencies = [
+ "windows 0.101.0",
+]
+
+[[package]]
 name = "chrono"
 version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"

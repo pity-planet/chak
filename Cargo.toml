@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/platform-*", "crates/storage", "crates/jobs", "crates/modules/*", "apps/desktop-host", "apps/remote-mobile"]
+members = ["crates/core", "crates/platform-*", "crates/storage", "crates/jobs", "crates/modules/*", "apps/desktop-host", "apps/remote-mobile", "apps/air-helper"]
 
 [workspace.package]
 version = "0.6.0"

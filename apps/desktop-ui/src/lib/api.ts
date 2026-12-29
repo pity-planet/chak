@@ -218,6 +218,8 @@ export interface AppleDevice { id: string; name: string; model: string; phone: b
 export interface NearState { paired: boolean; waits: boolean; pin: string | null }
 /** The network this computer makes for phones and tablets. Windows only. */
 export interface DirectState { on: boolean; guests: number; name: string; svg: string }
+/** Windows only. `air`: the Wi-Fi card lent to it, which takes the network away meanwhile; `left`: seconds until that ends by itself. */
+export interface AirDrop { on: boolean; ready: boolean; can: boolean; air: "off" | "starting" | "on" | "ending"; left: number | null; around: { name: string; at: string }[] }
 /** A screen of this computer on a tablet. Windows only. */
 export interface PadState { on: boolean; seen: boolean; address: string; svg: string }
 export interface Iphone {
@@ -830,8 +832,10 @@ interface Commands {
   "iphone.learn": [Record<string, never>, null];
   "near.get": [Record<string, never>, NearState];
   "near.pair": [Record<string, never>, NearState];
-  "airdrop.get": [Record<string, never>, { on: boolean }];
-  "airdrop.set": [{ on: boolean }, { on: boolean }];
+  "airdrop.get": [Record<string, never>, AirDrop];
+  "airdrop.set": [{ on: boolean }, AirDrop];
+  "airdrop.setup": [Record<string, never>, AirDrop];
+  "airdrop.air": [{ on?: boolean }, AirDrop];
   "airdrop.look": [Record<string, never>, { name: string; at: string }[]];
   "airdrop.send": [{ at: string }, { sent: boolean | null }];
   "iphone.direct": [Record<string, never>, DirectState];

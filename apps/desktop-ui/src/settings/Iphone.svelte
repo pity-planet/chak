@@ -1,7 +1,7 @@
 <script lang="ts">
   /** An iPhone near this computer: its notices, as they come and as a list. Windows only; the Mac has this in the system. */
   import { onMount } from "svelte";
-  import { call, subscribe, type AppleDevice, type DirectState, type Iphone, type NearState, type PadState } from "../lib/api";
+  import { call, subscribe, type AirDrop, type AppleDevice, type DirectState, type Iphone, type NearState, type PadState } from "../lib/api";
   import State from "../lib/State.svelte";
   import Switch from "../lib/Switch.svelte";
   import Pix from "../look/Pix.svelte";
@@ -11,8 +11,10 @@
   let pad = $state.raw<PadState | null>(null);
   let direct = $state.raw<DirectState | null>(null);
   let near = $state.raw<NearState | null>(null);
-  let drop = $state.raw<{ on: boolean } | null>(null);
+  let drop = $state.raw<AirDrop | null>(null);
   let round = $state.raw<{ name: string; at: string }[] | null>(null), looks = $state(false);
+  const give = (at: string) => act(async () => { const r = await call("airdrop.send", { at }); return r.sent ? "보냈습니다" : undefined; });
+  const AIR = { off: "", starting: "Wi-Fi를 넘겨받는 중", on: "켜짐", ending: "인터넷으로 돌아가는 중" } as const;
   const seek = () => act(async () => { looks = true; try { round = await call("airdrop.look", {}); } finally { looks = false; } });
   /** All that are paired; asked for once, since it takes a moment. */
   let all = $state<AppleDevice[]>([]);
@@ -26,7 +28,7 @@
     void call("airdrop.get", {}).then((v) => (drop = v), () => {});
     void call("pad.get", {}).then((v) => (pad = v), () => {});
     void call("iphone.devices", {}).then((l) => (all = l), () => {});
-    const stop = subscribe(({ type, payload }) => { if (type === "iphone.changed") s = payload as Iphone; else if (type === "pad.changed") pad = payload as PadState; else if (type === "near.changed") near = payload as NearState; }, load);
+    const stop = subscribe(({ type, payload }) => { if (type === "iphone.changed") s = payload as Iphone; else if (type === "pad.changed") pad = payload as PadState; else if (type === "near.changed") near = payload as NearState; else if (type === "airdrop.changed") drop = payload as AirDrop; }, load);
     return () => { clearInterval(every); void stop.then((f) => f()); };
   });
   const set = (to: { on?: boolean; screen?: boolean; words?: boolean }) => act(async () => { s = await call("iphone.set", to); });
@@ -77,8 +79,12 @@
   {#if drop}
     <h2>에어드롭 (시험 중)</h2>
     <div class="group">
-      <div class="row"><span class="grow">같은 Wi-Fi의 맥과 주고받기<span class="note" id="why-drop">맥의 터미널에서 defaults write com.apple.NetworkBrowser BrowseAllInterfaces 1 을 한 번 실행하고 다시 로그인하면 서로 보입니다. 아이폰과 아이패드에는 아직 보이지 않습니다</span></span><Switch checked={drop.on} label="같은 Wi-Fi의 맥과 주고받기" describedby="why-drop" onchange={(on) => act(async () => { drop = await call("airdrop.set", { on }); })} /></div>
-      <div class="row"><span class="grow">가까운 기기{#if round && !round.length}<span class="note">지금은 없습니다</span>{/if}</span>{#each round ?? [] as p (p.at)}<button class="btn" type="button" onclick={() => act(async () => { const r = await call("airdrop.send", { at: p.at }); return r.sent ? "보냈습니다" : undefined; })}>{p.name}</button>{/each}<button class="btn" type="button" disabled={looks} onclick={seek}>{looks ? "찾는 중" : "찾기"}</button></div>
+      <div class="row"><span class="grow">아이폰과 아이패드<span class="note" id="why-air">{drop.air === "on" ? "아이폰의 공유 › AirDrop에서 Chak을 고르세요. 5분 동안 쓰지 않으면 저절로 꺼집니다" : drop.ready ? "켜 있는 동안은 이 PC의 Wi-Fi 인터넷이 끊깁니다. 끄면 돌아옵니다. 아이폰은 설정 › 일반 › AirDrop을 ‘모든 사람’으로 두세요" : drop.can ? "처음 한 번 관리자 허용이 필요합니다. 켜 있는 동안은 이 PC의 Wi-Fi 인터넷이 끊기고, 끄면 돌아옵니다" : "이 앱에 Wi-Fi 카드를 다루는 부품이 없습니다"}</span></span>
+        {#if drop.air !== "off"}<State tone={drop.air === "on" ? "good" : "wait"} text={AIR[drop.air]} />{/if}
+        {#if drop.ready}<Switch checked={drop.air === "on" || drop.air === "starting"} disabled={drop.air === "ending"} label="아이폰과 아이패드와 에어드롭" describedby="why-air" onchange={(on) => act(async () => { drop = await call("airdrop.air", { on }); })} />{:else if drop.can}<button class="btn strong" type="button" onclick={() => act(async () => { drop = await call("airdrop.setup", {}); })}>준비하기</button>{/if}</div>
+      {#if drop.air === "on"}<div class="row"><span class="grow">보낼 곳{#if !drop.around.length}<span class="note">가까운 기기를 찾는 중입니다. 받는 기기의 화면이 켜져 있어야 합니다</span>{/if}</span>{#each drop.around as p (p.at)}<button class="btn" type="button" onclick={() => give(p.at)}>{p.name}</button>{/each}</div>{/if}
+      <div class="row"><span class="grow">같은 Wi-Fi의 맥과 주고받기<span class="note" id="why-drop">맥의 터미널에서 defaults write com.apple.NetworkBrowser BrowseAllInterfaces 1 을 한 번 실행하고 다시 로그인하면 서로 보입니다</span></span><Switch checked={drop.on} label="같은 Wi-Fi의 맥과 주고받기" describedby="why-drop" onchange={(on) => act(async () => { drop = await call("airdrop.set", { on }); })} /></div>
+      <div class="row"><span class="grow">가까운 기기{#if round && !round.length}<span class="note">지금은 없습니다</span>{/if}</span>{#each round ?? [] as p (p.at)}<button class="btn" type="button" onclick={() => give(p.at)}>{p.name}</button>{/each}<button class="btn" type="button" disabled={looks} onclick={seek}>{looks ? "찾는 중" : "찾기"}</button></div>
     </div>
   {/if}
   <h2>아이패드와 맥</h2>

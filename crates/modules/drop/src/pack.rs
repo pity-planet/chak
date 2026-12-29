@@ -154,7 +154,9 @@ pub fn unpack(packed: impl Read, into: &Path) -> Result<Vec<PathBuf>, Fault> {
             let _ = std::io::copy(&mut r, &mut std::io::sink());
             return Ok(all);
         }
-        if mode & 0o170_000 != 0o100_000 {
+        // What Apple's devices note beside a file for each other is no file of the person.
+        let last = name.rsplit('/').next().unwrap_or_default();
+        if mode & 0o170_000 != 0o100_000 || last.starts_with("._") || last == ".DS_Store" {
             skip(&mut r, long + gap(long))?;
             continue;
         }

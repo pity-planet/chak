@@ -1,0 +1,262 @@
+//! The card: whose it is, lending it and taking it back.
+use std::io::Write;
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+use windows::core::{w, HSTRING, PCWSTR};
+use windows::Win32::Devices::DeviceAndDriverInstallation::{
+    CM_Get_DevNode_PropertyW, CM_Get_Device_ID_ListW, CM_Get_Device_ID_List_SizeW, CM_Locate_DevNodeW,
+    UpdateDriverForPlugAndPlayDevicesW, CM_GETIDLIST_FILTER_ENUMERATOR, CM_GETIDLIST_FILTER_PRESENT,
+    CM_LOCATE_DEVNODE_NORMAL, CR_SUCCESS, INSTALLFLAG_FORCE, INSTALLFLAG_NONINTERACTIVE,
+};
+use windows::Win32::Devices::Properties::{DEVPKEY_Device_DriverInfPath, DEVPKEY_Device_Service, DEVPROPTYPE};
+use windows::Win32::Foundation::{DEVPROPKEY, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject, CREATE_NO_WINDOW};
+
+pub type Done<T = ()> = Result<T, String>;
+pub fn at<E: std::fmt::Display>(what: &'static str) -> impl FnOnce(E) -> String {
+    move |e| format!("{what}: {e}")
+}
+/// The cards that were tried, and how the radio is begun on them.
+const CARDS: &[(&str, &str)] = &[("VEN_8086&DEV_A840", "149 --width 80 --he80 --aggregate --bz-block-ack")];
+/// How long the app may be silent before the card goes back.
+const SILENT: Duration = Duration::from_secs(30);
+/// However much is going on, nobody goes without their network for longer than this.
+const LONGEST: Duration = Duration::from_secs(30 * 60);
+
+/// Where all of it lies. Never taken from outside.
+pub fn home() -> PathBuf {
+    PathBuf::from(r"C:\Program Files\Chak AirDrop")
+}
+/// What is going on, for the app to read.
+pub fn note(text: &str) {
+    let _ = std::fs::write(home().join("state.txt"), text);
+}
+pub fn tool(name: &str, with: &[&str]) -> Done<String> {
+    let exe = PathBuf::from(r"C:\Windows\System32").join(name);
+    let o = Command::new(exe).args(with).creation_flags(CREATE_NO_WINDOW.0).output().map_err(at("tool"))?;
+    let said = String::from_utf8_lossy(&o.stdout).into_owned();
+    if o.status.success() {
+        Ok(said)
+    } else {
+        Err(format!("{name} {}: {}", with.first().unwrap_or(&""), o.status))
+    }
+}
+
+pub struct Card {
+    pub id: String,
+    how: &'static str,
+}
+impl Card {
+    pub fn find() -> Done<Self> {
+        let flags = CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT;
+        let mut long = 0;
+        // SAFETY: the sizes are those of the buffers handed over.
+        let ids = unsafe {
+            if CM_Get_Device_ID_List_SizeW(&mut long, w!("PCI"), flags) != CR_SUCCESS {
+                return Err("no list of devices".into());
+            }
+            let mut b = vec![0u16; long as usize];
+            if CM_Get_Device_ID_ListW(w!("PCI"), &mut b, flags) != CR_SUCCESS {
+                return Err("no list of devices".into());
+            }
+            String::from_utf16_lossy(&b)
+        };
+        ids.split('\0')
+            .find_map(|id| CARDS.iter().find(|c| id.contains(c.0)).map(|c| Self { id: id.to_owned(), how: c.1 }))
+            .ok_or_else(|| "no card that is known".into())
+    }
+    /// What Windows calls exactly this kind of card.
+    fn kind(&self) -> HSTRING {
+        let whole = self.id.rsplit_once('\\').map_or(self.id.as_str(), |s| s.0);
+        HSTRING::from(whole.split("&REV_").next().unwrap_or(whole))
+    }
+    /// The way by which our driver knows it.
+    fn plain(&self) -> HSTRING {
+        HSTRING::from(self.id.split("&SUBSYS").next().unwrap_or(&self.id))
+    }
+    fn says(&self, key: &DEVPROPKEY) -> String {
+        let (mut node, mut kind) = (0, DEVPROPTYPE::default());
+        let mut b = [0u16; 260];
+        let mut long = size_of_val(&b) as u32;
+        // SAFETY: `long` is the size of `b` in bytes, and all of them live through the call.
+        unsafe {
+            if CM_Locate_DevNodeW(&mut node, &HSTRING::from(self.id.as_str()), CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS
+                || CM_Get_DevNode_PropertyW(node, key, &mut kind, Some(b.as_mut_ptr().cast()), &mut long, 0)
+                    != CR_SUCCESS
+            {
+                return String::new();
+            }
+        }
+        String::from_utf16_lossy(&b[..(long as usize / 2).min(b.len())]).trim_end_matches('\0').to_owned()
+    }
+    pub fn is_lent(&self) -> bool {
+        self.says(&DEVPKEY_Device_Service).eq_ignore_ascii_case("WUDFRd")
+    }
+    fn is_home(&self) -> bool {
+        self.says(&DEVPKEY_Device_Service).to_ascii_lowercase().starts_with("netw")
+    }
+    fn give(&self, kind: &HSTRING, inf: &str) -> Done {
+        let how = INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE;
+        // SAFETY: both strings live through the call.
+        unsafe { UpdateDriverForPlugAndPlayDevicesW(None, kind, &HSTRING::from(inf), how, None) }.map_err(at("driver"))
+    }
+    fn lend(&self) -> Done {
+        let own = self.says(&DEVPKEY_Device_DriverInfPath);
+        if !self.is_home() || !own.starts_with("oem") {
+            return Err("the card is not as Windows has it".into());
+        }
+        // Known before anything changes, so that the way back is known whatever comes.
+        std::fs::write(home().join("own.txt"), &own).map_err(at("own"))?;
+        let inf = home().join(r"driver\winawdl_regproxy.inf");
+        let inf = inf.to_string_lossy();
+        if self.give(&self.plain(), &inf).is_err() {
+            // Windows wants to trust who signed it at this moment too. Not a moment longer than that.
+            let trusted = crate::setup::trust(true).and_then(|()| self.give(&self.plain(), &inf));
+            let gone = crate::setup::trust(false);
+            trusted.and(gone)?;
+        }
+        if self.is_lent() {
+            Ok(())
+        } else {
+            Err("the card did not come".into())
+        }
+    }
+    pub fn take_back(&self) -> Done {
+        for turn in 0..3 {
+            if self.is_home() {
+                return Ok(());
+            }
+            let own = std::fs::read_to_string(home().join("own.txt")).unwrap_or_default();
+            let known = own.starts_with("oem") && own.ends_with(".inf") && !own.contains(['\\', '/']);
+            if turn == 0 && known {
+                let _ = self.give(&self.kind(), &format!(r"C:\Windows\INF\{own}"));
+            } else {
+                // Without our driver Windows takes its own by itself.
+                crate::setup::forget_driver();
+                let _ = tool("pnputil.exe", &["/scan-devices"]);
+            }
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_secs(8) && !self.is_home() {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+        if self.is_home() {
+            Ok(())
+        } else {
+            Err("the card did not go back".into())
+        }
+    }
+}
+
+struct Flag(HANDLE);
+impl Flag {
+    /// One the person at the computer may raise, and nothing else.
+    fn new(name: PCWSTR) -> Done<Self> {
+        let mut who = PSECURITY_DESCRIPTOR::default();
+        let rule = w!("D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x100002;;;IU)");
+        // SAFETY: the descriptor stays until the program ends; the rest lives through the calls.
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(rule, SDDL_REVISION_1, &mut who, None)
+                .map_err(at("flag"))?;
+            let a = SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: who.0,
+                ..Default::default()
+            };
+            CreateEventW(Some(&a), false, false, name).map(Self).map_err(at("flag"))
+        }
+    }
+    fn is_up(&self) -> bool {
+        // SAFETY: the handle is ours and stays open.
+        unsafe { WaitForSingleObject(self.0, 0) == WAIT_OBJECT_0 }
+    }
+}
+fn part(exe: &str, with: &[&str]) -> Done<Child> {
+    let log = std::fs::File::create(home().join(format!("{exe}.log"))).map_err(at("log"))?;
+    let too = log.try_clone().map_err(at("log"))?;
+    let mut c = Command::new(home().join(format!("{exe}.exe")));
+    c.args(with).current_dir(home()).creation_flags(CREATE_NO_WINDOW.0);
+    c.stdin(Stdio::piped()).stdout(log).stderr(too).spawn().map_err(at("part"))
+}
+fn ended(c: &mut Child) -> bool {
+    !matches!(c.try_wait(), Ok(None))
+}
+fn speak(card: &Card, stop: &Flag, alive: &Flag) -> Done {
+    let firmware = home().join("firmware").to_string_lossy().into_owned();
+    let mut how: Vec<&str> = card.how.split(' ').collect();
+    how.extend(["--firmware", &firmware]);
+    let mut radio = part("winawdl_radio", &how)?;
+    std::thread::sleep(Duration::from_millis(1000));
+    let mut link = part("awdld", &["-c", "149", "-r"]);
+    let (begun, mut heard, mut tries) = (Instant::now(), Instant::now(), 0);
+    let mut end = Ok(());
+    while !stop.is_up() && begun.elapsed() < LONGEST {
+        if alive.is_up() {
+            heard = Instant::now();
+        }
+        if heard.elapsed() > SILENT {
+            break;
+        }
+        if ended(&mut radio) {
+            end = Err("the radio ended".into());
+            break;
+        }
+        if link.as_mut().map_or(true, ended) {
+            tries += 1;
+            if tries > 8 {
+                end = Err("the link ended".into());
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(700));
+            link = part("awdld", &["-c", "149", "-r"]);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    if let Ok(l) = &mut link {
+        let _ = l.kill();
+        let _ = l.wait();
+    }
+    // It lays the card down properly when it is told so, which it cannot when it is killed.
+    if let Some(mut i) = radio.stdin.take() {
+        let _ = i.write_all(b"quit\n").and_then(|()| i.flush());
+    }
+    let t = Instant::now();
+    while !ended(&mut radio) && t.elapsed() < Duration::from_secs(8) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = radio.kill();
+    let _ = radio.wait();
+    end
+}
+/// Lends the card for as long as the app wants it, and gives it back however that ends.
+pub fn run() -> Done {
+    let (stop, alive) = (Flag::new(w!(r"Global\ChakAirStop"))?, Flag::new(w!(r"Global\ChakAirAlive"))?);
+    note("taking");
+    let card = Card::find()?;
+    if card.is_lent() {
+        card.take_back()?;
+    }
+    let went = card.lend().and_then(|()| {
+        note("on");
+        speak(&card, &stop, &alive)
+    });
+    note("returning");
+    card.take_back()?;
+    went?;
+    note("off");
+    Ok(())
+}
+/// When the computer starts, and when the app sees that something went wrong.
+pub fn back() -> Done {
+    for exe in ["awdld.exe", "winawdl_radio.exe"] {
+        let _ = tool("taskkill.exe", &["/f", "/im", exe]);
+    }
+    let card = Card::find()?;
+    card.take_back()?;
+    note("off");
+    Ok(())
+}

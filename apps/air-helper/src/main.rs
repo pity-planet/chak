@@ -1,0 +1,28 @@
+//! AirDrop needs the Wi-Fi card for itself, since Windows' own driver does not speak what Apple's devices speak between each
+//! other. This small program, set up once by an administrator, lends the card to the radio programs and gives it back. The app
+//! can only ask it to begin and to end: it takes no orders beyond that, and everything it runs lies where only administrators
+//! may write.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(windows)]
+mod card;
+#[cfg(windows)]
+mod setup;
+
+#[cfg(windows)]
+fn main() {
+    let what = std::env::args().nth(1).unwrap_or_default();
+    let done = match what.as_str() {
+        "setup" => setup::setup(),
+        "remove" => setup::remove(),
+        "run" => card::run(),
+        "back" => card::back(),
+        _ => Err("setup, remove, run or back".into()),
+    };
+    if let Err(e) = done {
+        card::note(&format!("failed: {e}"));
+        std::process::exit(1);
+    }
+}
+#[cfg(not(windows))]
+fn main() {}

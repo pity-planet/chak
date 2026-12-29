@@ -1,0 +1,139 @@
+//! The Wi-Fi card lent to AirDrop: asking the helper for it (apps/air-helper), and the sign over Bluetooth that wakes the
+//! AirDrop of the devices nearby.
+use ol_core::{AppError, AppResult, ErrorCode};
+use std::net::Ipv6Addr;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use windows::core::{w, HSTRING, PCWSTR};
+use windows::Devices::Bluetooth::Advertisement::{BluetoothLEAdvertisementPublisher, BluetoothLEManufacturerData};
+use windows::Storage::Streams::DataWriter;
+use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::NetworkManagement::IpHelper::{
+    ConvertInterfaceAliasToLuid, ConvertInterfaceLuidToIndex, FreeMibTable, GetUnicastIpAddressTable,
+};
+use windows::Win32::NetworkManagement::Ndis::NET_LUID_LH;
+use windows::Win32::Networking::WinSock::{IpDadStatePreferred, AF_INET6};
+use windows::Win32::System::Threading::{
+    GetExitCodeProcess, OpenEventW, SetEvent, WaitForSingleObject, CREATE_NO_WINDOW, EVENT_MODIFY_STATE,
+};
+use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+
+const HOME: &str = r"C:\Program Files\Chak AirDrop";
+/// Whether an administrator has set it up.
+pub fn ready() -> bool {
+    Path::new(HOME).join("print.txt").is_file()
+}
+/// Where it can be set up from, when it lies beside this app.
+pub fn parts() -> Option<PathBuf> {
+    let p = std::env::current_exe().ok()?.parent()?.join("airdrop").join("chak-air.exe");
+    p.is_file().then_some(p)
+}
+/// What the helper says it does: `taking`, `on`, `returning`, `off`, or `failed: ` and why.
+pub fn state() -> String {
+    std::fs::read_to_string(Path::new(HOME).join("state.txt")).unwrap_or_default()
+}
+fn task(name: &str) -> AppResult<()> {
+    let mut o = Command::new(r"C:\Windows\System32\schtasks.exe");
+    o.args(["/run", "/tn", name]).creation_flags(CREATE_NO_WINDOW.0);
+    if o.output().is_ok_and(|o| o.status.success()) {
+        Ok(())
+    } else {
+        Err(AppError::new(ErrorCode::Unsupported, "에어드롭 도우미를 시작하지 못했습니다. 다시 준비해 주세요."))
+    }
+}
+pub fn begin() -> AppResult<()> {
+    task("Chak AirDrop")
+}
+/// For when it could not give the card back by itself.
+pub fn rescue() -> AppResult<()> {
+    task("Chak AirDrop back")
+}
+fn raise(name: PCWSTR) {
+    // SAFETY: the handle is closed right after its only use.
+    unsafe {
+        if let Ok(h) = OpenEventW(EVENT_MODIFY_STATE, false, name) {
+            let _ = SetEvent(h);
+            let _ = CloseHandle(h);
+        }
+    }
+}
+/// Without this now and then the helper gives the card back by itself.
+pub fn keep() {
+    raise(w!(r"Global\ChakAirAlive"));
+}
+pub fn end() {
+    raise(w!(r"Global\ChakAirStop"));
+}
+/// The link, once it is there: its number, and this computer's address on it.
+pub fn link() -> Option<(u32, Ipv6Addr)> {
+    let (mut id, mut index, mut all) = (NET_LUID_LH::default(), 0, std::ptr::null_mut());
+    // SAFETY: the table is read only as far as it says it goes, and freed once.
+    unsafe {
+        if ConvertInterfaceAliasToLuid(w!("awdl0"), &mut id).0 != 0
+            || ConvertInterfaceLuidToIndex(&id, &mut index).0 != 0
+            || GetUnicastIpAddressTable(AF_INET6, &mut all).0 != 0
+        {
+            return None;
+        }
+        let rows = std::slice::from_raw_parts((*all).Table.as_ptr(), (*all).NumEntries as usize);
+        let own = rows.iter().filter(|r| r.InterfaceIndex == index && r.DadState == IpDadStatePreferred);
+        let own = own.map(|r| Ipv6Addr::from(r.Address.Ipv6.sin6_addr.u.Byte)).find(Ipv6Addr::is_unicast_link_local);
+        FreeMibTable(all.cast());
+        own.map(|a| (index, a))
+    }
+}
+/// Asks for an administrator once and waits until all is done.
+pub fn setup(exe: &Path) -> AppResult<()> {
+    let (exe, what) = (HSTRING::from(exe), w!("setup"));
+    let mut i = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(exe.as_ptr()),
+        lpParameters: what,
+        ..Default::default()
+    };
+    // SAFETY: all strings live through the call; the process handle is closed once.
+    let fine = unsafe {
+        ShellExecuteExW(&mut i).map_err(|_| AppError::new(ErrorCode::PermissionDenied, "관리자 허용이 필요합니다."))?;
+        let mut code = 1;
+        WaitForSingleObject(i.hProcess, 180_000);
+        let known = GetExitCodeProcess(i.hProcess, &mut code).is_ok();
+        let _ = CloseHandle(i.hProcess);
+        known && code == 0
+    };
+    if fine && ready() {
+        Ok(())
+    } else {
+        Err(AppError::new(ErrorCode::Internal, "에어드롭을 준비하지 못했습니다."))
+    }
+}
+/// What an Apple device says over Bluetooth before an AirDrop. It names nobody, so only those answer that are there for all.
+pub struct Beacon(BluetoothLEAdvertisementPublisher);
+impl Beacon {
+    pub fn new() -> Option<Self> {
+        let make = || {
+            let (p, w) = (BluetoothLEAdvertisementPublisher::new()?, DataWriter::new()?);
+            // AirDrop, eighteen bytes: eight of nothing, the version, four short prints of who one is, and an end.
+            let mut b = [0u8; 20];
+            (b[0], b[1], b[10]) = (5, 18, 1);
+            for (i, x) in b[11..19].iter_mut().enumerate() {
+                use std::hash::{BuildHasher, Hasher};
+                *x = (std::hash::RandomState::new().build_hasher().finish() >> (i * 7)) as u8;
+            }
+            w.WriteBytes(&b)?;
+            p.Advertisement()?
+                .ManufacturerData()?
+                .Append(&BluetoothLEManufacturerData::Create(0x004c, &w.DetachBuffer()?)?)?;
+            p.Start()?;
+            windows::core::Result::Ok(p)
+        };
+        make().inspect_err(|e| eprintln!("airdrop beacon: {:08x}", e.code().0)).ok().map(Self)
+    }
+}
+impl Drop for Beacon {
+    fn drop(&mut self) {
+        let _ = self.0.Stop();
+    }
+}

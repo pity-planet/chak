@@ -14,6 +14,8 @@ pub use adapter::WinAdapter;
 #[cfg(windows)]
 pub use vault::CredentialVault;
 #[cfg(windows)]
+pub mod air;
+#[cfg(windows)]
 pub mod backdrop;
 #[cfg(windows)]
 mod backspace;
