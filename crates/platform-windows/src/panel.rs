@@ -83,22 +83,26 @@ fn screen<T>(f: impl FnOnce(HANDLE) -> Option<T>) -> Option<T> {
         r
     }
 }
-/// Sets it, and says what it is then. Nothing where the driver does not take it this way.
-pub fn set(level: u32) -> Option<u32> {
+/// Sends it there without waiting for anything.
+pub fn put(level: u32) {
+    let _ = send(level);
+}
+fn send(level: u32) -> Option<()> {
     let to = level.min(100) as u8;
     screen(|h| {
         let l = Light { policy: 3, plugged: to, battery: to };
-        let mut n = 0;
+        let (size, mut n) = (size_of::<Light>() as u32, 0);
         // SAFETY: a structure of the size that is told, in the form the driver knows.
-        unsafe {
-            DeviceIoControl(h, SET, Some((&raw const l).cast()), size_of::<Light>() as u32, None, 0, Some(&mut n), None)
-                .ok()
-        }
-    })?;
+        unsafe { DeviceIoControl(h, SET, Some((&raw const l).cast()), size, None, 0, Some(&mut n), None).ok() }
+    })
+}
+/// Sets it, and says what it is then. Nothing where the driver does not take it this way.
+pub fn set(level: u32) -> Option<u32> {
+    send(level)?;
     // Some take the word and do nothing. The others say at once that it has changed.
     for _ in 0..12 {
-        if self::level()?.abs_diff(u32::from(to)) <= 1 {
-            return Some(u32::from(to));
+        if self::level()?.abs_diff(level.min(100)) <= 1 {
+            return Some(level.min(100));
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }

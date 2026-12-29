@@ -1,3 +1,4 @@
+use crate::steps::{Act, Steps};
 use crate::{displays, logic::*, panel};
 use ol_core::{platform::Brightness, AppResult};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -224,13 +225,10 @@ impl Drop for Ours {
 fn is_ours() -> bool {
     OURS.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|until| Instant::now() < until)
 }
-/// A key moves the level by a step that can be seen. What a light sensor does goes on in small ones, and says nothing.
-fn by_hand(before: Option<u32>, now: u32) -> bool {
-    before.is_some_and(|b| b.abs_diff(now) >= 4)
-}
 /// Tells when somebody else has changed the brightness of the built-in screen: the keys for it are not given to apps, but
-/// what they did is. Answers how to end it.
-pub fn watch(tell: impl Fn(String, f64) + Send + 'static) -> Arc<AtomicBool> {
+/// what they did is. `tell` hears the level, and whether a key did it, and whether that could do no more. Answers how to
+/// end it.
+pub fn watch(tell: impl Fn(&str, f64, Option<bool>) + Send + 'static) -> Arc<AtomicBool> {
     let on = Arc::new(AtomicBool::new(true));
     let still = on.clone();
     std::thread::spawn(move || {
@@ -246,40 +244,26 @@ pub fn watch(tell: impl Fn(String, f64) + Send + 'static) -> Arc<AtomicBool> {
     });
     on
 }
-/// A key that is held moves the level only every fifth of a second or so, in tenths. What follows another one so closely, the
-/// same way, is carried on by this app until the next: as much again, in small steps.
-const HELD: Duration = Duration::from_millis(290);
-const MORE: u32 = 10;
-/// Where a key that is held goes on to, and nothing for one that is pressed once.
-fn onward(last: Option<(Instant, bool)>, at: Instant, before: u32, now: u32) -> Option<u32> {
-    let up = now > before;
-    let (then, way) = last?;
-    let to = if up { (now + MORE).min(100) } else { now.saturating_sub(MORE) };
-    (way == up && at.duration_since(then) < HELD && to != now).then_some(to)
+enum Heard {
+    Level(Option<u32>, u32, Instant),
+    Sign(Instant),
 }
-/// A key goes a tenth, or up to an end.
-fn by_key(before: u32, now: u32) -> bool {
-    before != now && (before.abs_diff(now) == MORE || (now == 0 || now == 100) && before.abs_diff(now) < MORE)
-}
-/// Where this app went just now. Windows sometimes writes a level of the way there once more a moment later, as if it had
-/// been chosen, and the light would jump back.
-struct Trail {
-    goal: u32,
-    until: Instant,
-    again: u8,
-}
-impl Trail {
-    fn is_echo(&self, before: u32, now: u32) -> bool {
-        Instant::now() < self.until && now != self.goal && !by_key(before, now)
+static EAR: Mutex<Option<std::sync::mpsc::Sender<Heard>>> = Mutex::new(None);
+/// The sign of Windows has come up, for whatever reason.
+pub(crate) fn sign() {
+    if let Some(ear) = EAR.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+        let _ = ear.send(Heard::Sign(Instant::now()));
     }
 }
-fn listen(on: &AtomicBool, tell: &impl Fn(String, f64)) -> Option<()> {
-    let (to, changes) = std::sync::mpsc::channel();
+fn listen(on: &AtomicBool, tell: &impl Fn(&str, f64, Option<bool>)) -> Option<()> {
+    let (to, news) = std::sync::mpsc::channel();
+    *EAR.lock().unwrap_or_else(PoisonError::into_inner) = Some(to.clone());
     panel::listen(Some(Box::new(move |before, now| {
-        let _ = to.send((before, now, Instant::now()));
+        let _ = to.send(Heard::Level(before, now, Instant::now()));
     })));
-    let (mut inner, mut last, mut waiting) = (None, None, None);
-    let mut trail: Option<Trail> = None;
+    let (mut inner, mut steps) = (None::<String>, Steps::default());
+    // For finding out what the keys of another computer do: levels and times, nothing else.
+    let log = std::env::var_os("OL_LIGHT_LOG").map(|_| Instant::now());
     while on.load(Ordering::SeqCst) {
         if inner.is_none() {
             // The service for it may not be there yet right after the start.
@@ -289,46 +273,38 @@ fn listen(on: &AtomicBool, tell: &impl Fn(String, f64)) -> Option<()> {
             inner = all.into_iter().find(|d| has(&d.id)).map(|d| d.id);
             INNER.lock().unwrap_or_else(PoisonError::into_inner).clone_from(&inner);
         }
-        let wait = Duration::from_secs(if inner.is_some() { 2 } else { 10 });
-        let next = waiting.take().or_else(|| changes.recv_timeout(wait).ok());
-        let Some((before, now, at)) = next else { continue };
-        if MINE.compare_exchange(now, u32::MAX, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
-            continue;
-        }
-        if let Some(t) = trail.as_mut().filter(|t| t.is_echo(before.unwrap_or(now), now)) {
-            if t.again > 0 {
-                t.again -= 1;
-                MINE.store(t.goal, Ordering::SeqCst);
-                panel::set(t.goal);
+        let most = Duration::from_secs(if inner.is_some() { 2 } else { 10 });
+        let next = news.recv_timeout(steps.wait(Instant::now()).unwrap_or(most));
+        if let Some(began) = log {
+            match &next {
+                Ok(Heard::Sign(at)) => eprintln!("light {} sign", at.duration_since(began).as_millis()),
+                Ok(Heard::Level(b, n, at)) => eprintln!("light {} {b:?} -> {n}", at.duration_since(began).as_millis()),
+                Err(_) => {}
             }
-            continue;
         }
-        let Some(id) = inner.as_ref().filter(|_| by_hand(before, now) && !is_ours()) else { continue };
-        let before = before.unwrap_or(now);
-        let goal = onward(last, at, before, now).filter(|_| by_key(before, now));
-        last = Some((at, now > before));
-        tell(id.clone(), f64::from(goal.unwrap_or(now)) / 100.0);
-        let Some(goal) = goal else { continue };
-        let mut t = Trail { goal, until: at + Duration::from_millis(800), again: 4 };
-        let mut level = now;
-        while level != goal && waiting.is_none() {
-            level = if goal > level { (level + 2).min(goal) } else { level.saturating_sub(2).max(goal) };
-            MINE.store(level, Ordering::SeqCst);
-            if panel::set(level).is_none() {
-                break;
+        let acts = match next {
+            Ok(Heard::Sign(at)) => steps.sign(at),
+            Ok(Heard::Level(_, now, _))
+                if MINE.compare_exchange(now, u32::MAX, Ordering::SeqCst, Ordering::SeqCst).is_ok() || is_ours() =>
+            {
+                steps.forget();
+                continue;
             }
-            std::thread::sleep(Duration::from_millis(12));
-            // The next one of the key goes on from here.
-            waiting = changes.try_iter().find(|c| c.0.is_some_and(|b| by_key(b, c.1)));
+            Ok(Heard::Level(Some(before), now, at)) => steps.level(before, now, at),
+            Ok(Heard::Level(None, ..)) => continue,
+            Err(_) => steps.late(Instant::now()),
+        };
+        let Some(id) = inner.as_deref() else { continue };
+        for a in acts {
+            if let Some(began) = log {
+                eprintln!("light {} {a:?}", began.elapsed().as_millis());
+            }
+            match a {
+                Act::Set(l) => panel::put(l),
+                Act::Show { level, end } => tell(id, f64::from(level) / 100.0, Some(end)),
+                Act::Other(l) => tell(id, f64::from(l) / 100.0, None),
+            }
         }
-        if waiting.is_some() {
-            t.goal = level;
-        } else if panel::level() != Some(goal) {
-            // Written back in the very last step.
-            MINE.store(goal, Ordering::SeqCst);
-            panel::set(goal);
-        }
-        trail = Some(t);
     }
     panel::listen(None);
     Some(())
@@ -359,7 +335,7 @@ mod tests {
     fn how_long_things_take() {
         use ol_core::PlatformAdapter;
         let os = crate::WinAdapter::default();
-        let on = watch(|_, _| {});
+        let on = watch(|_, _, _| {});
         std::thread::sleep(Duration::from_millis(1500));
         for _ in 0..3 {
             let time = |name: &str, f: &dyn Fn()| {
@@ -378,30 +354,7 @@ mod tests {
         on.store(false, Ordering::SeqCst);
     }
     #[test]
-    fn only_a_key_that_is_held_goes_on() {
-        let t = Instant::now();
-        let soon = t + Duration::from_millis(150);
-        assert_eq!(onward(None, t, 50, 60), None);
-        assert_eq!(onward(Some((t, true)), soon, 50, 60), Some(70));
-        assert_eq!(onward(Some((t, false)), soon, 20, 10), Some(0));
-        // The other way, much later, and at the end.
-        assert_eq!(onward(Some((t, false)), soon, 50, 60), None);
-        assert_eq!(onward(Some((t, true)), t + Duration::from_millis(400), 50, 60), None);
-        assert_eq!(onward(Some((t, true)), soon, 90, 100), None);
-    }
-    #[test]
-    fn what_windows_writes_once_more_is_no_key() {
-        let until = Instant::now() + Duration::from_secs(1);
-        let t = Trail { goal: 70, until, again: 4 };
-        assert!(t.is_echo(70, 62) && t.is_echo(88, 84));
-        // There already, and the key one step on or back.
-        assert!(!t.is_echo(68, 70) && !t.is_echo(70, 80) && !t.is_echo(70, 60) && !t.is_echo(94, 100));
-        assert!(!Trail { until: Instant::now() - Duration::from_millis(1), ..t }.is_echo(70, 62));
-    }
-    #[test]
-    fn a_key_is_told_from_a_sensor_and_from_ourselves() {
-        assert!(by_hand(Some(50), 60) && by_hand(Some(50), 44));
-        assert!(!by_hand(Some(50), 52) && !by_hand(None, 80));
+    fn what_this_app_does_the_long_way_is_known() {
         let ours = Ours::begin();
         assert!(is_ours());
         drop(ours);

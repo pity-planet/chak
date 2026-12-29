@@ -25,7 +25,8 @@ static EXPLAIN: Mutex<Option<Explain>> = Mutex::new(None);
 /// Nobody has said what the last one was about.
 fn ask() {
     let t = now();
-    if t - LIGHT.load(SeqCst) < NEAR + u64::from(LATE) {
+    // Said right after it had come.
+    if LIGHT.load(SeqCst) + 60 >= CAME.load(SeqCst) && t - LIGHT.load(SeqCst) < NEAR {
         return;
     }
     let ours = EXPLAIN.lock().unwrap_or_else(PoisonError::into_inner).as_ref().is_none_or(|f| f());
@@ -103,6 +104,7 @@ extern "system" fn shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32,
         return;
     }
     put_away(h.0 as isize);
+    crate::brightness::sign();
     // SAFETY: a clock of this thread, which has a loop.
     WAIT.with(|w| unsafe {
         let _ = KillTimer(None, w.get());

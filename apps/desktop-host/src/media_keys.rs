@@ -372,10 +372,13 @@ fn follow_light(app: &AppHandle, wanted: bool) {
     crate::native::flyout::watch(wanted, wanted.then(|| Box::new(move || explain(&h)) as Box<_>));
     if wanted {
         let h = app.clone();
-        *watch = Some(brightness::watch(move |id, level| {
-            crate::native::flyout::light();
-            show(&h, Some(&id), Edge::Left, level, level >= 1.0);
-            crate::dark::level(&h, &id, level);
+        *watch = Some(brightness::watch(move |id, level, key| {
+            // The slider of Windows shows itself what it does.
+            if let Some(end) = key {
+                crate::native::flyout::light();
+                show(&h, Some(id), Edge::Left, level, end);
+            }
+            crate::dark::level(&h, id, level);
             let state = h.state::<Arc<App>>();
             state.bus.publish("control.changed", None, json!({ "displayId": id, "level": level }));
         }));
