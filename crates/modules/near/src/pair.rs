@@ -31,6 +31,9 @@ impl Keys {
     pub fn paired(&self) -> bool {
         self.file.alt_irk().is_some()
     }
+    pub(crate) fn file_mut(&mut self) -> &mut RpPairingFile {
+        &mut self.file
+    }
     pub fn file(&self) -> &RpPairingFile {
         &self.file
     }

@@ -40,7 +40,7 @@
   {#if near}
     <h2>무선으로 바로 연결 (iOS 27 이상)</h2>
     <div class="group">
-      <div class="row"><span class="grow">{near.pin ? "아이폰에 이 숫자를 넣으세요" : near.paired ? "아이폰과 짝을 지었습니다" : "아이폰과 짝짓기"}<span class="note">{near.pin ? "아이폰에 나온 칸에 넣으면 끝납니다" : near.waits ? "아이폰에서 설정 › 개발자 › 페어링된 Mac을 열고 .wildchak을 누르세요" : near.paired ? "아이폰에서 누를 것 없이 연결합니다" : "처음 한 번만 합니다. 아이폰의 개발자 모드가 켜져 있어야 합니다"}</span></span>
+      <div class="row"><span class="grow">{near.pin ? "아이폰에 이 숫자를 넣으세요" : near.paired ? "아이폰과 짝을 지었습니다" : "아이폰과 짝짓기"}<span class="note">{near.pin ? "아이폰에 나온 칸에 넣으면 끝납니다" : near.waits ? "아이폰을 케이블로 이 PC에 한 번만 꽂고, 아이폰에서 ‘신뢰’를 누르세요. 끝나면 빼도 됩니다" : near.paired ? "아이폰에서 누를 것 없이 연결합니다" : "처음 한 번만 합니다. 아이폰의 개발자 모드가 켜져 있어야 합니다"}</span></span>
         {#if near.pin}<b class="pin">{near.pin}</b>{:else if near.waits}<State tone="wait" text="아이폰을 기다리는 중" />{:else}<button class={["btn", { strong: !near.paired }]} type="button" onclick={() => act(async () => { near = await call("near.pair", {}); })}>{near.paired ? "다시 하기" : "시작"}</button>{/if}</div>
     </div>
   {/if}

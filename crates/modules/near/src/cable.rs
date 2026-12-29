@@ -1,0 +1,169 @@
+//! Once over the cable, for phones that do not look for a computer by themselves: the phone asks its person whether it is to
+//! trust this computer, and with that the two agree on the keys for the air. Afterwards the cable is not needed any more.
+//!
+//! On Windows the driver of Apple only opens the line for it while a program of Apple runs, and then that program has the
+//! cable; it is asked first. Where it is not there the phone is spoken to directly.
+
+use crate::pair::{Keys, Phone};
+use futures_util::StreamExt;
+use idevice::pairing_file::PairingFile;
+use idevice::provider::IdeviceProvider;
+use idevice::remote_pairing::RemotePairingLockdownService;
+use idevice::services::lockdown::LockdownClient;
+use idevice::usbmuxd::{Connection, UsbmuxdAddr};
+use idevice::{IdeviceError, IdeviceService};
+use ol_core::{AppError, AppResult, ErrorCode};
+use rusbmux::device::Device;
+use rusbmux::provider::RusbmuxProvider;
+use rusbmux::watcher::{watch_usb, UsbEvent};
+use std::time::Duration;
+
+/// Where it stands, for the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// The phone is at the cable and asks whether it is to trust this computer.
+    Trust,
+    /// It is locked.
+    Unlock,
+    /// It does, and the two agree on their keys.
+    Keys,
+}
+fn text(v: Option<plist::Value>) -> String {
+    v.and_then(|v| v.as_string().map(str::to_owned)).unwrap_or_default()
+}
+/// Waits so long for a phone at the cable, and pairs with it for the air.
+pub fn once(keys: &mut Keys, name: &str, time: Duration, step: impl Fn(Step)) -> AppResult<Phone> {
+    let no = |e: String| {
+        eprintln!("near: cable: {e}");
+        AppError::new(ErrorCode::Internal, "케이블로 아이폰과 짝을 짓지 못했습니다. 케이블을 뺐다가 다시 꽂으세요.")
+    };
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|e| no(e.to_string()))?;
+    rt.block_on(async {
+        let all = async {
+            // The program of Apple comes and goes; the direct way is only tried when it is not there.
+            loop {
+                match asked(keys, name, &step).await {
+                    Ok(Some(p)) => return Some(p),
+                    Ok(None) => {}
+                    Err(IdeviceError::Socket(_)) => break,
+                    Err(e) => eprintln!("near: cable: {e:?}"),
+                }
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+            }
+            let mut plugged = watch_usb(&rusbmux::usb_backend::DEFAULT_BACKEND);
+            while let Some(e) = plugged.next().await {
+                let device = match e {
+                    Ok(UsbEvent::Connected { device: Device::Usb(d), .. }) => d,
+                    Ok(_) => continue,
+                    Err(e) => {
+                        eprintln!("near: cable: {e:?}");
+                        continue;
+                    }
+                };
+                eprintln!("near: something is at the cable");
+                match one(&device, keys, name, &step).await {
+                    Ok(Some(p)) => return Some(p),
+                    Ok(None) => eprintln!("near: no phone"),
+                    Err(e) => eprintln!("near: cable: {e:?}"),
+                }
+            }
+            None
+        };
+        match tokio::time::timeout(time, all).await {
+            Ok(Some(p)) => Ok(p),
+            Ok(None) => Err(no("nothing more comes".into())),
+            Err(_) => Err(AppError::new(ErrorCode::NotFound, "아이폰이 케이블로 연결되지 않았습니다. 다시 하세요.")),
+        }
+    })
+}
+/// By the program of Apple, while it runs.
+async fn asked(keys: &mut Keys, name: &str, step: &impl Fn(Step)) -> Result<Option<Phone>, IdeviceError> {
+    let at = UsbmuxdAddr::default();
+    let mut mux = at.connect(1).await?;
+    for d in mux.get_devices().await? {
+        if d.connection_type != Connection::Usb {
+            continue;
+        }
+        let way = d.to_provider(at.clone(), "chak");
+        let mut lock = LockdownClient::connect(&way).await?;
+        let model = text(lock.get_value(Some("ProductType"), None).await.ok());
+        if !model.starts_with("iPhone") {
+            continue;
+        }
+        eprintln!("near: {model} at the cable, with {}", text(lock.get_value(Some("ProductVersion"), None).await.ok()));
+        if way.get_pairing_file().await.is_err() {
+            let file = trusted(&way, name, step).await?;
+            let bytes = file.serialize()?;
+            mux.save_pair_record(&d.udid, bytes).await?;
+        }
+        step(Step::Keys);
+        return agree(&way, keys, name, model).await.map(Some);
+    }
+    Ok(None)
+}
+/// Until its person has answered whether it is to trust this computer.
+async fn trusted(way: &dyn IdeviceProvider, name: &str, step: &impl Fn(Step)) -> Result<PairingFile, IdeviceError> {
+    let id = crate::link::number().to_string().to_uppercase();
+    let mut told = None;
+    loop {
+        let mut lock = LockdownClient::connect(way).await?;
+        let now = match lock.pair_once(id.clone(), id.clone(), Some(name)).await {
+            Ok(f) => return Ok(f),
+            Err(IdeviceError::PairingDialogResponsePending) => Step::Trust,
+            Err(IdeviceError::PasswordProtected) => Step::Unlock,
+            Err(e) => return Err(e),
+        };
+        if told != Some(now) {
+            told = Some(now);
+            eprintln!("near: {now:?}");
+            step(now);
+        }
+        tokio::time::sleep(Duration::from_millis(900)).await;
+    }
+}
+/// The keys for the air.
+async fn agree(way: &dyn IdeviceProvider, keys: &mut Keys, name: &str, model: String) -> Result<Phone, IdeviceError> {
+    let line = RemotePairingLockdownService::connect(way).await?;
+    let mut pair = line.into_client(name)?;
+    // The phone trusts this computer already: it asks for no digits here.
+    pair.connect(keys.file_mut(), || std::future::ready("000000".to_owned())).await?;
+    let who = pair.paired_peer_device().map(|p| p.name.clone()).unwrap_or_default();
+    Ok(Phone { name: who, model })
+}
+async fn one(
+    device: &rusbmux::device::usb::UsbDevice,
+    keys: &mut Keys,
+    name: &str,
+    step: &impl Fn(Step),
+) -> Result<Option<Phone>, IdeviceError> {
+    let mut way = RusbmuxProvider::new(device, "chak", None);
+    let mut lock = LockdownClient::connect(&way).await?;
+    let model = text(lock.get_value(Some("ProductType"), None).await.ok());
+    let version = text(lock.get_value(Some("ProductVersion"), None).await.ok());
+    eprintln!("near: {model} with {version}");
+    if !model.starts_with("iPhone") {
+        return Ok(None);
+    }
+    let file = trusted(&way, name, step).await?;
+    step(Step::Keys);
+    way.set_pairing_file(file);
+    agree(&way, keys, name, model).await.map(Some)
+}
+/// Once, now, for whoever looks how it goes.
+pub fn try_now(keys: &mut Keys, name: &str) -> bool {
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return false };
+    match rt.block_on(asked(keys, name, &|s| eprintln!("near: {s:?}"))) {
+        Ok(p) => {
+            eprintln!("near: paired {:?}", p.as_ref().map(|p| &p.model));
+            p.is_some()
+        }
+        Err(e) => {
+            eprintln!("near: cable: {e:?}");
+            false
+        }
+    }
+}

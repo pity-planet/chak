@@ -4,6 +4,7 @@ use crate::alarm::{self, About, Note};
 use crate::app::App;
 use crate::commands::{read, write, NoArgs};
 use ol_core::{parse_args, vault::SecretVault, AppError, AppResult, ErrorCode, Router};
+use ol_near::cable::{self, Step};
 use ol_near::pair::{self, Keys};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -14,6 +15,7 @@ use tauri::{AppHandle, Manager};
 const KEYS: &str = "near";
 /// As the phone lists this computer.
 const NAME: &str = ".wildchak";
+const WAITS: Duration = Duration::from_secs(1800);
 
 #[derive(Default)]
 struct Now {
@@ -33,6 +35,13 @@ fn keys() -> AppResult<Option<Keys>> {
 /// Only looks how a paired phone can be reached, and says so where the log goes. Never becomes an app.
 pub fn probe() -> bool {
     let args: Vec<String> = std::env::args().skip(1).take(2).collect();
+    if args.first().is_some_and(|a| a == "--near-cable") {
+        let mut k = keys().ok().flatten().unwrap_or_else(|| Keys::new(NAME));
+        if cable::try_now(&mut k, NAME) {
+            eprintln!("near: kept: {}", vault().set(KEYS, &k.to_bytes()).is_ok());
+        }
+        return true;
+    }
     if args.first().is_none_or(|a| a != "--near-probe") {
         return false;
     }
@@ -65,23 +74,42 @@ fn begin(app: &AppHandle) -> AppResult<()> {
         }
         (n.waits, n.pin) = (true, None);
     }
-    let mut k = match keys() {
+    let k = match keys() {
         Ok(k) => k.unwrap_or_else(|| Keys::new(NAME)),
         Err(e) => {
             now().waits = false;
             return Err(e);
         }
     };
-    std::thread::spawn(|| ol_platform_windows::mirror::overhear(Duration::from_secs(900)));
-    let app = app.clone();
+    let (to, from) = std::sync::mpsc::channel();
+    // Some phones look for this computer by themselves, others have to be at the cable once. Whichever comes first.
+    let (h, mut own, tell) = (app.clone(), k.clone(), to.clone());
     std::thread::spawn(move || {
-        let h = app.clone();
-        let done = pair::wait(&mut k, NAME, Duration::from_secs(900), move |pin| {
+        let r = pair::wait(&mut own, NAME, WAITS, |pin| {
             say(&h, &format!("아이폰에 {pin} 입력"), "아이폰에 나온 칸에 이 숫자를 넣으세요", 90.0);
             now().pin = Some(pin);
             changed(&h);
         });
-        let done = done.and_then(|p| vault().set(KEYS, &k.to_bytes()).map(|()| p));
+        let _ = tell.send(r.map(|p| (p, own)));
+    });
+    let (h, mut own) = (app.clone(), k);
+    std::thread::spawn(move || {
+        let r = cable::once(&mut own, NAME, WAITS, |s| {
+            let (title, text) = match s {
+                Step::Trust => ("아이폰에서 ‘신뢰’를 누르세요", "아이폰 암호를 넣으면 끝납니다"),
+                Step::Unlock => ("아이폰의 잠금을 푸세요", "케이블은 그대로 두세요"),
+                Step::Keys => ("거의 다 됐습니다", "케이블을 아직 빼지 마세요"),
+            };
+            say(&h, title, text, 40.0);
+        });
+        let _ = to.send(r.map(|p| (p, own)));
+    });
+    let app = app.clone();
+    std::thread::spawn(move || {
+        // Both have to fail before it has failed.
+        let done = from.recv().ok().and_then(|r| if r.is_ok() { Some(r) } else { from.recv().ok() });
+        let done = done.unwrap_or_else(|| Err(AppError::internal("아이폰과 짝을 짓지 못했습니다.")));
+        let done = done.and_then(|(p, k)| vault().set(KEYS, &k.to_bytes()).map(|()| p));
         {
             let mut n = now();
             (n.waits, n.pin) = (false, None);
@@ -89,7 +117,7 @@ fn begin(app: &AppHandle) -> AppResult<()> {
         match done {
             Ok(p) => {
                 eprintln!("near: paired with {}", p.model);
-                say(&app, "아이폰과 짝을 지었습니다", "다음부터 무선으로 바로 연결합니다", 6.0);
+                say(&app, "아이폰과 짝을 지었습니다", "케이블을 빼세요. 이제부터 무선입니다", 8.0);
             }
             Err(e) => say(&app, "아이폰과 짝을 짓지 못했습니다", &e.message, 8.0),
         }
