@@ -63,6 +63,8 @@ pub fn wait(keys: &mut Keys, name: &str, time: Duration, show: impl Fn(String) +
             ..PairableHostInfo::default()
         };
         let mdns = ServiceDaemon::new().map_err(|e| failed("mdns")(e.to_string()))?;
+        // Longer than the names of others may be, and refused without a word otherwise.
+        mdns.set_service_name_len_max(30).map_err(|e| failed("mdns")(e.to_string()))?;
         let id = keys.file.identifier().to_owned();
         let txt = info.mdns_txt_records(&id);
         let host = format!("{}.local.", id.split('.').next().unwrap_or("chak"));
