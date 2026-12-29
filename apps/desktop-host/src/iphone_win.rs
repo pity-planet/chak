@@ -134,7 +134,7 @@ fn view(app: &AppHandle) -> Value {
     let p = prefs(app.state::<Arc<App>>().inner());
     let phone = app.state::<Phone>();
     let s = phone.state();
-    json!({ "on": p.on, "screen": p.screen, "receiver": mirror::receiver_there(), "seen": s.window.is_some(),
+    json!({ "on": p.on, "screen": p.screen, "receiver": spoken(&p) || mirror::receiver_there(), "seen": s.window.is_some(),
             "hands": s.hands, "reach": p.reach.is_some(), "words": p.words, "quiet": p.quiet, "status": s.status.unwrap_or(Status::Off),
             "name": s.name, "battery": s.battery, "notices": s.notices })
 }
@@ -321,13 +321,23 @@ pub fn begin_direct(app: &AppHandle) {
     if a.demo {
         return;
     }
-    std::thread::spawn(move || loop {
-        if prefs(&a).direct && !a.is_paused() && ol_platform_windows::direct::now().is_ok_and(|d| !d.on) {
-            if let Err(e) = ol_platform_windows::direct::set(true) {
-                eprintln!("direct: {}", e.message);
+    std::thread::spawn(move || {
+        // Where the radio does not want to, asking again and again would only disturb it.
+        let mut wait = 10;
+        loop {
+            if prefs(&a).direct && !a.is_paused() && ol_platform_windows::direct::now().is_ok_and(|d| !d.on) {
+                wait = match ol_platform_windows::direct::set(true) {
+                    Ok(()) => 10,
+                    Err(e) => {
+                        if wait == 10 {
+                            eprintln!("direct: {}", e.message);
+                        }
+                        (wait * 3).min(600)
+                    }
+                };
             }
+            std::thread::sleep(std::time::Duration::from_secs(wait));
         }
-        std::thread::sleep(std::time::Duration::from_secs(10));
     });
 }
 /// Asked once: finding the way moves the phone by itself for some seconds.

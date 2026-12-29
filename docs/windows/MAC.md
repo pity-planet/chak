@@ -42,6 +42,7 @@
 | `ambient_commands.rs` | 배경 화면 창에 그림자와 크기 조절을 끕니다. | 음악 배경화면 |
 | `crates/modules/remote/src/host.rs` | 데모는 이 컴퓨터 안에서만 통신합니다(`start_for`). | 휴대폰 리모컨 연결 |
 | `slide.rs`, `remote.rs`, `main.rs`, `commands.rs` | 옆 패널이 보이지 않은 채 키보드를 가져가지 않게 했습니다(윈도우만). QR을 만드는 함수를 다른 파일에서도 씁니다. 윈도우 전용 `pad` 명령이 늘었습니다. | 휴대폰 리모컨의 QR 코드 |
+| `crates/modules/near`, `Cargo.toml` | 아이폰과 직접 통신하는 새 모듈입니다. 윈도우 쪽에서만 씁니다. 작업 공간 전체를 빌드하면 맥에서도 컴파일됩니다. | 전체 빌드가 되는지 |
 | `capabilities/main.json` | 윈도우 화면 이름이 늘었습니다. | 없음 |
 | `apps/desktop-host/Cargo.toml`, `.gitattributes` | 시험 기능이 윈도우 쪽도 켭니다. 글꼴 파일은 줄바꿈을 바꾸지 않습니다. | 맥에서 `selftest` 빌드가 되는지 |
 

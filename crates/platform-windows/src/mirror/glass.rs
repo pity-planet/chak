@@ -79,6 +79,8 @@ struct Glass {
     /// The phone is spoken to directly: it takes fingers, and has no pointer of its own.
     near: Cell<bool>,
     pads: RefCell<crate::swipe::Reports>,
+    /// How often in a row it was looked for and not to be seen, once in one and a half seconds.
+    waited: Cell<u32>,
 }
 thread_local! { static G: Glass = Glass::default(); }
 fn g<T>(f: impl FnOnce(&Glass) -> T) -> T {
@@ -313,8 +315,17 @@ fn check(me: HWND) {
     // Nobody sees it where it waits.
     // SAFETY: as above.
     if unsafe { MonitorFromWindow(me, MONITOR_DEFAULTTONULL) }.is_invalid() {
+        // A phone that is spoken to directly comes back within a second. It is let go, so that it does not tire.
+        let waits = g(|g| {
+            g.waited.set(g.waited.get() + 1);
+            g.near.get() && g.waited.get() > 80
+        });
+        if waits {
+            touch::enough();
+        }
         return;
     }
+    g(|g| g.waited.set(0));
     let now = look(video).and_then(|l| lies(&l));
     if now.is_some_and(|n| n != g(|g| g.lies.replace(n))) {
         screen();

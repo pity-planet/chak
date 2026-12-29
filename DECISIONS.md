@@ -262,3 +262,11 @@ Claude Code 공식 hooks의 `PermissionRequest`, `Notification`(`permission_prom
 ## ADR-055 Windows의 화면 효과와 글꼴 (2026-12-28, 사용자 결정)
 - Mac의 물방울과 빛은 Core Animation으로 그린다. Windows에는 같은 계산식을 화면 코드(`look/drop.ts`)로 옮겨 투명한 WebView2 창 안에서 그린다. DirectComposition으로 따로 그리는 방법보다 코드가 적고, 화면에 이미 있는 빛·아이콘·글자를 그대로 쓸 수 있다. 움직임이 끝나면 그리지 않는다.
 - Windows에는 Pretendard를 넣는다. Mac의 한글 글꼴은 Windows 앱에 넣을 수 없고, 맑은 고딕은 모양이 많이 다르다. Mac 빌드에는 들어가지 않는다.
+
+## ADR-056 Windows에서 아이폰을 직접 쓰기 (2026-12-29, 사용자 결정)
+- 맥의 개발 도구가 iOS 27 아이폰의 화면을 보고 조작할 때 쓰는 통로(CoreDevice)를 쓴다. AirPlay와 블루투스 마우스는 짝을 짓지 않은 기기에서만 쓴다. 화면은 HEVC로 오고, 손가락·키보드·클립보드가 같은 암호화된 통로로 간다.
+- 통신은 `idevice`(MIT)와 `rusbmux`(MIT/Apache-2.0)로 하고 `crates/modules/near`에 모았다. 두 라이브러리의 판이 맞아야 해서 `idevice`는 0.1.68로 고정했다. 상주하는 프로그램은 늘지 않는다.
+- 처음 한 번은 케이블이 필요하다. iOS 27.2.1은 개발자 메뉴에서 새 컴퓨터를 스스로 찾지 않는다. Windows에서는 Apple 기기 앱이 켜져 있는 동안에만 케이블의 데이터 선이 열린다.
+- 열쇠는 Windows 자격 증명 관리자에만 둔다.
+- 화면 서비스는 Apple의 개발용 이미지(약 20MB)에 들어 있다. 맥에서는 Xcode가 올린다. 여기서는 공개 저장소(doronz88/DeveloperDiskImage)에서 처음 한 번 받아 무선으로 올린다. 아이폰이 Apple의 서명을 확인하므로 바뀐 파일은 거부된다. 서명을 받을 때 아이폰의 칩 번호가 Apple로 간다. 다른 곳으로는 가지 않는다.
+- 파일은 이 PC가 그 순간에만 여는 페이지를 아이폰의 Safari로 열어 옮긴다. 아이폰의 파일 앱 폴더에 바로 쓰는 길은 아이폰이 거부했다.
