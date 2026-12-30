@@ -82,7 +82,9 @@ export interface Module {
 }
 /** Keys of a Windows keyboard with another meaning: the Copilot key as Alt, Caps Lock between Hangul and Latin. */
 /** `lock`: whether the upper row sends plain keys; null where that cannot be asked. */
-export interface SpecialKeys { alt: boolean; hangul: boolean; row: { on: boolean; keys: string[] }; lock: boolean | null }
+export type KeyPair = [number, number];
+export type KeyChange = "capture" | "cancel" | "off" | { add: KeyPair } | { remove: number } | { keep: number };
+export interface SpecialKeys { pairs: KeyPair[]; alt: boolean; hangul: boolean; row: { on: boolean; keys: string[] }; lock: boolean | null }
 export interface Hotkey {
   action: string;
   label: string;
@@ -870,8 +872,8 @@ interface Commands {
   "taskbar.set": [{ edge?: Taskbar["edge"]; hides?: boolean; thin?: boolean }, Taskbar];
   "shelf.flow": [Record<string, never>, Flow | null];
   "edge.nub": [Record<string, never>, NubState | null];
-  "keys.special": [Record<string, never>, SpecialKeys];
-  "keys.set_special": [Partial<SpecialKeys>, SpecialKeys];
+  "keys.special": [{ poll?: boolean }, SpecialKeys | number | null];
+  "keys.set_special": [{ row?: SpecialKeys["row"]; change?: KeyChange }, SpecialKeys | number | null];
   "meter.now": [Record<string, never>, MeterView];
   "meter.covers": [{ boxes: [number, number, number, number][] }, null];
   "meter.under": [Record<string, never>, boolean];

@@ -257,6 +257,13 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
             // Nothing of ours stays over a locked screen, and a phone hears about it at once.
             if matches!(p, Presence::Locked | Presence::Unlocked) {
                 let locked = p == Presence::Locked;
+                #[cfg(windows)]
+                {
+                    edges::session(locked);
+                    if !locked {
+                        let _ = edges::refresh_keys(&app.state::<Arc<App>>());
+                    }
+                }
                 app.state::<Arc<App>>().bus.publish("presence.locked", None, serde_json::json!({ "locked": locked }));
                 if locked {
                     let app = app.clone();
