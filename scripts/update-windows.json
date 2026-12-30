@@ -1,11 +1,11 @@
 {
-  "version": "0.6.2",
-  "notes": "설정 창이 다른 창 뒤로 가던 것과, 아이폰을 쓴 뒤 카메라가 까매지던 것을 고쳤습니다.",
-  "pub_date": "2026-12-29T16:37:40.6402901Z",
+  "version": "0.6.5",
+  "notes": "옆 기기로 넘어가기(시험 중), 저절로 저장되는 스크린샷, 메모 목록, 뽀모도로, Dock의 달력과 음악 카드를 넣고 여러 문제를 고쳤습니다.",
+  "pub_date": "2026-12-30T21:10:36.2274962Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTQXlDRTFZdlV2MkxMdTQ3SnFzUGYyL0RKNnp0bjNvTkZpc2lROTJjR2hIYWtncStHWWtoRzlDakhqTC8vRUZ0bndMa2dHMlJiU3o2TFM2U21abmJsZ1B1dVhIaVVIZHdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTYyMjU5CWZpbGU6Q2hha18wLjYuMl94NjQtc2V0dXAuZXhlCXZlcnNpb246MC42LjIKMUVyNmVpRXFOeWlzd1FoUHdicnlKMnRSb1dDZ0hKVXZMQTNqVDdmcXY2UmZ0OWJYNUVxTFJDWW9vZkFHS2N5MnpqejlxRTZCSVJNNDFwMmoyeUR3RGc9PQo=",
-      "url": "https://github.com/pity-planet/chak/releases/download/v0.6.2-windows.1/Chak-0.6.2-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTQXlDRTFZdlV2MkVtenFZcVprbzJULytvSi9DdGFZK2xFVmJONW52RDJLaCtxbjF2WlhWMFVxenVqT2FRT09xOEdtaFN6ZkpKd0JvMGxYMzhnZXAxSm1rblJkQVM1QkEwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjY1MDM0CWZpbGU6Q2hha18wLjYuNV94NjQtc2V0dXAuZXhlCXZlcnNpb246MC42LjUKMmNOVXQwNHlsYU9nbEgxRlNQM1FuTm0yVDByaDJncDBnTzNLZnQvV0VmVnJlUjJJWlcvdHVoY1RPUXgvR2ZQbGtZRFVpd1hTdUtJYWRyVXRXUEJkRGc9PQo=",
+      "url": "https://github.com/pity-planet/chak/releases/download/v0.6.5-windows.1/Chak-0.6.5-setup.exe"
     }
   }
 }
