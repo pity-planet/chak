@@ -249,7 +249,9 @@ fn watch(turn: u64) {
         // The movements arrive while this thread takes its messages.
         crate::overlay::drain();
         let Some(p) = pointer().filter(|_| !crate::shot::busy()) else { continue };
-        if TURN.load(Ordering::SeqCst) != turn { break; }
+        if TURN.load(Ordering::SeqCst) != turn {
+            break;
+        }
         let pressed = crate::overlay::pressed();
         let (dx, dy, moved) = MOVED.replace((0.0, 0.0, false));
         let (x, y, at) = (f64::from(p.x), f64::from(p.y), began.elapsed());
@@ -310,7 +312,12 @@ fn watch(turn: u64) {
             if full && !z.in_full {
                 continue;
             }
-            let told = push.feed(at, near, z.place.into(dx, dy) / z.scale, z.second || z.click || full || route == First::Further);
+            let told = push.feed(
+                at,
+                near,
+                z.place.into(dx, dy) / z.scale,
+                z.second || z.click || full || route == First::Further,
+            );
             inside |= push.inside;
             match told {
                 Told::Nothing => {}

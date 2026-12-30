@@ -842,7 +842,8 @@ fn register_tray(r: &mut Router, handle: &AppHandle, on: impl Fn(ol_core::Comman
         }
         let Args { path, shots, what } = parse_args(args)?;
         if what == "reveal" && path.as_os_str().is_empty() && shots {
-            let folder = ol_platform_macos::shot::folder().ok_or_else(|| AppError::invalid("스크린샷 폴더를 찾지 못했습니다."))?;
+            let folder = ol_platform_macos::shot::folder()
+                .ok_or_else(|| AppError::invalid("스크린샷 폴더를 찾지 못했습니다."))?;
             std::fs::create_dir_all(&folder).map_err(|_| AppError::invalid("스크린샷 폴더를 만들지 못했습니다."))?;
             h.state::<Arc<App>>().platform.open_path(&folder)?;
             return Ok(json!(null));
@@ -851,14 +852,17 @@ fn register_tray(r: &mut Router, handle: &AppHandle, on: impl Fn(ol_core::Comman
         let mut tray = bar.tray.lock().unwrap_or_else(PoisonError::into_inner);
         let list = if shots { &tray.shots } else { &tray.files };
         if what == "reveal" && path.as_os_str().is_empty() {
-            let parent = list.iter().find_map(|p| p.parent()).map(std::path::Path::to_owned)
+            let parent = list
+                .iter()
+                .find_map(|p| p.parent())
+                .map(std::path::Path::to_owned)
                 .ok_or_else(|| AppError::invalid("목록에 파일이 없습니다."))?;
             drop(tray);
             h.state::<Arc<App>>().platform.open_path(&parent)?;
             return Ok(json!(null));
         }
         if !list.iter().any(|p| p.as_os_str() == path.as_os_str()) {
-        return Err(AppError::invalid("목록에 없습니다."));
+            return Err(AppError::invalid("목록에 없습니다."));
         }
         if !shots && what == "remove" {
             tray.files.retain(|p| p != &path);

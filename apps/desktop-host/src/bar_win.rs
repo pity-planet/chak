@@ -902,7 +902,10 @@ fn register_tray(r: &mut Router, handle: &AppHandle, on: impl Fn(ol_core::Comman
             let mut tray = held(&bar.tray);
             let list = if shots { &tray.shots } else { &tray.files };
             if what == "reveal" && path.as_os_str().is_empty() {
-                let parent = list.iter().find_map(|p| p.parent()).map(std::path::Path::to_owned)
+                let parent = list
+                    .iter()
+                    .find_map(|p| p.parent())
+                    .map(std::path::Path::to_owned)
                     .ok_or_else(|| AppError::invalid("목록에 파일이 없습니다."))?;
                 drop(tray);
                 h.state::<Arc<App>>().platform.open_path(&parent)?;

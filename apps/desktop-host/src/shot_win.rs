@@ -29,7 +29,8 @@ pub(crate) fn folder(h: &AppHandle) -> AppResult<PathBuf> {
         None if app.demo => return Err(fail()),
         None => h.path().picture_dir().map_err(|_| fail())?.join("Screenshots"),
     };
-    std::fs::create_dir_all(&dir).map_err(|e| AppError::internal(format!("Screenshots 폴더를 만들지 못했습니다. ({e})")))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| AppError::internal(format!("Screenshots 폴더를 만들지 못했습니다. ({e})")))?;
     Ok(dir)
 }
 
@@ -88,7 +89,8 @@ fn take(h: &AppHandle, whole: bool, round: u64) -> AppResult<()> {
         }
         held.last += 1;
         let id = held.last;
-        let mut picture = Shot { id, room, file, drawn: false, automatic: None, done: Arc::default(), size, scale, screen };
+        let mut picture =
+            Shot { id, room, file, drawn: false, automatic: None, done: Arc::default(), size, scale, screen };
         if automatic(app.store().setting("shot_auto").ok().flatten().as_deref()) {
             picture.automatic = Some(super::save_path(h, &picture).map_err(|e| e.message.to_string()));
         }

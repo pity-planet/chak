@@ -389,7 +389,7 @@
   :global(:root[data-sheet="top"]) .shot { padding:30px var(--end) 12px; }
   .seg { display:flex; align-items:center; background:color-mix(in srgb,var(--text),transparent 87%); padding:4px; }
   .seg button { display:grid; place-items:center; flex:1; min-width:0; max-width:36px; padding:0; }
-  .seg button[aria-pressed=true], .seg .strong { background:var(--selected); color:var(--on-selected); }
+  .seg button[aria-pressed=true] { background:var(--selected); color:var(--on-selected); }
   .actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; flex:none; }
   .actions button { white-space:nowrap; }
   .actions .strong { margin-left:auto; }

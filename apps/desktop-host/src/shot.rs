@@ -293,7 +293,8 @@ fn take(app: &AppHandle, part: Part, flies: bool) -> AppResult<()> {
             return Ok(());
         }
         h.last += 1;
-        let new = Shot { id: h.last, room, file, drawn: false, automatic: None, done: Arc::default(), size, scale, screen };
+        let new =
+            Shot { id: h.last, room, file, drawn: false, automatic: None, done: Arc::default(), size, scale, screen };
         let old = h.card.replace(new.clone());
         (new, old)
     };
@@ -480,7 +481,9 @@ fn save_to(s: &Shot, to: &Path) -> AppResult<String> {
 }
 fn put(file: &Path, to: &Path) -> AppResult<PathBuf> {
     let fail = || AppError::internal("저장하지 못했습니다. 저장할 폴더를 확인하세요.");
-    let reason = |step: &str, e: std::io::Error| AppError::internal(format!("스크린샷을 저장하지 못했습니다. {step} 중 오류가 발생했습니다. ({e})"));
+    let reason = |step: &str, e: std::io::Error| {
+        AppError::internal(format!("스크린샷을 저장하지 못했습니다. {step} 중 오류가 발생했습니다. ({e})"))
+    };
     let stem = file.file_stem().ok_or_else(fail)?.to_string_lossy();
     let kind = file.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     let bytes = std::fs::read(file).map_err(|e| reason("원본 읽기", e))?;
@@ -488,7 +491,9 @@ fn put(file: &Path, to: &Path) -> AppResult<PathBuf> {
         let name = if n == 1 { format!("{stem}{kind}") } else { format!("{stem} {n}{kind}") };
         let path = to.join(name);
         let mut new = tempfile::NamedTempFile::new_in(to).map_err(|e| reason("임시 파일 생성", e))?;
-        std::io::Write::write_all(&mut new, &bytes).and_then(|()| new.as_file().sync_all()).map_err(|e| reason("사진 쓰기", e))?;
+        std::io::Write::write_all(&mut new, &bytes)
+            .and_then(|()| new.as_file().sync_all())
+            .map_err(|e| reason("사진 쓰기", e))?;
         // A temporary file is for the person alone; a saved one is a file like any other.
         #[cfg(unix)]
         let _ = new.as_file().set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o644));
@@ -672,7 +677,9 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
     #[cfg(target_os = "macos")]
     {
         let h = handle.clone();
-        r.register(on(write("shot.save")), move |_, args| Ok(json!({ "name": save(&h,&shots(&h).find(target(args)?)?)? })));
+        r.register(on(write("shot.save")), move |_, args| {
+            Ok(json!({ "name": save(&h,&shots(&h).find(target(args)?)?)? }))
+        });
     }
     let h = handle.clone();
     r.register(on(write("shot.text")), move |_, args| Ok(json!({ "text": text(&shots(&h).find(target(args)?)?)? })));

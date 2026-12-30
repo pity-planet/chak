@@ -6,8 +6,8 @@
 //! anyone, since Explorer answers that message by taking the room again. It comes back over the windows, not beside them.
 
 use crate::push::{self, Owner, Place, Said, Zone};
-use ol_core::window::{Edge, Rect};
 use crate::{clock::Clock, displays::wide};
+use ol_core::window::{Edge, Rect};
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -461,7 +461,10 @@ struct BarState {
 static BARS_UP: Mutex<Vec<BarState>> = Mutex::new(Vec::new());
 
 pub(crate) fn shown(screen: Rect) -> bool {
-    BARS_UP.lock().unwrap_or_else(PoisonError::into_inner).iter()
+    BARS_UP
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
         .any(|b| b.origin == (screen.x as i32, screen.y as i32) && b.shown)
 }
 
@@ -481,23 +484,26 @@ struct Edges {
     click: bool,
     listener: Option<push::Listener>,
 }
-static EDGES_FOR_BARS: Mutex<Edges> = Mutex::new(Edges {
-    zones: Vec::new(), second: true, click: false, listener: None,
-});
+static EDGES_FOR_BARS: Mutex<Edges> =
+    Mutex::new(Edges { zones: Vec::new(), second: true, click: false, listener: None });
 
 impl Edges {
     fn publish(&self) {
         let Some(listener) = self.listener.clone() else { return };
         let zones = self.zones.iter().map(|z| Zone { second: self.second, click: self.click, ..*z }).collect();
-        push::set(Owner::Taskbar, zones, Arc::new(move |z, said| {
-            if said == Said::Open {
-                let mut bars = BARS_UP.lock().unwrap_or_else(PoisonError::into_inner);
-                if let Some(b) = bars.iter_mut().find(|b| b.origin == (z.screen.x as i32, z.screen.y as i32)) {
-                    b.requested = true;
+        push::set(
+            Owner::Taskbar,
+            zones,
+            Arc::new(move |z, said| {
+                if said == Said::Open {
+                    let mut bars = BARS_UP.lock().unwrap_or_else(PoisonError::into_inner);
+                    if let Some(b) = bars.iter_mut().find(|b| b.origin == (z.screen.x as i32, z.screen.y as i32)) {
+                        b.requested = true;
+                    }
                 }
-            }
-            listener(z, said);
-        }));
+                listener(z, said);
+            }),
+        );
     }
 }
 
@@ -545,73 +551,90 @@ pub fn accompany(hwnd: isize, fold: impl Fn() + Send + 'static) -> Option<Compan
     let stop = Arc::new(AtomicBool::new(false));
     let pinned = Arc::new(AtomicBool::new(false));
     let (end, pin) = (stop.clone(), pinned.clone());
-    let worker = std::thread::Builder::new().name("edge-window".into()).spawn(move || {
-        let h = HWND(hwnd as _);
-        let mut previous = HWND::default();
-        let mut shown = true;
-        let mut folded = false;
-        let mut since = None;
-        let mut taskbars = Vec::new();
-        let mut check = Instant::now();
-        while !end.load(Ordering::Acquire) {
-            let Some((_, m)) = places(h) else { break };
-            let screen = m.rcMonitor;
-            let mut pointer = POINT::default();
-            let mut cursor = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
-            let mut bounds = RECT::default();
-            // SAFETY: only system queries with initialized output buffers.
-            let (front, visible, full, under) = unsafe {
-                let front = GetForegroundWindow();
-                let visible = GetCursorPos(&mut pointer).is_ok() && GetCursorInfo(&mut cursor).is_ok()
-                    && cursor.flags == CURSOR_SHOWING;
-                let full = front != h && GetWindowRect(front, &mut bounds).is_ok()
-                    && covers(screen, bounds, IsZoomed(front).as_bool());
-                (front, visible, full, GetAncestor(WindowFromPoint(pointer), GA_ROOT))
-            };
-            let mut bar = false;
-            if full && visible && inside(pointer, screen) {
-                let shared = BARS_UP.lock().unwrap_or_else(PoisonError::into_inner).iter()
-                    .find(|b| b.origin == (screen.left, screen.top)).map(|b| b.shown);
-                if let Some(up) = shared {
-                    bar = up;
-                } else {
-                    // Explorer controls the bottom bar itself, including when veil is off.
-                    if Instant::now() >= check {
-                        taskbars = bars();
-                        check = Instant::now() + Duration::from_secs(2);
+    let worker = std::thread::Builder::new()
+        .name("edge-window".into())
+        .spawn(move || {
+            let h = HWND(hwnd as _);
+            let mut previous = HWND::default();
+            let mut shown = true;
+            let mut folded = false;
+            let mut since = None;
+            let mut taskbars = Vec::new();
+            let mut check = Instant::now();
+            while !end.load(Ordering::Acquire) {
+                let Some((_, m)) = places(h) else { break };
+                let screen = m.rcMonitor;
+                let mut pointer = POINT::default();
+                let mut cursor = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
+                let mut bounds = RECT::default();
+                // SAFETY: only system queries with initialized output buffers.
+                let (front, visible, full, under) = unsafe {
+                    let front = GetForegroundWindow();
+                    let visible = GetCursorPos(&mut pointer).is_ok()
+                        && GetCursorInfo(&mut cursor).is_ok()
+                        && cursor.flags == CURSOR_SHOWING;
+                    let full = front != h
+                        && GetWindowRect(front, &mut bounds).is_ok()
+                        && covers(screen, bounds, IsZoomed(front).as_bool());
+                    (front, visible, full, GetAncestor(WindowFromPoint(pointer), GA_ROOT))
+                };
+                let mut bar = false;
+                if full && visible && inside(pointer, screen) {
+                    let shared = BARS_UP
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .iter()
+                        .find(|b| b.origin == (screen.left, screen.top))
+                        .map(|b| b.shown);
+                    if let Some(up) = shared {
+                        bar = up;
+                    } else {
+                        // Explorer controls the bottom bar itself, including when veil is off.
+                        if Instant::now() >= check {
+                            taskbars = bars();
+                            check = Instant::now() + Duration::from_secs(2);
+                        }
+                        let at = taskbars
+                            .iter()
+                            .find_map(|&b| {
+                                let (rect, info) = places(b)?;
+                                (info.rcMonitor == screen).then(|| side(rect, screen))
+                            })
+                            .unwrap_or(Side::Bottom);
+                        let edge = at_edge(pointer, screen, at);
+                        let elapsed = if edge {
+                            since.get_or_insert_with(Instant::now).elapsed()
+                        } else {
+                            since = None;
+                            Duration::ZERO
+                        };
+                        bar = explorer_reveal(Turn::default(), edge, taskbars.contains(&under), visible, full, elapsed)
+                            .shown;
                     }
-                    let at = taskbars.iter().find_map(|&b| {
-                        let (rect, info) = places(b)?;
-                        (info.rcMonitor == screen).then(|| side(rect, screen))
-                    }).unwrap_or(Side::Bottom);
-                    let edge = at_edge(pointer, screen, at);
-                    let elapsed = if edge { since.get_or_insert_with(Instant::now).elapsed() }
-                        else { since = None; Duration::ZERO };
-                    bar = explorer_reveal(Turn::default(), edge, taskbars.contains(&under), visible, full, elapsed).shown;
+                } else {
+                    since = None;
                 }
-            } else {
-                since = None;
+                let fixed = pin.load(Ordering::Acquire);
+                let up = companion_visible(full, visible, fixed, bar);
+                if end.load(Ordering::Acquire) {
+                    break;
+                }
+                let fold_now = full && fixed && !bar;
+                if fold_now && !folded {
+                    fold();
+                }
+                folded = fold_now;
+                if up && (!shown || front != previous) {
+                    let _ = crate::overlay::show(hwnd);
+                } else if !up && shown {
+                    crate::overlay::hide(hwnd);
+                }
+                previous = front;
+                shown = up;
+                std::thread::park_timeout(if full || !visible { LOOK } else { 4 * LOOK });
             }
-            let fixed = pin.load(Ordering::Acquire);
-            let up = companion_visible(full, visible, fixed, bar);
-            if end.load(Ordering::Acquire) {
-                break;
-            }
-            let fold_now = full && fixed && !bar;
-            if fold_now && !folded {
-                fold();
-            }
-            folded = fold_now;
-            if up && (!shown || front != previous) {
-                let _ = crate::overlay::show(hwnd);
-            } else if !up && shown {
-                crate::overlay::hide(hwnd);
-            }
-            previous = front;
-            shown = up;
-            std::thread::park_timeout(if full || !visible { LOOK } else { 4 * LOOK });
-        }
-    }).ok()?;
+        })
+        .ok()?;
     EDGES.lock().unwrap_or_else(PoisonError::into_inner).push(worker.thread().clone());
     Some(Companion { stop, pinned, worker })
 }
@@ -663,23 +686,27 @@ fn hide(s: &mut Seen, names: &mut Names, still: bool, (bar, screen, at): (RECT, 
     // SAFETY: initialized output buffers, foreground handle used only for queries.
     let (visible, full) = unsafe {
         let visible = GetCursorInfo(&mut cursor).is_ok() && cursor.flags == CURSOR_SHOWING;
-        let full = here && front != s.h && GetWindowRect(front, &mut bounds).is_ok()
+        let full = here
+            && front != s.h
+            && GetWindowRect(front, &mut bounds).is_ok()
             && covers(screen, bounds, IsZoomed(front).as_bool());
         (visible, full)
     };
-    let held = here && (front == s.h || names.opens(front)
-        || s.turn.shown && (inside(p, bar) || names.is_part(under, s.h)));
+    let held =
+        here && (front == s.h || names.opens(front) || s.turn.shown && (inside(p, bar) || names.is_part(under, s.h)));
     let was = s.turn;
     {
         let mut state = BARS_UP.lock().unwrap_or_else(PoisonError::into_inner);
         let origin = (screen.left, screen.top);
-        let row = match state.iter().position(|b| b.origin == origin) {
-            Some(i) => &mut state[i],
+        let index = match state.iter().position(|b| b.origin == origin) {
+            Some(i) => i,
             None => {
+                let next = state.len();
                 state.push(BarState { origin, ..Default::default() });
-                state.last_mut().unwrap()
+                next
             }
         };
+        let row = &mut state[index];
         s.turn = reveal(was, std::mem::take(&mut row.requested), held, visible);
         row.shown = s.turn.shown;
     }
