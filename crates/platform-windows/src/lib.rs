@@ -7,8 +7,12 @@ pub use ring::{adapter_keys, ring};
 #[cfg(windows)]
 mod apps;
 #[cfg(windows)]
+pub mod attachment;
+#[cfg(windows)]
 pub mod displays;
 mod logic;
+#[cfg(windows)]
+mod typography;
 #[cfg(windows)]
 mod vault;
 #[cfg(windows)]

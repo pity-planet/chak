@@ -19,7 +19,7 @@
   }
   async function loadFiles() {
     files = await call("tray.list", { shots });
-    return files.length ? "" : shots ? "스크린샷 없음" : "파일 타일에 놓으세요";
+    return files.length ? "" : shots ? "스크린샷 없음" : "파일 없음";
   }
   onMount(() => {
     void perform(async () => {

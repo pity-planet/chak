@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const ROOM: (f64, f64) = (24.0, 220.0);
 const HALF: f64 = 74.0;
 const DEEP: f64 = 16.0;
-const CORNER: f64 = 20.0;
+const CORNER: f64 = crate::typography::CORNER as f64;
 const BAR: (f64, f64) = (5.0, 122.0);
 const STAY: Duration = Duration::from_millis(1300);
 /// How stiff it is and how much it is held back. Coming is quicker than on the Mac: here the key was heard later.

@@ -8,5 +8,5 @@
 <div class="ground" aria-hidden="true" {@attach light(() => ({ hue, x, y, rx, ry, rest, full, root }))}></div>
 
 <style>
-  .ground { position: fixed; inset: 0; z-index: -1; border-radius: 0; }
+  .ground { position: fixed; inset: 0; z-index: -1; border-radius: var(--corner); }
 </style>

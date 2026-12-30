@@ -61,22 +61,19 @@ fn refresh_row(app: &App) {
         let _ = app.store().set_setting(LOCKED, "0");
     }
 }
-static TRACK: Mutex<Option<(isize, Rect, Rect)>> = Mutex::new(None);
+struct Anchor {
+    handle: isize,
+    screen: Rect,
+    side: &'static str,
+    along: f64,
+    scale: f64,
+    area: Rect,
+}
+static AT_EDGE: Mutex<Option<Anchor>> = Mutex::new(None);
 pub fn follow() {
-    let Ok(guard) = TRACK.try_lock() else { return };
-    if let Some((h, base, frame)) = *guard {
-        let r = ol_platform_windows::veil::attached(frame, frame);
-        let mut at = base;
-        if base.x == frame.x {
-            at.x = r.x
-        }
-        if base.x + base.w == frame.x + frame.w {
-            at.x = r.x + r.w - base.w
-        }
-        if base.y == frame.y {
-            at.y = r.y
-        }
-        let _ = overlay::put(h, at);
+    let Ok(guard) = AT_EDGE.try_lock() else { return };
+    if let Some(edge) = guard.as_ref() {
+        let _ = overlay::put(edge.handle, anchored(edge));
     }
 }
 static HANDLE: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
@@ -110,6 +107,28 @@ pub fn leave_row(app: &App) {
 }
 
 static TURN: AtomicU64 = AtomicU64::new(0);
+fn anchored(edge: &Anchor) -> Rect {
+    let s = ol_platform_windows::veil::attached(edge.screen, edge.area);
+    let (side, along, k) = (edge.side, edge.along, edge.scale);
+    let (long, deep) = (LONG * k, DEEP * k);
+    match side {
+        "left" => Rect::new(s.x, along - long / 2., deep, long),
+        "right" => Rect::new(s.x + s.w - deep, along - long / 2., deep, long),
+        _ => Rect::new(along - long / 2., s.y, long, deep),
+    }
+}
+pub fn reanchor(_app: &AppHandle, screens: &[ol_core::window::Display]) {
+    let mut state = AT_EDGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(edge) = state.as_mut() else { return };
+    if let Some(d) = screens.iter().find(|d| d.frame == edge.screen) {
+        edge.scale = d.scale;
+        edge.area = d.work_area;
+        let _ = overlay::put(edge.handle, anchored(edge));
+    } else {
+        overlay::hide(edge.handle);
+        *state = None;
+    }
+}
 static NOW: Mutex<Value> = Mutex::new(Value::Null);
 
 fn side(p: Place) -> &'static str {
@@ -149,16 +168,16 @@ pub fn show(app: &AppHandle, z: &Zone, said: Said) {
     let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
     let share = match said {
         Said::Near { along, share } => {
-            let (long, deep) = (LONG * z.scale, DEEP * z.scale);
-            let s = &z.screen;
-            let at = match side(z.place) {
-                "left" => Rect::new(s.x, along - long / 2.0, deep, long),
-                "right" => Rect::new(s.x + s.w - deep, along - long / 2.0, deep, long),
-                _ => Rect::new(along - long / 2.0, s.y, long, deep),
-            };
             // It stays where it came out; the pointer may tremble along the edge meanwhile.
             if !app.get_webview_window(LABEL).is_some_and(|w| w.is_visible().unwrap_or(false)) {
-                *TRACK.lock().unwrap_or_else(PoisonError::into_inner) = Some((h, at, *s));
+                *AT_EDGE.lock().unwrap_or_else(PoisonError::into_inner) = Some(Anchor {
+                    handle: h,
+                    screen: z.screen,
+                    side: side(z.place),
+                    along,
+                    scale: z.scale,
+                    area: ol_platform_windows::attachment::visible_room(z.screen),
+                });
                 follow();
                 let _ = overlay::show(h);
             }
@@ -169,7 +188,7 @@ pub fn show(app: &AppHandle, z: &Zone, said: Said) {
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(600));
                 if TURN.load(Ordering::SeqCst) == turn && app.get_webview_window(LABEL).is_some() {
-                    TRACK.lock().unwrap_or_else(PoisonError::into_inner).take();
+                    *AT_EDGE.lock().unwrap_or_else(PoisonError::into_inner) = None;
                     overlay::hide(h);
                 }
             });

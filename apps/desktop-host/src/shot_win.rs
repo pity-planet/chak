@@ -56,7 +56,7 @@ fn take(h: &AppHandle, whole: bool, round: u64) -> AppResult<()> {
     if slide::is_visible(h) && !slide::shows(h, "shot") {
         slide::hide(h)?;
     }
-    let (png, scale, screen) = shot::capture_on_display(whole, active)?;
+    let (png, scale, screen) = shot::capture_with_motion(whole, slide::reduce_motion(h), active)?;
     if !active() {
         return Ok(());
     }

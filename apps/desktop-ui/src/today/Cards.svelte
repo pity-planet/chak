@@ -119,7 +119,7 @@
             <button type="button" aria-label={f.timer?.phase === "complete" ? "닫기" : "종료"} onclick={() => step("timer.reset")}><Pix name="close" size={12} /></button>
           </div>
         {:else}
-          <div class="minutes">{#each [5, 10, 25, 50] as n (n)}<button type="button" aria-label={`${n}분 타이머 시작`} onclick={() => start({ kind: "countdown", seconds: n * 60 })}>{n}</button>{/each}</div>
+          <div class="minutes">{#each [5, 10, 25, 50] as n (n)}<button type="button" aria-label={`${n}분 타이머 시작`} onclick={() => start({ kind: "countdown", seconds: n * 60 })}>{n}분</button>{/each}</div>
         {/if}
       {:else if id === "schedule"}
         {@render head(id)}
@@ -147,7 +147,7 @@
     </section>
     {#if m && id === shown[0]}
       <section class={["card", "music", { plays }]} aria-label="음악" {@attach light(() => ({ hue: "rose", x: 0.2, y: 0.2, rx: 1.15, ry: 1.1, rest: plays ? 0.52 : 0.4 }))}>
-        <div class="song">{#if m.cover}<img src={m.cover} alt="" />{:else}<span class="no" aria-hidden="true"><Pix name="music" size={20} /></span>{/if}<p><b>{song?.title ?? "음악"}</b><small>{said || (busy && !plays ? "음악 앱을 여는 중" : (song?.artist ?? "재생을 누르면 시작합니다"))}</small></p></div>
+        <div class="song">{#if m.cover}<img src={m.cover} alt="" />{:else}<span class="no" aria-hidden="true"><Pix name="music" size={20} /></span>{/if}<p><b>{song?.title ?? "음악"}</b><small>{said || (busy && !plays ? "음악 앱을 여는 중" : (song?.artist ?? ""))}</small></p></div>
         <div class="keys"><button type="button" aria-label="이전 곡" disabled={!song} onclick={(e) => music(e, "previous")}><Pix name="back" size={13} /></button><button class="main" type="button" aria-label={plays ? "일시 정지" : "재생"} onclick={(e) => music(e, "play_pause")}><Pix name={plays ? "pause" : "play"} size={15} /></button><button type="button" aria-label="다음 곡" disabled={!song} onclick={(e) => music(e, "next")}><Pix name="next" size={13} /></button></div>
       </section>
     {/if}
@@ -169,7 +169,6 @@
   .card > * { position: relative; }
   .head { display: flex; align-items: center; gap: 7px; min-height: 38px; margin: 0 -14px; padding: 0 14px; text-align: left; } .head b { font-size: 14px; font-weight: 700; } .head span { flex: 1; font-size: 12.5px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; } .head :global(svg) { flex: none; opacity: 0.55; transition: translate 140ms, opacity 140ms; } .head:hover :global(svg) { translate: 2px 0; opacity: 1; }
   .figure { display: grid; flex: 1; place-items: center; margin: 0; } .foot { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .timer .foot { text-align: center; }
   .minutes { display: grid; flex: 1; grid-template-columns: 1fr 1fr; gap: 7px; padding: 2px 0 9px; } .minutes button { min-height: 34px; border-radius: 17px; background: #ffffff26; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; transition: background-color var(--press), transform var(--press); } .minutes button:hover { background: #fff; color: #0a0c11; } .minutes button:active { transform: scale(0.95); }
   .keys { display: flex; justify-content: center; gap: 10px; } .keys button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 50%; background: #ffffff26; transition: background-color var(--press), transform var(--press); } .keys button:hover:not(:disabled) { background: #ffffff45; } .keys button:active { transform: scale(0.92); } .keys button:disabled { opacity: 0.4; } .keys .main { width: 42px; height: 42px; margin: -4px 0; background: #fff; color: #0a0c11; }
   ul { display: grid; flex: 1; align-content: start; gap: 1px; margin: 0; padding: 0; list-style: none; font-size: 13.5px; } li { display: flex; align-items: center; gap: 8px; min-height: 27px; min-width: 0; } li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } li label { display: flex; flex: 1; align-items: center; gap: 9px; min-width: 0; min-height: 27px; } .time { flex: none; font-variant-numeric: tabular-nums; font-weight: 650; } .none { color: var(--dim); } .done { color: var(--dim); } .done span { text-decoration: line-through; } .done button { padding: 4px 9px; border-radius: 12px; background: #ffffff26; font-size: 12px; }

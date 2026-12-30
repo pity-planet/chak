@@ -348,7 +348,7 @@
       {:else if t === "focus"}
         <div class="tile play" data-tile={t}><Level {...level} /><button class="text" type="button" aria-label={`타이머 ${run(seconds)}, 열기`} onclick={() => alarm?.ringing ? answer() : open("timer")}><small>{goes ? "진행 중" : timer?.phase === "paused" ? "일시 정지" : "집중"}</small><b>{run(seconds)}</b></button><button class="go" type="button" aria-label={goes ? "타이머 일시 정지" : "타이머 시작"} onclick={toggleTimer}><Pix name={goes ? "pause" : "play"} size={12} /></button>{#if goes || timer?.phase==="paused"}<button type="button" class="go" aria-label="타이머 종료" onclick={()=>alarm?.ringing ? answer() : quiet(call("timer.reset",{}),takeTimer)}>■</button>{/if}</div>
       {:else if t === "sound"}
-        <div class="tile play"><button class="text" type="button" aria-label={`배경 소리 ${soundName[1]}. 누르면 다른 소리로 바뀝니다`} title="다른 소리" onclick={otherSound}><small>{soundName[2]}</small><b class="name">{soundName[1]}</b></button><button class="go" type="button" aria-label={sounding ? "배경 소리 끄기" : "배경 소리 켜기"} onclick={toggleSound}><Pix name={sounding ? "pause" : "play"} size={12} /></button></div>
+        <div class="tile play"><button class="text" type="button" aria-label={`배경 소리 ${soundName[1]} · 다른 소리`} title="다른 소리" onclick={otherSound}><small>{soundName[2]}</small><b class="name">{soundName[1]}</b></button><button class="go" type="button" aria-label={sounding ? "배경 소리 끄기" : "배경 소리 켜기"} onclick={toggleSound}><Pix name={sounding ? "pause" : "play"} size={12} /></button></div>
       {:else if t === "media" && media}
         {const joined = $derived(media.prefs.connected.length > 0)}
         <div class="tile media" data-tile={t}><button type="button" class="cover" aria-label="음악 펼치기" aria-expanded={unfolded === t} onclick={(e) => { sessionStorage.removeItem("tile.media"); void unfold(e, t); }}>{#if media.cover}<img src={media.cover} alt="" />{:else}<Pix name="music" size={22} />{/if}</button>
@@ -369,9 +369,9 @@
 </div>
 
 <style>
-  :global(:root[data-page="shelf"]), :global([data-page="shelf"] :is(body, #app)) { background: transparent; } :global([data-page="shelf"] .ground[data-light]) { border-radius: 21px 21px 0 0; }
+  :global(:root[data-page="shelf"]), :global([data-page="shelf"] :is(body, #app)) { background: transparent; } :global([data-page="shelf"] .ground[data-light]) { border-radius: var(--corner) var(--corner) 0 0; }
   /* On Windows the hollows at both ends are part of the page. */
-  :global([data-liquid][data-page="shelf"]) .shelf { padding: 0 calc(31px / var(--z)); } :global([data-liquid][data-page="shelf"] .ground[data-light]) { border-radius: 0; }
+  :global([data-liquid][data-page="shelf"]) .shelf { padding: 0 calc(31px / var(--z)); }
   :global([data-plain] .under) { background: none; }
   .shelf { height: 66px; color: #fff; font-size: 12px; --text: #fff; --line: #ffffff33; --hover: #ffffff1f; --focus: #fff; }
   .row { display: flex; align-items: center; gap: 6px; width: max-content; height: 66px; padding: 0 8px; }
@@ -392,7 +392,7 @@
   .clock:is(.lit, :has(:global(.done))), .clock:is(.lit, :has(:global(.done))) b { color: #fff; }
   /* A ringing alarm stands in the place of the hour, which keeps its room. */
   .clock.rings .face { visibility: hidden; } .clock strong { position: absolute; inset: 0 9px; z-index: 1; overflow: hidden; font-size: 15px; font-weight: 650; line-height: 50px; text-align: center; text-overflow: ellipsis; white-space: nowrap; color: #fff; }
-  .led { color: #8fd4ff; background-image: radial-gradient(circle, #ffffff1f 0.9px, transparent 1.2px); background-size: 2.7px 2.7px; background-position: center; } .plain b { font-size: 24px; font-weight: 500; } .round b { color: #ff7462; font: 800 31px/1 ui-rounded, "SF Pro Rounded", -apple-system, sans-serif; letter-spacing: -0.09em; text-shadow: 1.5px 0 0 #8d2c20, -0.5px 0 0 #8d2c20; }
+  .led { color: #8fd4ff; background-image: radial-gradient(circle, #ffffff1f 0.9px, transparent 1.2px); background-size: 2.7px 2.7px; background-position: center; } .plain b { font-size: 24px; font-weight: 500; } .round b { color: #ff7462; font: 800 31px/1 var(--ui-font); letter-spacing: -0.09em; text-shadow: 1.5px 0 0 #8d2c20, -0.5px 0 0 #8d2c20; }
   .week { flex-direction: column; align-items: stretch; justify-content: center; gap: 3px; padding: 0 7px; } .week p { padding: 0 3px; font-size: 10px; line-height: 1; } .week p span { color: #ffffffb8; } .days { display: flex; gap: 2px; } .days > span { display: grid; justify-items: center; width: 22px; padding: 2px 0 3px; border-radius: 6px; line-height: 1.1; } .days small { font-size: 10px; } .days b { font-size: 12px; } .days .today { background: #1666e0; } .days .today small { color: #fff; }
   /* The tile whose card is out stays lit under it. */
   button.tile[aria-expanded="true"] { background: #ffffff47; }

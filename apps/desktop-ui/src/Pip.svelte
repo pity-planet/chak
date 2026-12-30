@@ -82,9 +82,10 @@
   :global(:root[data-page="pip"]), :global([data-page="pip"] :is(body, #app)) { background: transparent; }
   .pip { position: relative; height: 100vh; }
   /* On Windows the window has room above and below for the hollows. */
-  :global(:root[data-liquid]) .pip:is(.left, .right) { height: calc(100vh - 2 * var(--end)); top: var(--end); } .pip :global(.card) { border-radius: 20px; }
+  :global(:root[data-liquid]) .pip:is(.left, .right) { height: calc(100vh - 2 * var(--end)); top: var(--end); } .pip :global(.card) { border-radius: var(--corner); }
   /* On the side of the screen it is one with the frame: no corner there, and as black as the frame. */
-  .pip.left :global(.card) { border-radius: 0 20px 20px 0; } .pip.right :global(.card) { border-radius: 20px 0 0 20px; } .pip:is(.left, .right)::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 26px; background: linear-gradient(to right, #000, #0000); pointer-events: none; } .pip.right::after { inset: 0 0 0 auto; transform: scaleX(-1); } .s0 :global(.card) { padding: 11px 12px 9px; } .s0 :global(header b) { font-size: 13px; } .s0 :global(header span), .s0 :global(footer) { font-size: 11px; }
+  .pip.left :global(.card) { border-radius: 0 var(--corner) var(--corner) 0; } .pip.right :global(.card) { border-radius: var(--corner) 0 0 var(--corner); } .pip:is(.left, .right)::before { content: ""; position: absolute; inset: calc(-1 * var(--end)) auto; left: 0; width: var(--end); pointer-events: none; background: radial-gradient(circle var(--end) at 100% 0, transparent calc(100% - 1px), #000 100%) top / 100% var(--end) no-repeat, radial-gradient(circle var(--end) at 100% 100%, transparent calc(100% - 1px), #000 100%) bottom / 100% var(--end) no-repeat; } .pip.right::before { left: auto; right: 0; transform: scaleX(-1); }
+ .pip:is(.left, .right)::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 26px; background: linear-gradient(to right, #000, #0000); pointer-events: none; } .pip.right::after { inset: 0 0 0 auto; transform: scaleX(-1); } .s0 :global(.card) { padding: 11px 12px 9px; } .s0 :global(header b) { font-size: 13px; } .s0 :global(header span), .s0 :global(footer) { font-size: 11px; }
   .keys { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; opacity: 0; transition: opacity 120ms; } .pip:hover .keys, .keys:focus-within { opacity: 1; }
   button { width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: #00000066; color: #fff; }
 </style>

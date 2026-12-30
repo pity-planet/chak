@@ -50,7 +50,7 @@
   @keyframes swell { from { clip-path: inset(calc(100% - 56px) calc(50% - 58px) 8px round 24px); } to { clip-path: inset(0 round 30px); } }
   @keyframes fade { from { opacity: 0; } }
   .grid { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-  button { display: flex; align-items: center; gap: 13px; min-width: 0; min-height: 58px; padding: 0 16px; border: 0; border-radius: 20px; background: none; color: inherit; font-size: 15px; font-weight: 550; text-align: left; animation: rise 260ms cubic-bezier(0.2, 0.78, 0.2, 1) backwards; animation-delay: calc(40ms + var(--i) * 12ms); } button :global(svg) { flex: none; }
+  button { display: flex; align-items: center; gap: 13px; min-width: 0; min-height: 58px; padding: 0 16px; border: 0; border-radius: var(--corner); background: none; color: inherit; font-size: 15px; font-weight: 550; text-align: left; animation: rise 260ms cubic-bezier(0.2, 0.78, 0.2, 1) backwards; animation-delay: calc(40ms + var(--i) * 12ms); } button :global(svg) { flex: none; }
   @keyframes rise { from { opacity: 0; transform: translateY(16px); } }
   span { min-width: 0; line-height: 1.2; } .at { background: var(--hover); font-weight: 700; } button:active { background: var(--surface); }
   [aria-current] span::after { content: ""; display: inline-block; width: 5px; height: 5px; margin-left: 7px; border-radius: 50%; background: currentColor; vertical-align: middle; }

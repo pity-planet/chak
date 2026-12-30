@@ -17,5 +17,5 @@
   button { width: 48px; height: 48px; display: grid; place-items: center; flex: none; border: 0; border-radius: 50%; background: var(--knob); box-shadow: 0 1px 3px #0000001a; transition: transform var(--press); }
   button:hover { background: color-mix(in srgb, var(--knob), var(--text) 7%); } button:active { transform: scale(0.94); } .strong { background: var(--selected); color: var(--on-selected); }
   div { display: grid; place-items: center; min-width: 0; } span { width: 48px; }
-  :global(:root:not([data-palette="neutral"])[data-palette]) button { border: 1.5px solid var(--text); border-radius: 0; box-shadow: none; }
+  :global(:root:not([data-palette="neutral"])[data-palette]) button { border: 1.5px solid var(--text);  box-shadow: none; }
 </style>

@@ -37,10 +37,10 @@
 </div>
 
 <style>
-  .ask { height: 100%; border-radius: 0; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; }
+  .ask { height: 100%; border-radius: var(--corner); display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; }
   h1 { margin: 0; font-size: 21px; }
   form, .ask div { display: flex; gap: 8px; }
-  input { width: 130px; height: 40px; border: 0; border-radius: 20px; background: var(--surface); font-size: 20px; letter-spacing: 0.2em; text-align: center; user-select: text; -webkit-user-select: text; }
+  input { width: 130px; height: 40px; border: 0; border-radius: var(--corner); background: var(--surface); font-size: 20px; letter-spacing: 0.2em; text-align: center; user-select: text; -webkit-user-select: text; }
   form .btn { min-height: 40px; }
   .plain { border-color: transparent; background: none; color: var(--dim); }
   .bad { min-height: 20px; color: var(--bad); }

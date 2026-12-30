@@ -3,6 +3,21 @@ import { css, END } from "./drop";
 import { body, center, column, covers, dotBody, list, ringsBody, shape, sheetBody, SIZE } from "./meter";
 
 describe("the usage shape", () => {
+  it("joins both edges with a hollow and rounds each free corner", () => {
+    for (const left of [true, false]) {
+      const { start, curves } = shape(dotBody(260), left);
+      const edge = left ? 0 : SIZE[0];
+      expect(start[0]).toBe(edge);
+      expect(curves.at(-1)?.[2][0]).toBe(edge);
+      expect(curves[0]?.[0][0]).toBe(edge);
+      expect(curves.at(-1)?.[1][0]).toBe(edge);
+      for (const i of [0, 2, curves.length - 3, curves.length - 1]) {
+        const [a, b, end] = curves[i]!;
+        expect(a).not.toEqual(b);
+        expect(b).not.toEqual(end);
+      }
+    }
+  });
   it("stays on its stage with what hangs below it, wherever the dot is", () => {
     for (const dot of [37, 120, 260, 480]) for (const n of [1, 2, 3, 4]) {
       const [from, to] = column(n, dot);

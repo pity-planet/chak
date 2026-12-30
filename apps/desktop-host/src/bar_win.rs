@@ -232,8 +232,9 @@ pub fn follow() {
 fn place(app: &AppHandle) -> AppResult<(Rect, f64, f64)> {
     let displays = app.state::<Arc<App>>().platform.list_displays()?;
     let d = displays.iter().find(|d| d.primary).ok_or_else(|| AppError::internal("연결된 화면을 찾지 못했습니다."))?;
+    let d = ol_platform_windows::attachment::attached(d.clone());
     let usable = ol_platform_windows::veil::attached(d.frame, d.work_area);
-    let (k, room) = (d.scale, d.frame.w / d.scale - 16.0);
+    let (k, room) = (d.scale, usable.w / d.scale - 16.0);
     let (w, h) = *held(&app.state::<Bar>().size);
     let w = w.clamp(120.0, room - 2.0 * END) + 2.0 * END;
     // A taskbar that stays below keeps its place; one that hides there does not count.
@@ -277,6 +278,14 @@ fn tell(app: &AppHandle, way: &str, at: Rect, k: f64, fresh: bool) {
 fn seen(app: &AppHandle, visible: bool) {
     if app.state::<Bar>().visible.swap(visible, Ordering::SeqCst) != visible {
         app.state::<Arc<App>>().bus.publish("shelf.visibility", None, json!({ "visible": visible }));
+    }
+}
+pub fn reanchor(app: &AppHandle) {
+    if app.state::<Bar>().visible.load(Ordering::SeqCst) {
+        if let (Some(h), Ok((at, k, _))) = (handle(app), place(app)) {
+            let _ = put(h, at, k);
+            tell(app, "come", at, k, false);
+        }
     }
 }
 fn rise(app: &AppHandle) -> AppResult<Rect> {

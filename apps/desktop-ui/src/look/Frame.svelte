@@ -11,7 +11,7 @@
 
 <style>
   .frame { position: fixed; z-index: 70; top: 0; right: 0; display: flex; }
-  button { display: grid; place-items: center; width: 46px; height: 34px; padding: 0; border: 0; border-radius: 0; background: none; color: var(--text); transition: background-color var(--press); }
+  button { display: grid; place-items: center; width: 46px; height: 34px; padding: 0; border: 0; border-radius: var(--corner); background: none; color: var(--text); transition: background-color var(--press); }
   button:hover { background: var(--hover); } button:focus-visible { outline-offset: -3px; }
   .close:hover { background: #c42b1c; color: #fff; }
   svg { width: 10px; height: 10px; overflow: visible; } path { fill: none; stroke: currentColor; stroke-width: 1; }

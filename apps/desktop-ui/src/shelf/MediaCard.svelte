@@ -57,7 +57,7 @@
 
 <div class="top">
   {#if s?.cover}<img src={s.cover} alt="" />{:else}<span class="none" aria-hidden="true"><Pix name="music" size={30} /></span>{/if}
-  <p><b>{track?.title ?? "음악"}</b><small>{track?.artist ?? (s?.prefs.connected.length ? "재생 버튼을 누르면 시작합니다" : "재생 버튼을 누르면 연결합니다")}</small></p>
+  <p><b>{track?.title ?? "음악"}</b>{#if track?.artist}<small>{track.artist}</small>{:else if s && !s.prefs.connected.length}<small>음악 앱 연결</small>{/if}</p>
   {#if s?.keeps && track}<button class="star" type="button" aria-label="즐겨찾기" title="즐겨찾기" aria-pressed={s.liked === true} onclick={() => { onmove(0, -500); void perform("star", async () => take(await call("media.like", { on: s?.liked !== true }))); }}><Pix name="star" size={15} /></button>{/if}
 </div>
 <div class="way" role="progressbar" aria-label="재생 위치" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(share * 100)}><i style:width={`${share * 100}%`}></i></div>

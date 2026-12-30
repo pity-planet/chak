@@ -64,6 +64,7 @@ unsafe extern "system" fn heard(_: HWINEVENTHOOK, e: u32, h: HWND, o: i32, _: i3
             let (wide, high) = (r.right - r.left, (40.0 * k) as i32);
             let how = SWP_NOACTIVATE | SWP_SHOWWINDOW;
             let _ = SetWindowPos(me, Some(HWND_TOPMOST), r.left, r.bottom + (6.0 * k) as i32, wide, high, how);
+            crate::typography::round(me, wide, high, k);
             let _ = InvalidateRect(Some(me), None, true);
         } else if matches!(e, EVENT_OBJECT_CLOAKED | EVENT_OBJECT_HIDE) && h == LAYOUTS.get() {
             // Time enough to come over to it.
@@ -118,7 +119,7 @@ unsafe extern "system" fn on_ours(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRE
                     CLIP_DEFAULT_PRECIS,
                     CLEARTYPE_QUALITY,
                     0,
-                    w!("Segoe UI"),
+                    crate::typography::face(),
                 );
                 let old = SelectObject(dc, font.into());
                 SetBkMode(dc, TRANSPARENT);

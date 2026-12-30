@@ -17,7 +17,7 @@ export interface MeterPlan { name: string; probe?: boolean; bars: { name: string
 export interface MeterRing { name: string; share: number; label: string; second: [number, string] | null; says: { figures: [string, string][] } | { plan: MeterPlan }; color: [number, number, number]; app: string | null }
 export interface MeterView {
   turn: number;
-  place: { side: "left" | "right"; dot: number; reduce: boolean } | null;
+  place: { side: "left" | "right"; dot: number; scale?: number; reduce: boolean } | null;
   rings: MeterRing[];
   sheet: { plans: MeterPlan[]; period: number; show: number; rows: [string, string, string][]; total: [string, string]; budget: string; note: string } | null;
 }

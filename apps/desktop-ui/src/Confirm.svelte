@@ -28,7 +28,7 @@
 </div>
 
 <style>
-  .ask { height: 100%; border-radius: 0; display: flex; flex-direction: column; gap: 12px; padding: 24px 24px 20px; }
+  .ask { height: 100%; border-radius: var(--corner); display: flex; flex-direction: column; gap: 12px; padding: 24px 24px 20px; }
   h1 { margin: 0; font-size: 21px; line-height: 1.3; } ul { flex: 1; min-height: 0; margin: 0; padding: 14px 18px; overflow: auto; border-radius: 18px; background: var(--entry); list-style: none; user-select: text; -webkit-user-select: text; } li { padding: 4px 0; font-size: 13px; overflow-wrap: anywhere; line-height: 1.45; }
   div div { display: flex; justify-content: flex-end; gap: 8px; } .btn { min-height: 36px; padding: 0 18px; }
 </style>

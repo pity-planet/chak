@@ -4,6 +4,8 @@
  * `flow.rs` and `drip.rs` of `crates/platform-macos`, where they are explained; there the window server moves them, here
  * the page does. All lengths are points, counted from the upper left.
  */
+import radius from "./corner.json";
+
 export type P = readonly [number, number];
 type Curve = readonly [P, P, P];
 /** Where a piece of an outline begins, and its curves of two handles and an end each. */
@@ -14,7 +16,7 @@ type Step = { to: P; by?: readonly [P, P] };
 /** A quarter of a circle as one curve. */
 const ROUND = 0.5523;
 /** The one curve of the app: every corner and every hollow has this radius. */
-export const CORNER = 20;
+export const CORNER = radius;
 /** How much further than a circle a corner of the Mac reaches along both sides. */
 const SOFT = 0.528665;
 /** Room beside a form for the whole curve of its hollow, beside a quarter and beside a bulge. */
@@ -86,7 +88,7 @@ export function hung(from: number, end: number, depth: number, drop: number, roo
 export interface Body { from: number; to: number; depth: number; at: number; thick: number; reach: number }
 /** The outline of a body and its arm as one line. The steps are the same for every body, so that one bends into the next. */
 export function limb({ from, to, depth: w, at, thick, reach }: Body, place: Place): Piece {
-  const e = Math.max(0, reach), f = Math.min(CORNER, w * 0.5), r = Math.min(CORNER, w * 0.5, Math.max(0, to - from) / 2);
+  const e = Math.max(0, reach), f = Math.min(CORNER, w / 2), r = Math.min(CORNER, w - f, Math.max(0, to - from) / 2);
   const hollow = Math.min(CORNER, e * 0.5), br = Math.min(CORNER, e * 0.5, thick / 2);
   // An arm close to an end takes the end along: the corner and the hollow between them shrink with the room there is.
   const inside = 1 - Math.min(1, e / (2 * CORNER)), left = (room: number) => Math.max(inside, Math.min(1, Math.max(0, room) / Math.max(1e-6, r + hollow)));

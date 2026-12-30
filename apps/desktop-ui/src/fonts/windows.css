@@ -6,4 +6,4 @@
   font-weight: 45 920;
   font-display: block;
 }
-:root { font-family: "Pretendard Variable", "Segoe UI Variable Text", "Malgun Gothic", sans-serif; }
+:root:root { --ui-font: "Pretendard Variable", "Segoe UI Variable Text", "Malgun Gothic", sans-serif; font-family: var(--ui-font); }

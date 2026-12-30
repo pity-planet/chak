@@ -84,6 +84,7 @@ pub fn stop() {
         let _ = g.wait();
     }
     give_back();
+    crate::attachment::changed();
 }
 /// The helper that never becomes an app: gives the taskbar back when the app is gone.
 pub fn guard() -> bool {
@@ -233,7 +234,7 @@ fn reserve(h: HWND) {
     }
 }
 /// Where a taskbar is, and its screen.
-fn places(h: HWND) -> Option<(RECT, MONITORINFO)> {
+pub(crate) fn places(h: HWND) -> Option<(RECT, MONITORINFO)> {
     let mut bar = RECT::default();
     let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     // SAFETY: live outputs of the sizes given; the handle is only asked about.
@@ -242,7 +243,7 @@ fn places(h: HWND) -> Option<(RECT, MONITORINFO)> {
         GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool().then_some((bar, m))
     }
 }
-fn bars() -> Vec<HWND> {
+pub(crate) fn bars() -> Vec<HWND> {
     let mut all = Vec::new();
     // SAFETY: static names; every handle is only passed on.
     unsafe {
@@ -393,6 +394,7 @@ fn step(s: &mut Seen, names: &mut Names, want: Want) {
     publish(m.rcMonitor, visible(m.rcMonitor, bar, at, if !want.hides || s.turn.shown { 255 } else { 0 }));
     if thin && !is_shaped(s.h, whole, at) {
         shape(s.h, Some((whole, at)));
+        crate::attachment::changed();
         s.sought = 0;
     }
     let free = freed(m.rcWork, if want.hides { m.rcMonitor } else { beside(m.rcMonitor, bar, at) }, at);
@@ -467,6 +469,7 @@ fn fade(s: &mut Seen, still: bool, bar: RECT, screen: RECT, at: Side) {
         }
     }
     to(if show { 255 } else { 0 });
+    crate::attachment::changed();
     s.sought = 0;
 }
 /// Keeps the clock over that of the taskbar while it can be seen.
