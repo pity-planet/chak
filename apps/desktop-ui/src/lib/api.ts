@@ -201,7 +201,7 @@ export interface AiStatus {
 }
 export interface AiReady { ticket: number; text: string; instruction: string; masked: Record<string, number>; characters: number; to: string; outside: boolean; mostDollars: number | null }
 interface Kept { id: string; updatedAt: string }
-export interface NoteItem extends Kept { text: string; project?: string }
+export interface NoteItem extends Kept { text: string; project?: string; pinned?: boolean; createdAt?: string; deletedAt?: string }
 /** `due` is the day it has to be done by. */
 export interface CheckItem extends Kept { title: string; done: boolean; project?: string; due?: string }
 /** `week` runs from Monday; null marks a day the habit rests. */
@@ -600,11 +600,13 @@ interface Commands {
   "window.recall_slot": [{ slot: number }, PlaceReport];
   "window.fold_slot": [{ slot: number }, null];
   "window.release_slot": [{ slot: number }, null];
-  "items.list": [{ kind: ItemKind; today: string; query: string | null }, ItemOf[ItemKind][]];
+  "items.list": [{ kind: ItemKind; today: string; query: string | null; deleted?: boolean }, ItemOf[ItemKind][]];
   "items.put": [{ kind: ItemKind; id: string | null; body: Record<string, unknown> }, string];
   "items.delete": [{ id: string }, null];
   "items.restore": [{ id: string }, null];
+  "items.erase": [{ id: string; onlyEmpty?: boolean; onlyDeleted?: boolean }, { removed: boolean }];
   "items.order": [{ kind: ItemKind; ids: string[] }, null];
+  "notes.clear_deleted": [Record<string, never>, { removed: number }];
   "notes.export": [Record<string, never>, { saved: boolean; count?: number }];
   "calc.run": [{ text: string }, { value: string; unit: string | null; from: string | null }];
   "focus.today": [{ today: string; tomorrow: string; until?: string }, TodayState];

@@ -852,3 +852,24 @@ Windows 설치 파일은 `./scripts/release-win.ps1 -Parts DIR -Target BUILD_DIR
 - 0.6.3 Windows 자동 검사. cargo fmt --all 및 형식 재검사, check, clippy --workspace --exclude ol-platform-macos --all-targets -- -D warnings 통과. 오프라인 작업 공간 시험 549개 통과, 실패 0, 기존 무시 21개. 자격 증명 쓰기와 실제 네트워크 열람 시험 2개 제외. 공유·원격 시험은 루프백으로 제한. 두 예제의 같은 출력명 measure 경고가 있다.
 - UI build, build:remote, test 37파일 271개, check 335파일 오류·경고 0. Node 경로 검사 오류로 해당 명령에만 preserve-symlinks 및 preserve-symlinks-main 사용. 실행 교체·배포·실측은 하지 않았다.
 - 실기 순서. 설정 창 전면과 기존 연결 → 양쪽 연결 끊기와 재열기·카메라 → 페어링 전·거절·재시작 → 보이는 화면과 숨긴 화면의 약한 신호 및 지연 → 입력 복귀 → 첫 안내·검색 → 세 사용량 카드.
+
+## 2026-12-30 · 80번 메모 목록 (코드 고침, 빌드·시험·실기 확인 전)
+
+### 저장 구조 확인 결과
+- 메모는 이미 SQLite `items` 테이블(`kind = 'note'`)에 여러 개 저장된다. `id`(생성 시 `note-<UUID>`로 부여되어 바뀌지 않음), `created_at`, `updated_at`, `deleted_at` 열이 기존 마이그레이션 4번에 있다.
+- Dock 타일의 `localStorage`(`tile.memo`, `tile.memo.text`)는 마지막으로 연 메모 번호와 첫 줄 미리보기 캐시일 뿐이며 원본은 DB다. DB 스키마는 바꾸지 않았고, 기존 `{ "text", "project"? }` 자료도 그대로 읽힌다.
+
+### 한 것
+- `crates/storage/src/lib.rs`: `NoteRow`, `notes(deleted)`(RFC 3339 시각 기준 최신순 정렬), `note_body`, `purge_expired_notes(30)` / `purge_notes_before`, `remove_note_permanently(id, only_deleted)`, `clear_deleted_notes` 추가 및 단위 시험 3개 추가(고친 시각 정렬·번호 유지, 30일 만료·영구 삭제·비우기, v4 기존 메모 보존).
+- `apps/desktop-host/src/focus.rs`: 메모 본문에 선택 항목 `pinned: bool` 추가(기존 자료는 기본 `false`). `items.list`에 선택 인자 `deleted: bool` 추가, 메모 목록 조회 시 30일 지난 삭제 메모를 자동 영구 삭제하고 고정 우선·고친 순서로 반환(`createdAt`, `updatedAt`, `deletedAt`, `pinned` 포함). `items.erase`(`onlyEmpty`/`onlyDeleted` 서버 검증)와 `notes.clear_deleted` 명령 등록 및 단위 시험 추가.
+- `apps/desktop-host/src/windows.json`, `apps/desktop-ui/src/lib/api.ts`, `apps/desktop-ui/src/lib/deeds.ts`: 두 새 명령과 `NoteItem` 메타데이터·활동 기록 문구 추가.
+- `apps/desktop-ui/src/today/noteModel.ts`, `noteModel.test.ts`: 제목·둘째 줄 앞부분 추출, 날짜 표시, 30일 삭제 표시, 고정·고친 순서 정렬, 빈 메모 판별, `Ctrl+N`/`⌘N` 판별 순수 함수 및 단위 시험 추가.
+- `apps/desktop-ui/src/today/NoteList.svelte`: 공통 목록 보기 추가(고정됨/메모 구분, 첫 줄 제목·둘째 줄 앞부분과 작은 날짜, 찾기, 왼쪽으로 밀어 삭제·복구, 우클릭 floating 메뉴, ‘최근 삭제’ 30일 보관·복구·영구 삭제·2단계 모두 삭제).
+- `apps/desktop-ui/src/today/Notes.svelte`, `apps/desktop-ui/src/Tile.svelte`: 왼쪽 위 목록 단추, `Ctrl+N`/`⌘N` 새 메모, 고정 단추, 삭제 단추, 삭제된 메모 읽기 전용 미리보기, 직렬화된 자동 저장, 떠날 때 빈 메모 자동 영구 삭제, Dock 미리보기 캐시 동기화 반영.
+- `apps/desktop-ui/src/Palette.svelte`: 검색 창에서 메모 제목·내용·초성으로 찾아 최대 6개 표시하고 누르면 ‘오늘’의 해당 메모를 바로 연다.
+- `docs/windows/MAC.md`, `docs/windows/ISSUES.md`: 공통 화면 변경 안내와 80번 항목 추가.
+
+### 확인하지 못한 것
+- 이 작업 환경에서는 터미널 명령을 실행하지 않았다. 따라서 Rust 빌드·`cargo test`·`cargo clippy`·`cargo fmt`, 화면 `npm test`·`npm run check`·`npm run build` 및 실제 앱 실행·클릭·키보드·스와이프 동작은 아직 확인하지 않았다.
+- 다른 쪽에서 돌릴 검사: `cargo test -p ol-storage -p operating-layer`, `cargo clippy --workspace --exclude ol-platform-macos --all-targets -- -D warnings`, `apps/desktop-ui`의 `npm test`, `npm run check`, `npm run build`.
+- 클라우드 연동 방식(2027년 1월 결정 예정)은 정하지 않았으며, 연동에 쓰기 쉽도록 바뀌지 않는 `id`와 `createdAt`·`updatedAt`·`deletedAt`을 유지·반환하는 범위까지만 구현했다.

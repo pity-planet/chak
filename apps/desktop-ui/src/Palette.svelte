@@ -12,8 +12,10 @@
   import Pix, { type Pic } from "./look/Pix.svelte";
   import Ring, { type Slice } from "./look/Ring.svelte";
   import { bytes } from "./shelf/tiles";
+  import { today } from "./today/dates";
+  import { formatNoteDate, notePreview, noteTitle } from "./today/noteModel";
 
-  const PICS: Record<string, Pic> = { 창: "windows", 시스템: "settings", 타이머: "timer", "선택한 항목": "checks", 바로가기: "out", "복사 기록": "recall" };
+  const PICS: Record<string, Pic> = { 창: "windows", 시스템: "settings", 타이머: "timer", "선택한 항목": "checks", 바로가기: "out", "복사 기록": "recall", 메모: "notes" };
 
   type Hit = { turn: number; at: number };
   let giving = $state<Hit | undefined>();
@@ -48,6 +50,7 @@
   let canFloat = $state(false);
   let fileModule = $state(false);
   let mediaModule = $state(false);
+  let focusModule = $state(false);
   /** How it opens: a list, favourites and recent apps as orbs, or every app. Typing always goes to the list. */
   type Look = "list" | "ring" | "grid" | "files" | "phone";
   /** The iPhone beside this computer. Windows only; the Mac has all of this in the system. */
@@ -95,6 +98,7 @@
     windowModule = modules.some((m) => m.id === "window" && m.enabled);
     fileModule = modules.some((m) => m.id === "file" && m.enabled);
     mediaModule = modules.some((m) => m.id === "media" && m.enabled);
+    focusModule = modules.some((m) => m.id === "focus" && m.enabled);
     [selection, recent, links] = await Promise.all([
       quiet(call("selection.context", {}), { kind: "nothing" } as SelectionContext),
       quiet(call("apps.recent", {}), []),
@@ -143,6 +147,34 @@
     const wait = setTimeout(() => void call("recall.search", { query: q, kind: null, days: null, limit: 6 }).then((l) => {
       if (mine === recalled) memories = l.map((m): Item => ({ id: `mem-${m.id}`, group: "복사 기록", label: m.text, detail: m.kind === "text" ? "복사" : m.kind === "link" ? "링크 열기" : "폴더에서 보기", ...(m.source ? { appId: m.source } : {}), run: async () => { await call("recall.use", { id: m.id, open: m.kind !== "text" }); } }));
     }, () => { if (mine === recalled) memories = []; }), 120);
+    return () => clearTimeout(wait);
+  });
+  /** Notes searched by title and body on the host. */
+  let noteHits = $state<Item[]>([]);
+  let noteAsked = 0;
+  $effect(() => {
+    const q = query.trim();
+    const mine = ++noteAsked;
+    if (!focusModule || !q || look === "phone") { noteHits = []; return; }
+    const wait = setTimeout(() => void call("items.list", { kind: "note", today: today(), query: q }).then((list) => {
+      if (mine !== noteAsked) return;
+      noteHits = (list as import("./lib/api").NoteItem[]).slice(0, 6).map((n): Item => {
+        const detail = [notePreview(n.text), formatNoteDate(n.updatedAt)].filter(Boolean).join(" · ");
+        return {
+          id: `note-${n.id}`,
+          group: "메모",
+          label: noteTitle(n.text),
+          ...(detail ? { detail } : {}),
+          pic: "notes",
+          run: async () => {
+            localStorage.setItem("today.open", "notes");
+            localStorage.setItem("notes.open", n.id);
+            await call("slide.toggle", { page: "today" });
+            return "";
+          },
+        };
+      });
+    }, () => { if (mine === noteAsked) noteHits = []; }), 80);
     return () => clearTimeout(wait);
   });
   /** Files by their name, from the host as well. `again` counts up when its list has been brought up to date. */
@@ -265,7 +297,7 @@
       .sort((a, b) => a.s - b.s || a.i - b.i)
       .slice(0, 60)
       .map((x) => x.item)
-      .concat(look === "phone" ? [] : files, look === "phone" ? [] : memories);
+      .concat(look === "phone" ? [] : files, look === "phone" ? [] : noteHits, look === "phone" ? [] : memories);
   });
   const launch = (a: AppInfo): Item => ({
     id: `app-${a.id}`, group: "", label: a.name, appId: a.id, ...(a.running ? { detail: "실행 중" } : {}),
