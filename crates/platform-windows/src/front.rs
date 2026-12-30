@@ -18,6 +18,7 @@ thread_local! {
 
 extern "system" fn came(_: HWINEVENTHOOK, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
     crate::windows::came(h);
+    crate::veil::foreground_changed();
     let mut pid = 0;
     // SAFETY: a window handle from the system and a live output.
     unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };

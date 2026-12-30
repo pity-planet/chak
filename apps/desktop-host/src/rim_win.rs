@@ -113,6 +113,7 @@ struct Talk {
     covered: u64,
     now: Value,
 }
+static WATCH: Mutex<Option<ol_platform_windows::veil::Companion>> = Mutex::new(None);
 static TURN: AtomicU64 = AtomicU64::new(0);
 static UP: Mutex<Option<Up>> = Mutex::new(None);
 static TALK: Mutex<Talk> = Mutex::new(Talk { ready: false, covered: 0, now: Value::Null });
@@ -176,6 +177,7 @@ pub fn come(app: &AppHandle, card: Rect, edge: Edge, k: f64, how: How, reduce: b
         return;
     }
     let _ = overlay::show(h);
+    *held(&WATCH) = ol_platform_windows::veil::accompany(h, || {});
     let mut turn = tell(app, &up, "come", reduce);
     if !reduce {
         let _ =
@@ -198,6 +200,7 @@ pub fn come(app: &AppHandle, card: Rect, edge: Edge, k: f64, how: How, reduce: b
 }
 /// Closes the form over the window, takes that away behind it, and goes back into the edge.
 pub fn go(app: &AppHandle, reduce: bool, leave: impl FnOnce()) {
+    held(&WATCH).take();
     let up = held(&UP).take();
     let (Some(up), Some(h)) = (up, handle(app)) else { return leave() };
     overlay::whole(h);

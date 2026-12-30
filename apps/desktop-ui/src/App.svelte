@@ -95,7 +95,7 @@
   });
 
   /** Runs a user action and shows the host's own reason when it is refused. */
-  let autoShot = $state(false);
+  let autoShot = $state(true);
   $effect(() => {
     if (!mac && page === "shot") void act(async () => { autoShot = await call("shot.auto", {}); });
   });

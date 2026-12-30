@@ -82,6 +82,7 @@ pub fn stop() {
         let _ = g.kill();
         let _ = g.wait();
     }
+    BARS_UP.lock().unwrap_or_else(PoisonError::into_inner).clear();
     give_back();
 }
 /// The helper that never becomes an app: gives the taskbar back when the app is gone.
@@ -358,6 +359,117 @@ fn beside(screen: RECT, bar: RECT, at: Side) -> RECT {
         Side::Bottom => RECT { bottom: bar.top, ..screen },
     }
 }
+/// The taskbar owns the edge delay and the time spent over Explorer menus.
+/// Other edge windows on this monitor follow its actual transition.
+static BARS_UP: Mutex<Vec<(i32, i32, bool)>> = Mutex::new(Vec::new());
+static EDGES: Mutex<Vec<std::thread::Thread>> = Mutex::new(Vec::new());
+
+pub(crate) fn foreground_changed() {
+    for thread in EDGES.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+        thread.unpark();
+    }
+}
+
+pub struct Companion {
+    stop: Arc<AtomicBool>,
+    pinned: Arc<AtomicBool>,
+    worker: JoinHandle<()>,
+}
+impl Companion {
+    pub fn pin(&self, on: bool) {
+        self.pinned.store(on, Ordering::Release);
+        self.worker.thread().unpark();
+    }
+}
+impl Drop for Companion {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.worker.thread().unpark();
+        EDGES.lock().unwrap_or_else(PoisonError::into_inner).retain(|t| t.id() != self.worker.thread().id());
+    }
+}
+
+fn companion_visible(full: bool, cursor: bool, pinned: bool, bar: bool) -> bool {
+    cursor && (!full || pinned || bar)
+}
+
+/// Foreground events wake this window. Pointer checks may change visibility,
+/// but never reassert topmost while the same window stays visible.
+pub fn accompany(hwnd: isize, fold: impl Fn() + Send + 'static) -> Option<Companion> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let pinned = Arc::new(AtomicBool::new(false));
+    let (end, pin) = (stop.clone(), pinned.clone());
+    let worker = std::thread::Builder::new().name("edge-window".into()).spawn(move || {
+        let h = HWND(hwnd as _);
+        let mut previous = HWND::default();
+        let mut shown = true;
+        let mut folded = false;
+        let mut since = None;
+        let mut taskbars = Vec::new();
+        let mut check = Instant::now();
+        while !end.load(Ordering::Acquire) {
+            let Some((_, m)) = places(h) else { break };
+            let screen = m.rcMonitor;
+            let mut pointer = POINT::default();
+            let mut cursor = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
+            let mut bounds = RECT::default();
+            // SAFETY: only system queries with initialized output buffers.
+            let (front, visible, full, under) = unsafe {
+                let front = GetForegroundWindow();
+                let visible = GetCursorPos(&mut pointer).is_ok() && GetCursorInfo(&mut cursor).is_ok()
+                    && cursor.flags == CURSOR_SHOWING;
+                let full = front != h && GetWindowRect(front, &mut bounds).is_ok()
+                    && covers(screen, bounds, IsZoomed(front).as_bool());
+                (front, visible, full, GetAncestor(WindowFromPoint(pointer), GA_ROOT))
+            };
+            let mut bar = false;
+            if full && visible && inside(pointer, screen) {
+                let shared = BARS_UP.lock().unwrap_or_else(PoisonError::into_inner).iter()
+                    .find(|(x, y, _)| (*x, *y) == (screen.left, screen.top)).map(|t| t.2);
+                if let Some(up) = shared {
+                    bar = up;
+                } else {
+                    // Explorer controls the bottom bar itself, including when veil is off.
+                    if Instant::now() >= check {
+                        taskbars = bars();
+                        check = Instant::now() + Duration::from_secs(2);
+                    }
+                    let at = taskbars.iter().find_map(|&b| {
+                        let (rect, info) = places(b)?;
+                        (info.rcMonitor == screen).then(|| side(rect, screen))
+                    }).unwrap_or(Side::Bottom);
+                    let edge = at_edge(pointer, screen, at);
+                    let elapsed = if edge { since.get_or_insert_with(Instant::now).elapsed() }
+                        else { since = None; Duration::ZERO };
+                    bar = reveal(Turn::default(), edge, taskbars.contains(&under), visible, full, elapsed).shown;
+                }
+            } else {
+                since = None;
+            }
+            let fixed = pin.load(Ordering::Acquire);
+            let up = companion_visible(full, visible, fixed, bar);
+            if end.load(Ordering::Acquire) {
+                break;
+            }
+            let fold_now = full && fixed && !bar;
+            if fold_now && !folded {
+                fold();
+            }
+            folded = fold_now;
+            if up && (!shown || front != previous) {
+                let _ = crate::overlay::show(hwnd);
+            } else if !up && shown {
+                crate::overlay::hide(hwnd);
+            }
+            previous = front;
+            shown = up;
+            std::thread::park_timeout(if full || !visible { LOOK } else { 4 * LOOK });
+        }
+    }).ok()?;
+    EDGES.lock().unwrap_or_else(PoisonError::into_inner).push(worker.thread().clone());
+    Some(Companion { stop, pinned, worker })
+}
+
 fn covers(screen: RECT, window: RECT, maximized: bool) -> bool {
     !maximized
         && window.left <= screen.left
@@ -411,6 +523,14 @@ fn hide(s: &mut Seen, names: &mut Names, still: bool, (bar, screen, at): (RECT, 
         || s.turn.shown && (inside(p, bar) || names.is_part(under, s.h)));
     let was = s.turn;
     s.turn = reveal(was, edge, held, visible, full, elapsed);
+    {
+        let mut state = BARS_UP.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(row) = state.iter_mut().find(|r| (r.0, r.1) == (screen.left, screen.top)) {
+            row.2 = s.turn.shown;
+        } else {
+            state.push((screen.left, screen.top, s.turn.shown));
+        }
+    }
     if s.turn.shown && (!was.shown || inside(p, bar) && under != s.h && full) {
         // SAFETY: raise Explorer's bar without moving it or taking focus.
         unsafe {
@@ -581,6 +701,14 @@ mod tests {
         // Seen all the time, it takes only as much room as it is wide.
         let bar = part(r(0, 0, 96, 1800), Side::Left, true);
         assert_eq!(freed(r(96, 0, 2880, 1800), beside(SCREEN, bar, Side::Left), Side::Left), r(72, 0, 2880, 1800));
+    }
+    #[test]
+    fn companions_only_cover_a_movie_when_invited() {
+        assert!(companion_visible(false, true, false, false));
+        assert!(!companion_visible(true, true, false, false));
+        assert!(companion_visible(true, true, false, true));
+        assert!(companion_visible(true, true, true, false));
+        assert!(!companion_visible(true, false, true, true));
     }
     #[test]
     fn the_edge() {

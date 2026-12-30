@@ -4,7 +4,7 @@
 
 #[cfg(windows)]
 #[path = "shot_win.rs"]
-mod native;
+pub(crate) mod native;
 use crate::app::App;
 use crate::commands::{read, write, UI_AND_HOTKEY};
 use crate::slide;
@@ -104,7 +104,7 @@ struct Shot {
     room: Arc<Room>,
     file: PathBuf,
     drawn: bool,
-    automatic: Option<Result<(), String>>,
+    automatic: Option<Result<PathBuf, String>>,
     /// Saved, taken by an app or thrown away on purpose.
     done: Arc<AtomicBool>,
     /// In pixels, and how many of them make a point.
@@ -151,7 +151,13 @@ impl Shots {
         h.last += 1;
         // Everything that was on the one before is on this one too.
         old.done.store(true, Ordering::Relaxed);
-        let new = Shot { id: h.last, room, file, size, drawn: true, automatic: None, done: Arc::default(), ..old };
+        let new = Shot { id: h.last, room, file, size, drawn: true, done: Arc::default(), ..old };
+        #[cfg(windows)]
+        if let Some(Ok(path)) = &new.automatic {
+            check_original(&old.file, path)?;
+            replace_png(&new.file, path)?;
+            new.done.store(true, Ordering::Relaxed);
+        }
         *place = new.clone();
         // A newer picture that is out keeps its card.
         let out = cfg!(target_os = "macos") && h.card.as_ref().is_none_or(|c| c.id == id);
@@ -321,7 +327,7 @@ fn let_go(app: &AppHandle, s: impl IntoIterator<Item = Shot>) {
             h.card.iter().chain(&h.page).any(|o| o.id == s.id)
         };
         if !held && !s.done.load(Ordering::Relaxed) {
-            if let Err(e) = save(app, &s) {
+            if let Err(e) = save_path(app, &s) {
                 crate::alarm::trouble(app, "스크린샷", &e.message);
             }
         }
@@ -395,7 +401,7 @@ fn canvas(s: &Shot) {
     let (w, h) = (f64::from(s.size.0) / s.scale, f64::from(s.size.1) / s.scale);
     let most = ((s.screen.w - 160.0).min(1040.0), (s.screen.h - 210.0).min(640.0));
     let k = (most.0 / w).min(most.1 / h).min(1.0);
-    slide::set_canvas(((w * k + 28.0).max(640.0), (h * k + 92.0).max(380.0)));
+    slide::set_canvas(((w * k + 28.0).max(640.0), (h * k + 136.0).max(380.0)));
 }
 
 fn copy(s: &Shot) -> AppResult<()> {
@@ -411,14 +417,62 @@ fn text(s: &Shot) -> AppResult<String> {
     }
     Ok(text.to_owned())
 }
-/// A new file beside the system's own screenshots. Nothing there is ever replaced.
-fn save(_app: &AppHandle, s: &Shot) -> AppResult<String> {
+/// A missing selection still has a parent the user can inspect.
+pub(crate) fn reveal_item(app: &App, path: &Path) -> AppResult<serde_json::Value> {
+    if path.exists() {
+        app.platform.reveal(path)?;
+        return Ok(json!({}));
+    }
+    app.platform.open_path(path.parent().ok_or_else(gone)?)?;
+    Err(AppError::invalid("파일을 찾지 못했습니다"))
+}
+
+#[cfg(target_os = "macos")]
+fn save(app: &AppHandle, s: &Shot) -> AppResult<String> {
+    let path = save_path(app, s)?;
+    Ok(path.file_name().unwrap_or_default().to_string_lossy().into_owned())
+}
+
+#[cfg(windows)]
+fn check_original(original: &Path, path: &Path) -> AppResult<()> {
+    let bytes = std::fs::read(original).map_err(|_| gone())?;
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
+        && std::fs::read(path).is_ok_and(|saved| saved == bytes)
+    {
+        return Ok(());
+    }
+    Err(AppError::invalid("저장한 파일이 이동되었거나 변경되었습니다."))
+}
+
+#[cfg(windows)]
+fn replace_png(from: &Path, path: &Path) -> AppResult<()> {
+    let fail = |e: std::io::Error| AppError::internal(format!("편집한 스크린샷을 저장하지 못했습니다. ({e})"));
+    let bytes = std::fs::read(from).map_err(fail)?;
+    image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+        .map_err(|_| AppError::invalid("편집한 PNG를 읽지 못했습니다."))?;
+    let mut temp = tempfile::NamedTempFile::new_in(path.parent().ok_or_else(gone)?).map_err(fail)?;
+    std::io::Write::write_all(&mut temp, &bytes).map_err(fail)?;
+    temp.as_file().sync_all().map_err(fail)?;
+    if std::fs::read(temp.path()).map_err(fail)? != bytes {
+        return Err(AppError::internal("편집한 스크린샷이 모두 기록되지 않았습니다."));
+    }
+    temp.persist(path).map_err(|e| fail(e.error))?;
+    Ok(())
+}
+
+fn save_path(_app: &AppHandle, s: &Shot) -> AppResult<PathBuf> {
+    if let Some(Ok(path)) = &s.automatic {
+        return Ok(path.clone());
+    }
     #[cfg(windows)]
     let to = shot::folder(_app)?;
     #[cfg(target_os = "macos")]
     let to = shot::folder().ok_or_else(|| AppError::internal("저장할 폴더를 찾지 못했습니다."))?;
-    save_to(s, &to)
+    let path = put(&s.file, &to)?;
+    s.done.store(true, Ordering::Relaxed);
+    Ok(path)
 }
+#[cfg(test)]
 fn save_to(s: &Shot, to: &Path) -> AppResult<String> {
     let saved = put(&s.file, to)?;
     s.done.store(true, Ordering::Relaxed);
@@ -514,7 +568,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             if let Some(enabled) = parse_args::<Auto>(args)?.enabled {
                 app.store().set_setting("shot_auto", if enabled { "1" } else { "0" })?;
             }
-            let enabled = app.store().setting("shot_auto")?.as_deref() == Some("1");
+            let enabled = native::automatic(app.store().setting("shot_auto")?.as_deref());
             Ok(json!(enabled))
         });
         let h = handle.clone();
@@ -546,7 +600,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         let s = shots(&h).find(parse_args::<Which>(args)?.id)?;
         let png = std::fs::read(&s.file).map_err(|_| gone())?;
         let url = format!("data:image/png;base64,{}", BASE64.encode(png));
-        Ok(json!({ "id": s.id, "url": url, "saved": matches!(s.automatic, Some(Ok(()))), "failure": s.automatic.and_then(Result::err), "width": s.size.0, "height": s.size.1, "scale": s.scale }))
+        Ok(json!({ "id": s.id, "url": url, "saved": matches!(s.automatic, Some(Ok(_))), "failure": s.automatic.and_then(Result::err), "width": s.size.0, "height": s.size.1, "scale": s.scale }))
     });
     let h = handle.clone();
     // Not kept for a second time, unlike other changes: a picture is large, and it is nobody's business afterwards. What
@@ -583,8 +637,43 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         copy(&shots(&h).find(target(args)?)?)?;
         Ok(json!({}))
     });
-    let h = handle.clone();
-    r.register(on(write("shot.save")), move |_, args| Ok(json!({ "name": save(&h,&shots(&h).find(target(args)?)?)? })));
+    #[cfg(windows)]
+    for command in ["shot.save", "shot.reveal", "shot.delete"] {
+        let h = handle.clone();
+        r.register(on(write(command)), move |_, args| {
+            let id = parse_args::<Required>(args)?.id;
+            let shots = shots(&h);
+            let mut held = shots.held();
+            let s = held.page.iter_mut().find(|s| s.id == id).ok_or_else(gone)?;
+            if command == "shot.save" {
+                let path = save_path(&h, s)?;
+                if !path.is_file() {
+                    s.automatic = Some(Err("파일을 찾지 못했습니다".into()));
+                    return Err(AppError::invalid("파일을 찾지 못했습니다"));
+                }
+                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                s.automatic = Some(Ok(path));
+                return Ok(json!({ "name": name }));
+            }
+            let path = s.automatic.as_ref().and_then(|a| a.as_ref().ok()).ok_or_else(gone)?;
+            let app = h.state::<Arc<App>>();
+            if command == "shot.reveal" {
+                let path = path.clone();
+                drop(held);
+                return reveal_item(&app, &path);
+            }
+            check_original(&s.file, path)?;
+            app.platform.trash(path)?;
+            s.done.store(true, Ordering::Relaxed);
+            held.page.retain(|p| p.id != id);
+            Ok(json!({}))
+        });
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let h = handle.clone();
+        r.register(on(write("shot.save")), move |_, args| Ok(json!({ "name": save(&h,&shots(&h).find(target(args)?)?)? })));
+    }
     let h = handle.clone();
     r.register(on(write("shot.text")), move |_, args| Ok(json!({ "text": text(&shots(&h).find(target(args)?)?)? })));
     // The page is done with a picture. Its card stays.
@@ -673,6 +762,35 @@ mod tests {
         assert!(!old.exists() && new.exists());
         shots.held().card = None;
         assert!(!new.exists());
+    }
+    #[cfg(windows)]
+    #[test]
+    fn capture_and_edit_keep_one_readable_file() {
+        assert!(native::automatic(None));
+        assert!(native::automatic(Some("1")));
+        assert!(!native::automatic(Some("0")));
+        let shots = Shots::default();
+        let to = tempfile::tempdir().unwrap();
+        let mut original = picture(1);
+        let encode = |n| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::new_rgba8(n, n).write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+            bytes.into_inner()
+        };
+        std::fs::write(&original.file, encode(2)).unwrap();
+        let path = put(&original.file, to.path()).unwrap();
+        assert_eq!(image::open(&path).unwrap().width(), 2);
+        original.automatic = Some(Ok(path.clone()));
+        shots.held().last = 1;
+        shots.held().page.push(original);
+        shots.apply(1, &encode(3)).unwrap();
+        assert_eq!(image::open(&path).unwrap().width(), 3);
+        assert_eq!(std::fs::read_dir(to.path()).unwrap().count(), 1);
+        assert!(shots.apply(2, &encode(4)[..32]).is_err());
+        assert_eq!(image::open(&path).unwrap().width(), 3);
+        std::fs::write(&path, encode(5)).unwrap();
+        assert!(shots.apply(2, &encode(6)).is_err());
+        assert_eq!(image::open(path).unwrap().width(), 5);
     }
     #[test]
     fn save_selected_and_drawn_png_by_current_id() {

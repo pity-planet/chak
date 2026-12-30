@@ -70,16 +70,16 @@
       boxes.push([x(0, deep), b.from - m, deep, b.to - b.from + 2 * m], [x(0, DEPTH + 4), b.to, DEPTH + 4, gear + 26 - b.to]);
       if (b.reach > 0) { const long = b.depth + b.reach + m; boxes.push([x(0, long), b.at - b.thick / 2 - m, long, b.thick + 2 * m]); }
     }
-    void call("meter.covers", { boxes }).catch(() => {});
+    void call("meter.covers", { boxes, ...(/Windows/.test(navigator.userAgent) ? { pinned } : {}) }).catch(() => {});
   }
   function go(to: typeof open, i: number | null = null, pin = false) {
-    const was = open, had = at;
+    const was = open, had = at, fixed = pinned;
     [open, at, pinned] = [to, i, pin];
     if (to !== "sheet") detail = false;
     const b = to === "dot" ? dotBody(dot) : to === "sheet" ? sheetBody() : ringsBody(rings.length, i, now.at, dot);
     bend(b, to === "sheet" ? WIDE : to === "dot" || (was === "rings" && i === null) ? CALM : LIVELY);
     shine(b);
-    if (was !== to || had !== i) cover(b);
+    if (was !== to || had !== i || fixed !== pin) cover(b);
   }
   const ask = () => { asked = performance.now(); tell({ what: "opened" }); };
   const tell = (e: MeterTell) => void call("meter.tell", e).catch(() => {});
@@ -92,7 +92,7 @@
     }
     const away = left ? e.clientX : SIZE[0] - e.clientX, along = e.clientY;
     if (open === "dot") {
-      if (away < 12 && !calm && covers(dotBody(dot), along, away, 14)) { go("rings"); ask(); }
+      if (away < 12 && !calm && covers(dotBody(dot), along, away, 14)) { go("rings", null, pinned); ask(); }
       return;
     }
     if (performance.now() - asked > OLD) ask();
@@ -144,7 +144,7 @@
   onMount(() => {
     const paint = follow(["motion", "contrast", "palette", "theme"]);
     const load = () => void call("meter.now", {}).then(take, () => {});
-    const end = subscribe(({ type, payload }) => { if (type === "spend.login") feedback = "터미널에서 로그인하면 이어서 보여 줍니다"; else if (type === "meter.changed") take(payload as MeterView); }, load);
+    const end = subscribe(({ type, payload }) => { if (type === "spend.login") feedback = "터미널에서 로그인하면 이어서 보여 줍니다"; else if (type === "meter.fold" && pinned) go("dot", null, true); else if (type === "meter.changed") take(payload as MeterView); }, load);
     void end.then(load);
     return () => { paint(); cancelAnimationFrame(frame); clearTimeout(leave); void end.then((f) => f()); };
   });

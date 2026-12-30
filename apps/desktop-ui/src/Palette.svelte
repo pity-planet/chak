@@ -48,6 +48,7 @@
   let links = $state<Link[]>([]);
   let windowModule = $state(false);
   let canFloat = $state(false);
+  let shotModule = $state(false);
   let fileModule = $state(false);
   let mediaModule = $state(false);
   let focusModule = $state(false);
@@ -96,6 +97,7 @@
     const quiet = <T,>(p: Promise<T>, fallback: T) => p.catch(() => fallback);
     const modules = await quiet(call("modules.list", {}), []);
     windowModule = modules.some((m) => m.id === "window" && m.enabled);
+    shotModule = navigator.userAgent.includes("Windows") && modules.some(m => m.id === "shot" && m.enabled);
     fileModule = modules.some((m) => m.id === "file" && m.enabled);
     mediaModule = modules.some((m) => m.id === "media" && m.enabled);
     focusModule = modules.some((m) => m.id === "focus" && m.enabled);
@@ -269,6 +271,15 @@
       { id: "storage", group: "시스템", label: "저장 공간 보기", run: async () => { await call("surface.show", { page: "storage" }); } },
       { id: "pause", group: "시스템", label: "모든 기능 일시 정지", run: async () => { await call("app.pause", { paused: true }); return ""; } },
     );
+    if (shotModule) {
+      for (const mode of ["area", "screen"] as const) {
+        out.push({
+          id: "shot-" + mode, group: "시스템", label: mode === "area" ? "영역 스크린샷" : "전체 화면 스크린샷",
+          detail: "화면 캡처", pic: "crop",
+          run: async () => { await call("shot.start", { mode }); return ""; },
+        });
+      }
+    }
     out.push(...links.map((l): Item => ({ id: l.id, group: "바로가기", label: l.label, detail: l.path ? "파일" : new URL(l.url).host, run: async () => { await call("links.open", { id: l.id }); } })));
     if (query) out.push(...apps.map((a) => app(a, "앱")));
     return out;
