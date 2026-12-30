@@ -183,10 +183,10 @@ pub(crate) fn find(wanted: Option<&str>) -> windows::core::Result<Option<(Device
 }
 /// For the person to choose from. Takes a moment.
 /// Never use the phone fallback for a tablet. A Bluetooth name is not proof of type.
-pub fn tablet()->Option<Device>{
- let mut tablets=all().ok()?.into_iter().map(|(d,_)|d).filter(|d|d.model.starts_with("iPad"));
- let only=tablets.next()?;
- tablets.next().is_none().then_some(only)
+pub fn tablet() -> Option<Device> {
+    let mut tablets = all().ok()?.into_iter().map(|(d, _)| d).filter(|d| d.model.starts_with("iPad"));
+    let only = tablets.next()?;
+    tablets.next().is_none().then_some(only)
 }
 pub fn devices() -> Vec<Device> {
     std::thread::spawn(|| {

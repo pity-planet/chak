@@ -28,11 +28,75 @@ fn preferred(all: &[(String, bool)], current: Option<usize>) -> Option<usize> {
     let plays = |i: &usize| all[*i].1;
     spotify.filter(plays).or_else(|| current.filter(plays)).or(spotify).or(current)
 }
+use std::sync::atomic::{AtomicBool, Ordering};
+pub static BROWSER_MUSIC: AtomicBool = AtomicBool::new(false);
+
+fn music(app: &str, kind: Option<i32>, album: &str, browser: bool) -> bool {
+    let id = app.to_ascii_lowercase();
+    let has = |names: &[&str]| names.iter().any(|s| id.contains(s));
+    if has(&[
+        "spotify",
+        "applemusic",
+        "apple music",
+        "youtube music",
+        "youtubemusic",
+        "melon",
+        "geniemusic",
+        "genie.exe",
+        "bugs.exe",
+        "nhn.bugs",
+        "flo.exe",
+        "dreamus",
+        "vibe.exe",
+        "naver.vibe",
+        "foobar2000",
+    ]) {
+        return true;
+    }
+    let web = has(&["msedge", "microsoftedge", "chrome", "firefox", "whale", "brave", "opera"]);
+    if web && browser {
+        return true;
+    }
+    if web || has(&["vlc", "movies", "zunevideo", "netflix", "potplayer", "mpv.exe", "youtube", "disneyplus"]) {
+        return kind == Some(1) && !album.trim().is_empty();
+    }
+    kind != Some(2)
+}
+#[test]
+fn music_sources() {
+    for app in ["chrome.exe", "msedge", "firefox", "whale", "opera", "brave"] {
+        assert!(!music(app, Some(1), "", false));
+        assert!(!music(app, Some(2), "album", false));
+        assert!(music(app, Some(1), "album", false));
+        assert!(music(app, Some(2), "", true));
+    }
+    assert!(music("YouTube Music", None, "", false));
+    assert!(!music("VLC", None, "", true));
+    assert!(!music("unknown", Some(2), "", false));
+    assert!(music("unknown", Some(1), "", false));
+}
+fn eligible(s: &Session) -> bool {
+    let id = s.SourceAppUserModelId().map(|a| a.to_string_lossy()).unwrap_or_default();
+    let kind = s.GetPlaybackInfo().and_then(|i| i.PlaybackType()).and_then(|v| v.Value()).ok().map(|v| v.0);
+    let album = if kind == Some(1) {
+        s.TryGetMediaPropertiesAsync()
+            .and_then(|v| v.join())
+            .and_then(|p| p.AlbumTitle())
+            .map(|a| a.to_string_lossy())
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    music(&id, kind, &album, BROWSER_MUSIC.load(Ordering::Relaxed))
+}
 fn pick(m: &Manager) -> Result<Session> {
-    let all: Vec<Session> = m.GetSessions()?.into_iter().collect();
+    choose(m, false)
+}
+fn choose(m: &Manager, songs: bool) -> Result<Session> {
+    let all: Vec<Session> = m.GetSessions()?.into_iter().filter(|s| !songs || eligible(s)).collect();
     let app = |s: &Session| s.SourceAppUserModelId().map(|a| a.to_string_lossy()).unwrap_or_default();
     let plays = |s: &Session| s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|p| p == Status::Playing);
-    let held = m.GetCurrentSession().ok();
+    let held = m.GetCurrentSession().ok().filter(|s| !songs || eligible(s));
     let named: Vec<_> = all.iter().map(|s| (app(s), plays(s))).collect();
     let current = held.as_ref().and_then(|h| named.iter().position(|(a, _)| *a == app(h)));
     preferred(&named, current)
@@ -56,6 +120,7 @@ fn track(s: &Session) -> Result<Track> {
     let props = s.TryGetMediaPropertiesAsync()?.join()?;
     let time = s.GetTimelineProperties().ok();
     Ok(Track {
+        excluded_from_music: !eligible(s),
         state,
         title: props.Title()?.to_string_lossy(),
         artist: props.Artist()?.to_string_lossy(),
@@ -95,7 +160,7 @@ macro_rules! subscribe {
 }
 
 fn bind(m: &Manager, tx: &Sender<Event>) -> Result<Option<(Session, [Subscription; 3])>> {
-    let Ok(s) = pick(m) else { return Ok(None) };
+    let Ok(s) = choose(m, true).or_else(|_| pick(m)) else { return Ok(None) };
     let tokens = [
         subscribe!(s, PlaybackInfoChanged, RemovePlaybackInfoChanged, tx, Event::Update),
         subscribe!(s, MediaPropertiesChanged, RemoveMediaPropertiesChanged, tx, Event::Update),
@@ -164,7 +229,9 @@ impl Players for WinPlayers {
                         // Another one may count now that this one stopped.
                         Event::Update => {
                             let app = |s: &Session| s.SourceAppUserModelId().ok();
-                            if pick(&manager).ok().as_ref().map(app) != current.as_ref().map(|(s, _)| app(s)) {
+                            if choose(&manager, true).or_else(|_| pick(&manager)).ok().as_ref().map(app)
+                                != current.as_ref().map(|(s, _)| app(s))
+                            {
                                 current = bind(&manager, &tx).ok().flatten();
                             }
                         }
@@ -188,7 +255,7 @@ impl Players for WinPlayers {
         }
     }
     fn now(&self, id: PlayerId) -> AppResult<Track> {
-        run(|| track(&session(id)?))
+        run(|| track(&choose(&manager()?, true).or_else(|_| session(id))?))
     }
     fn control(&self, id: PlayerId, action: PlayerAction) -> AppResult<()> {
         run(|| {
@@ -227,7 +294,7 @@ impl Players for WinPlayers {
     }
     fn artwork(&self, id: PlayerId) -> AppResult<Option<Vec<u8>>> {
         run(|| {
-            let props = session(id)?.TryGetMediaPropertiesAsync()?.join()?;
+            let props = choose(&manager()?, true).or_else(|_| session(id))?.TryGetMediaPropertiesAsync()?.join()?;
             let Ok(reference) = props.Thumbnail() else { return Ok(None) };
             let stream = reference.OpenReadAsync()?.join()?;
             let size = stream.Size()?;

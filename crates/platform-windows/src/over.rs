@@ -84,6 +84,25 @@ mod native {
         let there = unsafe { IsWindow(Some(h)).as_bool() && IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() };
         there.then(|| frames(h)).flatten().map(|f| f.1)
     }
+    pub fn on_caption(id: &str, x: i32, y: i32) -> bool {
+        use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+        let Some(key) = crate::logic::Key::parse(id) else { return false };
+        let point = LPARAM(((y as u16 as isize) << 16) | x as u16 as isize);
+        let mut hit = 0;
+        // SAFETY: WM_NCHITTEST takes packed coordinates and the result stays live until the call returns.
+        unsafe {
+            SendMessageTimeoutW(
+                HWND(key.0 as _),
+                WM_NCHITTEST,
+                WPARAM(0),
+                point,
+                SMTO_ABORTIFHUNG,
+                40,
+                Some(&mut hit),
+            );
+        }
+        hit as u32 == HTCAPTION
+    }
     /// Above the others again, without the keyboard.
     pub fn raise(id: &str) {
         if let Ok((h, _)) = lookup(id) {

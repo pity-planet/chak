@@ -35,6 +35,22 @@ pub static CARRIES: AtomicBool = AtomicBool::new(false);
 /// The window it lies on.
 static ON: AtomicIsize = AtomicIsize::new(0);
 
+pub type FileDrop = Arc<dyn Fn(Vec<PathBuf>) + Send + Sync>;
+type Destination = (crate::push::Seam, String, FileDrop);
+static EDGES: Mutex<Vec<Destination>> = Mutex::new(Vec::new());
+pub fn file_edges(edges: Vec<Destination>) {
+    *EDGES.lock().unwrap_or_else(PoisonError::into_inner) = edges;
+}
+thread_local! {static OFFER:std::cell::RefCell<Option<(String,std::time::Instant)>>=const{std::cell::RefCell::new(None)};}
+fn edge(p: POINT) -> Option<(String, FileDrop)> {
+    let edges = EDGES.lock().unwrap_or_else(PoisonError::into_inner);
+    if edges.is_empty() || crate::adapter::locked() || crate::drive::is_on() || crate::shot::busy() {
+        return None;
+    }
+    let mut matches = edges.iter().filter(|(s, ..)| s.drop_here(p));
+    let (_, id, send) = matches.next()?;
+    matches.next().is_none().then(|| (id.clone(), send.clone()))
+}
 #[implement(IDropTarget)]
 struct Target {
     tell: Listener,
@@ -47,6 +63,30 @@ impl Target {
     fn say(&self, e: Event, at: &POINTL) -> DROPEFFECT {
         let on = ON.load(Ordering::SeqCst);
         let mut p = POINT { x: at.x, y: at.y };
+        if on == 0 {
+            if e == Event::Leave {
+                OFFER.set(None);
+                return DROPEFFECT_NONE;
+            }
+            let Some((id, send)) = edge(p) else {
+                OFFER.set(None);
+                return DROPEFFECT_NONE;
+            };
+            if matches!(e, Event::Enter(_)) {
+                OFFER.set(Some((id, std::time::Instant::now())));
+                return DROPEFFECT_NONE;
+            }
+            let valid = OFFER.with_borrow(|o| {
+                o.as_ref().is_some_and(|(key, start)| key == &id && start.elapsed() >= Duration::from_millis(330))
+            });
+            if let Event::Drop(paths) = e {
+                OFFER.set(None);
+                if valid {
+                    send(paths)
+                }
+            }
+            return if valid { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
+        }
         // SAFETY: a live point; it stays as it is when the window is gone.
         let _ = unsafe { ScreenToClient(HWND(on as _), &mut p) };
         (self.tell)(on, e, f64::from(p.x), f64::from(p.y));
@@ -173,7 +213,18 @@ fn carry(own: HWND, foreign: bool) {
             continue;
         }
         let Some((h, p, ours)) = under() else { continue };
-        if h == own {
+        if h == own && ON.load(Ordering::SeqCst) == 0 {
+            if edge(p).is_some() {
+                continue;
+            }
+            hide(own);
+            lies = false;
+        } else if foreign && !ours && edge(p).is_some() {
+            ON.store(0, Ordering::SeqCst);
+            // SAFETY: one physical pixel at the current outside seam, no activation.
+            let _ = unsafe { SetWindowPos(own, Some(HWND_TOPMOST), p.x, p.y, 1, 1, SWP_NOACTIVATE | SWP_SHOWWINDOW) };
+            lies = true;
+        } else if h == own {
             // Still over the window it lies on?
             let on = HWND(ON.load(Ordering::SeqCst) as _);
             let (x, y) = (f64::from(p.x), f64::from(p.y));

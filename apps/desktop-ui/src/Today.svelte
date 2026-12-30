@@ -102,6 +102,22 @@
   /** The panel opens ready to be written in. */
   const toLine = () => void drawn().then(() => { if (!open && !wide) document.getElementById("say")?.focus({ preventScroll: true }); });
   onDay(() => { now = new Date(); again(); });
+  let disconnected=$state(false);
+  let refused = $state(false);
+  let pairing = $state(false);
+  onMount(()=>{
+    if(!navigator.userAgent.includes("Windows"))return;
+    let request=0;
+    const read=()=>{const turn=++request;void call("iphone.get",{}).then(p=>{
+      if(turn!==request)return;
+      refused=p.on && p.status==="refused";
+      disconnected=p.on && (!!p.missingPair || p.status==="missing");
+      if(!disconnected)pairing=false;
+    },()=>{});};
+    read();
+    const off=subscribe(({type})=>{if(type==="iphone.changed")read()},read);
+    return ()=>void off.then(f=>f());
+  });
   onMount(() => {
     void act(load).then(toLine);
     wished();
@@ -205,12 +221,22 @@
       {#if alarm?.ringing}<span></span>{:else}<Arc count={around.length} {at} label="카드 선택" name={(i) => NAMES[around[i] ?? "clock"]} onstep={(i) => (select(around[i] ?? open))} />{/if}
     </Bar>
   {:else}
-    <div class="scroll"><Cards {act} f={facts} {take} {cards} {wide} live={visible} onopen={(c) => select(c)} /></div>
+    <div class="scroll">
+      {#if refused}
+        <div class="reconnect">아이폰의 Bluetooth 설정에서 이 PC 옆의 ⓘ를 누르고 ‘시스템 알림 공유’를 켜세요.</div>
+      {:else if disconnected}
+        <div class="reconnect">
+          <span>{pairing?"아이폰에서 설정을 열고 Bluetooth를 선택하세요.":"아이폰 알림이 연결되어 있지 않습니다."}</span>
+          <button onclick={()=>act(async()=>{await call("permissions.open",{id:"bluetooth"});pairing=true})}>{pairing?"Bluetooth 열기":"다시 연결"}</button>
+        </div>
+      {/if}
+      <Cards {act} f={facts} {take} {cards} {wide} live={visible} onopen={(c) => select(c)} /></div>
     {#if !wide}<Bar left={{ pic: "search", label: "검색", act: () => void call("palette.toggle", {}) }} right={{ pic: "settings", label: "설정", act: onset }}><Pill label="메뉴" open={menu} onclick={onmenu} /></Bar>{/if}
   {/if}
 {/if}
 
 <style>
+  .reconnect{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px;border-radius:16px;background:var(--hover);font-size:13px}.reconnect button{white-space:nowrap;color:var(--accent)}
   .scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 12px 14px; }
   .tools { position: absolute; top: 16px; right: 16px; z-index: 1; display: flex; gap: 6px; } .tool { width: 34px; height: 34px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: var(--surface); } .tool[aria-pressed="true"] { background: var(--selected); color: var(--on-selected); }
   /* What is scrolled lies inside, so that the light stays where it is. */

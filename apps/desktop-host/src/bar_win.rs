@@ -216,17 +216,34 @@ fn handle(app: &AppHandle) -> Option<isize> {
     app.get_webview_window(SHELF)?.hwnd().ok().map(|h| h.0 as isize)
 }
 /// Where it stands on the main screen, the scale there and the room for the tiles in points.
+static FOOT: std::sync::Mutex<Option<(isize, Rect, Rect, Rect)>> = std::sync::Mutex::new(None);
+pub fn follow() {
+    let Ok(mut guard) = FOOT.try_lock() else { return };
+    if let Some((h, frame, work, old)) = guard.as_mut() {
+        let room = ol_platform_windows::veil::attached(*frame, *work);
+        let mut at = *old;
+        at.x = (room.x + (room.w - at.w) / 2.).round();
+        at.y = room.y + room.h - at.h;
+        if *old != at && overlay::put(*h, at).is_ok() {
+            *old = at
+        }
+    }
+}
 fn place(app: &AppHandle) -> AppResult<(Rect, f64, f64)> {
     let displays = app.state::<Arc<App>>().platform.list_displays()?;
     let d = displays.iter().find(|d| d.primary).ok_or_else(|| AppError::internal("연결된 화면을 찾지 못했습니다."))?;
+    let usable = ol_platform_windows::veil::attached(d.frame, d.work_area);
     let (k, room) = (d.scale, d.frame.w / d.scale - 16.0);
     let (w, h) = *held(&app.state::<Bar>().size);
     let w = w.clamp(120.0, room - 2.0 * END) + 2.0 * END;
     // A taskbar that stays below keeps its place; one that hides there does not count.
-    let foot = d.work_area.y + d.work_area.h;
-    let foot = if d.frame.y + d.frame.h - foot > 1.0 { foot } else { d.frame.y + d.frame.h };
+    let foot = usable.y + usable.h;
     let (w, h) = ((w * k).round(), (h * k).round());
-    Ok((Rect::new((d.frame.x + (d.frame.w - w) / 2.0).round(), foot - h, w, h), k, room - 2.0 * END))
+    let at = Rect::new((usable.x + (usable.w - w) / 2.).round(), foot - h, w, h);
+    if let Some(id) = handle(app) {
+        *held(&FOOT) = Some((id, d.frame, d.work_area, at));
+    }
+    Ok((at, k, room - 2. * END))
 }
 fn put(h: isize, at: Rect, k: f64) -> AppResult<()> {
     overlay::put(h, at)?;
@@ -385,6 +402,7 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
     Ok(())
 }
 pub fn stop(app: &AppHandle) {
+    held(&FOOT).take();
     if let Some(bar) = app.try_state::<Bar>() {
         bar.turn.fetch_add(1, Ordering::SeqCst);
     }

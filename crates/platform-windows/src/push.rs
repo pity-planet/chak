@@ -282,15 +282,21 @@ fn watch(turn: u64) {
     }
 }
 
-#[derive(Clone,Copy,PartialEq,Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Seam {
- pub side:u8, pub origin:(i32,i32), pub start:u16,pub end:u16
+    pub side: u8,
+    pub origin: (i32, i32),
+    pub start: u16,
+    pub end: u16,
 }
 impl Seam {
- fn contains(self,p:POINT)->bool{
- let Some((r,_))=monitor(p) else{return false};
- (r.x as i32,r.y as i32)==self.origin && (self.start..=self.end).contains(&fraction(p,self.side))
- }
+    pub(crate) fn drop_here(self, p: POINT) -> bool {
+        self.contains(p) && edge_of(p, self.side).is_some()
+    }
+    fn contains(self, p: POINT) -> bool {
+        let Some((r, _)) = monitor(p) else { return false };
+        (r.x as i32, r.y as i32) == self.origin && (self.start..=self.end).contains(&fraction(p, self.side))
+    }
 }
 pub type Cross = Arc<dyn Fn(u8, u16) + Send + Sync>;
 type Neighbour = (Seam, f64, Cross);
@@ -370,7 +376,7 @@ fn crossing(p: POINT, dx: f64, dy: f64) -> Option<(Seam, f64, f64, f64, Cross)> 
     }
     let (side, strength, cb) = other
         .iter()
-        .filter(|(s, ..)| edge_of(p,s.side).is_some() && s.contains(p))
+        .filter(|(s, ..)| edge_of(p, s.side).is_some() && s.contains(p))
         .max_by(|a, b| signed(a.0.side, dx, dy).total_cmp(&signed(b.0.side, dx, dy)))?;
     Some((*side, signed(side.side, dx, dy), edge_of(p, side.side)?, *strength, cb.clone()))
 }
@@ -385,9 +391,9 @@ impl ReturnEdge {
     pub fn arrive(&mut self, side: u8, along: u16) -> bool {
         let Some(p) = pointer() else { return false };
         let Some((r, _)) = monitor(p) else { return false };
-        self.arrive_on(r,side,along)
+        self.arrive_on(r, side, along)
     }
-    pub fn arrive_on(&mut self,r:Rect,side:u8,along:u16)->bool{
+    pub fn arrive_on(&mut self, r: Rect, side: u8, along: u16) -> bool {
         let x = opposite(f64::from(along), 0., 65536., r.x, r.w) as i32;
         let y = opposite(f64::from(along), 0., 65536., r.y, r.h) as i32;
         let at = match side {
@@ -401,6 +407,22 @@ impl ReturnEdge {
         self.began = Some(Instant::now());
         // SAFETY: a point on this display.
         unsafe { SetCursorPos(at.0, at.1).is_ok() }
+    }
+    pub fn leaving(&mut self, x: i32, y: i32) -> Option<((i32, i32), u8, u16)> {
+        let p = pointer()?;
+        let (r, _) = monitor(p)?;
+        let side = (1..=4)
+            .filter(|&side| edge_of(p, side).is_some())
+            .max_by(|&a, &b| signed(a, x.into(), y.into()).total_cmp(&signed(b, x.into(), y.into())));
+        let Some(side) = side else {
+            self.pressure = Pressure::default();
+            return None;
+        };
+        if side != self.side {
+            self.side = side;
+            self.pressure = Pressure::default();
+        }
+        self.back(x, y).then(|| ((r.x as i32, r.y as i32), side, fraction(p, side)))
     }
     pub fn back(&mut self, x: i32, y: i32) -> bool {
         let Some(begin) = self.began else { return false };

@@ -87,11 +87,19 @@
   let busyDrive = $state(false);
   let sharing = $state(false);
   let recentDevice = $state("");
-  const targets = $derived(peers.filter(p=>p.system==="Windows").sort((a,b)=>Number(b.id===recentDevice)-Number(a.id===recentDevice)));
+  let pad=$state(false);
+  let allowed=$state<string[]>([]);
+  const targets = $derived([...peers.filter(p=>allowed.includes(p.id)),...(pad?[{id:"tablet",name:"iPad"}]:[])].sort((a,b)=>Number(b.id===recentDevice)-Number(a.id===recentDevice)));
   function updateShare(s:ShareState|null){
+    pad=!!s?.board?.["tablet"];
+    allowed=(s?.peers??[]).filter(p=>{
+      const g=s?.board?.[p.id];
+      return g?.known?g.desk.pointer && g.desk.keyboard:p.system==="Windows";
+    }).map(p=>p.id);
     peers=s?.peers.filter(p=>p.linked)??[];
     driving=s?.driving??null;
     if(driving)recentDevice=driving;
+    if(!driving && !sharing)choosing=false;
   }
   async function control(id?:string){
     if(busyDrive)return;
@@ -258,7 +266,7 @@
         return (await call("control.set", { target: "mute", muted: !audio.muted })).audio?.muted ? "음소거했습니다." : "음소거를 해제했습니다.";
       } },
       ...peers.flatMap((p): Item[] => [
-        ...(navigator.userAgent.includes("Windows") && p.system==="Windows" ? [{ id: `share-drive-${p.id}`, group: "시스템", label: `${p.name} 조작 시작`, run: async () => { await call("share.drive", { id: p.id }); return ""; } } satisfies Item] : []),
+        ...(navigator.userAgent.includes("Windows") && allowed.includes(p.id) ? [{ id: `share-drive-${p.id}`, group: "시스템", label: `${p.name} 조작 시작`, run: async () => { await call("share.drive", { id: p.id }); return ""; } } satisfies Item] : []),
         { id: `share-pick-${p.id}`, group: "시스템", label: `${p.name}에 파일 보내기`, pic: "out", run: async () => { await call("share.send", { id: p.id, what: "pick" }); } },
         { id: `share-clip-${p.id}`, group: "시스템", label: `${p.name}에 복사한 내용 보내기`, pic: "copy", run: async () => { await call("share.send", { id: p.id, what: "clipboard" }); } },
       ]),
@@ -367,7 +375,7 @@
       <div class="air" title="다른 기기 조작">
         <Pix name="windows" size={16}/>
         <Switch label="다른 기기 조작" checked={!!driving} disabled={busyDrive} onchange={()=>void control()}/>
-        {#if driving}<small>Ctrl+Alt+.</small>{/if}
+        {#if driving}<small>Ctrl+Alt+마침표(.)</small>{/if}
       </div>
       <div class="air" title="에어드롭" aria-busy={toggle.busy}>
         <Pix name="air" size={16} />
@@ -380,8 +388,8 @@
       {#each targets as peer (peer.id)}
         <button type="button" onclick={()=>void control(peer.id)}>{peer.name}</button>
       {:else}
-        <span>{!sharing?"기기 함께 쓰기가 꺼져 있습니다":peers.length?"상대 기기가 아직 조작을 지원하지 않습니다":"연결된 기기가 없습니다"}</span>
-        <button type="button" onclick={()=>void call("surface.show",{page:"share"}).then(()=>call("slide.hide",{})).catch(()=>notice="설정을 열 수 없습니다")}>기기 연결</button>
+        <span>{!sharing?"기기 함께 쓰기가 꺼져 있습니다.":peers.length?"상대 기기에서 마우스와 키보드 조작을 허용해야 합니다.":"연결된 기기가 없습니다."}</span>
+        <button type="button" onclick={()=>void call("surface.show",{page:"share"}).then(()=>call("slide.hide",{})).catch(()=>notice="설정을 열 수 없습니다.")}>기기 연결</button>
       {/each}
     </div>
   {/if}

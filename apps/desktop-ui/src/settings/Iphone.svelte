@@ -13,6 +13,7 @@
   let direct = $state.raw<DirectState | null>(null);
   let near = $state.raw<NearState | null>(null);
   let drop = $state.raw<AirDrop | null>(null);
+  let pairing=$state(false);
   let saving = $state(false), problem = $state("");
   async function always(on: boolean) {
     saving = true; problem = "";
@@ -44,9 +45,9 @@
   const hush = (app: string, name: string, quiet: boolean) => act(async () => { s = await call("iphone.hush", { app, name, quiet }); });
   const at = (d: string) => (/^\d{8}T\d{4}/.test(d) ? `${d.slice(9, 11)}:${d.slice(11, 13)}` : "");
   const HELP = {
-    missing: "아이폰의 설정 › Bluetooth를 연 채로, 여기서 아이폰을 추가하세요",
+    missing: "아이폰 알림이 연결되어 있지 않습니다.",
     away: "아이폰이 가까이 있고 Bluetooth가 켜져 있으면 저절로 연결됩니다",
-    refused: "아이폰의 설정 › Bluetooth에서 이 컴퓨터 옆의 ⓘ를 누르고 ‘시스템 알림 공유’를 켜세요",
+    refused: "아이폰의 설정 › Bluetooth에서 이 컴퓨터 옆의 ⓘ를 누르고 ‘시스템 알림 공유’를 켜세요.",
   } as const;
 </script>
 
@@ -61,8 +62,8 @@
     </div>
   {/if}
   <div class="group">
-    <div class="row"><span class="grow">아이폰 알림 받기<span class="note" id="why-iphone">{s.on && s.status in HELP ? HELP[s.status as keyof typeof HELP] : "아이폰에 온 알림과 전화를 화면 위쪽에 보여 줍니다. 저장하지 않습니다"}</span></span>
-      {#if s.on}{#if s.status === "on"}<State tone="good" text={s.battery === null ? "연결됨" : `연결됨, 배터리 ${s.battery}%`} />{:else if s.status === "refused"}<State tone="bad" text="알림 공유 꺼짐" />{:else if s.status === "missing"}<button class="btn" type="button" onclick={() => act(async () => { await call("permissions.open", { id: "bluetooth" }); })}>아이폰 추가</button>{:else}<State tone="wait" text="기다리는 중" />{/if}{/if}
+    <div class="row"><span class="grow">아이폰 알림 받기<span class="note" id="why-iphone">{s.missingPair || s.status==="missing" ? (pairing?"아이폰에서 설정을 열고 Bluetooth를 선택하세요.":HELP.missing) : s.on && s.status in HELP ? HELP[s.status as keyof typeof HELP] : "아이폰에 온 알림과 전화를 화면 위쪽에 보여 줍니다. 저장하지 않습니다"}</span></span>
+      {#if s.on}{#if s.status === "on"}<State tone="good" text={s.battery === null ? "연결했습니다." : `연결했습니다. 배터리는 ${s.battery}%입니다.`} />{:else if s.status === "refused"}<State tone="bad" text="시스템 알림 공유가 꺼져 있습니다." />{:else if s.status === "missing" || s.missingPair}<button class="btn" type="button" onclick={() => act(async () => { await call("permissions.open", { id: "bluetooth" }); pairing=true; })}>{pairing?"Bluetooth 열기":"다시 연결"}</button>{:else}<State tone="wait" text="연결을 기다리고 있습니다." />{/if}{/if}
       <Switch checked={s.on} label="아이폰 알림 받기" describedby="why-iphone" onchange={(on) => set({ on })} /></div>
     {#if s.name || all.length}<div class="row"><span class="grow">연결할 기기<span class="note">{s.name ? `지금 ‘${s.name}’에 연결합니다` : "이 PC에 블루투스로 추가한 기기입니다"}</span></span>{#if all.length > 1}{#each all as d (d.id)}<button class="btn" type="button" aria-pressed={s.name === d.name} onclick={() => act(async () => { s = await call("iphone.choose", { id: d.id }); })}>{d.name}</button>{/each}{/if}</div>{/if}
     {#if s.on}<div class="row"><span class="grow">화면에 내용 표시<span class="why" id="why-words">끄면 앱 이름만 나옵니다</span></span><Switch checked={s.words} label="화면에 내용 표시" describedby="why-words" onchange={(words) => set({ words })} /></div>{/if}

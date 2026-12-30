@@ -94,7 +94,7 @@
   });
 </script>
 
-<div class="stage" role="alertdialog" tabindex="-1" aria-label={said ? `${said.title}. ${said.text}` : ""} bind:this={stage} onpointerenter={() => (touched = true)} onpointerleave={() => (touched = false)}>
+<div class="stage" role="alertdialog" tabindex="-1" aria-label={said ? `${said.title} ${said.text}` : ""} bind:this={stage} onpointerenter={() => (touched = true)} onpointerleave={() => (touched = false)}>
   <div class="under" bind:this={ground}></div>
   {#if said}
     {#key said.turn}

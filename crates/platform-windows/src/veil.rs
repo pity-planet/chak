@@ -73,6 +73,7 @@ pub fn start(want: Want) {
     *now = Some(Running { want, stop, thread, guard: Some(guard) });
 }
 pub fn stop() {
+    VISIBLE.lock().unwrap_or_else(PoisonError::into_inner).clear();
     let Some(mut r) = NOW.lock().unwrap_or_else(PoisonError::into_inner).take() else { return };
     r.stop.store(true, Ordering::SeqCst);
     if let Some(t) = r.thread.take() {
@@ -119,10 +120,67 @@ pub fn give_back() {
 /// How wide an upright taskbar is when it is thin, and how far what is in it moves. The marks of the running apps stand at
 /// the left of it and come to lie right at the cut.
 fn thinned(width: i32, at: Side) -> (i32, i32) {
-    let (thin, marks) = (width * 3 / 4, width * 10 / 96);
+    let (thin, marks) = ((width * 3 / 4).max(2) & !1, width * 10 / 96);
     (thin, if at == Side::Left { -marks } else { width - thin - marks })
 }
 /// What can be seen of a taskbar.
+type Frame = ol_core::window::Rect;
+type Follow = fn();
+static VISIBLE: Mutex<Vec<(RECT, RECT)>> = Mutex::new(Vec::new());
+static FOLLOW: Mutex<Option<Follow>> = Mutex::new(None);
+
+pub fn follow_edge(f: Follow) {
+    *FOLLOW.lock().unwrap_or_else(PoisonError::into_inner) = Some(f)
+}
+fn publish(screen: RECT, room: RECT) {
+    let mut bars = VISIBLE.lock().unwrap_or_else(PoisonError::into_inner);
+    if bars.iter().any(|(s, b)| *s == screen && *b == room) {
+        return;
+    }
+    bars.retain(|(s, _)| *s != screen);
+    bars.push((screen, room));
+    drop(bars);
+    let f = *FOLLOW.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(f) = f {
+        f()
+    }
+}
+fn visible(screen: RECT, bar: RECT, at: Side, alpha: u8) -> RECT {
+    let room = beside(screen, bar, at);
+    let value = |x: i32, y: i32| x + ((y - x) * i32::from(alpha)).div_euclid(255);
+    RECT {
+        left: value(screen.left, room.left),
+        right: value(screen.right, room.right),
+        top: value(screen.top, room.top),
+        bottom: value(screen.bottom, room.bottom),
+    }
+}
+/// One physical pixel overlaps a visible boundary regardless of scale.
+pub fn attached(frame: Frame, work: Frame) -> Frame {
+    let v = visible_room(frame, work);
+    let x = (v.x - 1.).max(frame.x);
+    let y = (v.y - 1.).max(frame.y);
+    Frame::new(x, y, (v.x + v.w + 1.).min(frame.x + frame.w) - x, (v.y + v.h + 1.).min(frame.y + frame.h) - y)
+}
+pub fn visible_room(frame: Frame, work: Frame) -> Frame {
+    let bars = VISIBLE.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some((s, b)) = bars.iter().find(|(s, _)| {
+        f64::from(s.left) == frame.x
+            && f64::from(s.top) == frame.y
+            && f64::from(s.right - s.left) == frame.w
+            && f64::from(s.bottom - s.top) == frame.h
+    }) else {
+        return work;
+    };
+    let x = if s.left != b.left || s.right != b.right { b.left.into() } else { work.x };
+    let y = if s.top != b.top || s.bottom != b.bottom { b.top.into() } else { work.y };
+    Frame::new(
+        x,
+        y,
+        if s.left != b.left || s.right != b.right { f64::from(b.right - b.left) } else { work.w },
+        if s.top != b.top || s.bottom != b.bottom { f64::from(b.bottom - b.top) } else { work.h },
+    )
+}
 fn part(bar: RECT, at: Side, thin: bool) -> RECT {
     let (w, _) = thinned(bar.right - bar.left, at);
     match at {
@@ -323,11 +381,16 @@ fn step(s: &mut Seen, names: &mut Names, want: Want) {
     let at = side(whole, m.rcMonitor);
     // At the bottom Windows hides it itself.
     if at == Side::Bottom {
+        publish(
+            m.rcMonitor,
+            if whole.top >= m.rcMonitor.bottom - 2 { m.rcMonitor } else { beside(m.rcMonitor, whole, at) },
+        );
         return;
     }
     let upright = matches!(at, Side::Left | Side::Right);
     let thin = want.thin && upright;
     let bar = part(whole, at, thin);
+    publish(m.rcMonitor, visible(m.rcMonitor, bar, at, if !want.hides || s.turn.shown { 255 } else { 0 }));
     if thin && !is_shaped(s.h, whole, at) {
         shape(s.h, Some((whole, at)));
         s.sought = 0;
@@ -371,17 +434,18 @@ fn hide(s: &mut Seen, names: &mut Names, still: bool, (bar, screen, at): (RECT, 
     let was = s.turn;
     s.turn = was.next(at_edge(p, screen, at), held);
     if s.turn.shown != was.shown {
-        fade(s, still);
+        fade(s, still, bar, screen, at);
     // SAFETY: only asks for the style.
     } else if !s.turn.shown && unsafe { GetWindowLongPtrW(s.h, GWL_EXSTYLE) } & CLEAR != CLEAR {
         veil(s.h, 0);
     }
 }
-fn fade(s: &mut Seen, still: bool) {
+fn fade(s: &mut Seen, still: bool, bar: RECT, screen: RECT, at: Side) {
     let show = s.turn.shown;
     let k = places(s.h).map_or(1.0, |(b, _)| f64::from(b.right - b.left) / 48.0);
     let mut to = |seen: u8| {
         veil(s.h, seen);
+        publish(screen, visible(screen, bar, at, seen));
         if let Some(c) = s.clock.as_mut().filter(|c| c.ready()) {
             if seen == 0 {
                 c.hide()
@@ -391,9 +455,15 @@ fn fade(s: &mut Seen, still: bool) {
         }
     };
     if !still {
-        for i in 1..8u8 {
-            to(if show { i * 32 } else { 255 - i * 32 });
-            std::thread::sleep(Duration::from_millis(14));
+        let start = std::time::Instant::now();
+        loop {
+            let part = start.elapsed().as_secs_f64() / 0.112;
+            if part >= 1. {
+                break;
+            }
+            let a = (255. * part * part * (3. - 2. * part)).round() as u8;
+            to(if show { a } else { 255 - a });
+            std::thread::sleep(Duration::from_millis(6));
         }
     }
     to(if show { 255 } else { 0 });
@@ -534,6 +604,17 @@ mod tests {
         // Seen all the time, it takes only as much room as it is wide.
         let bar = part(r(0, 0, 96, 1800), Side::Left, true);
         assert_eq!(freed(r(96, 0, 2880, 1800), beside(SCREEN, bar, Side::Left), Side::Left), r(72, 0, 2880, 1800));
+    }
+    #[test]
+    fn four_visible_edges() {
+        let s = r(0, 0, 2560, 1080);
+        let left = r(0, 0, 60, 1080);
+        assert_eq!(visible(s, part(left, Side::Left, true), Side::Left, 255).left, 44);
+        assert_eq!(visible(s, left, Side::Left, 0), s);
+        assert_eq!(visible(s, part(left, Side::Left, false), Side::Left, 255).left, 60);
+        assert_eq!(visible(s, part(r(2500, 0, 2560, 1080), Side::Right, true), Side::Right, 255).right, 2516);
+        assert_eq!(visible(s, r(0, 0, 2560, 60), Side::Top, 255).top, 60);
+        assert_eq!(visible(s, r(0, 1020, 2560, 1080), Side::Bottom, 255).bottom, 1020);
     }
     #[test]
     fn the_edge() {

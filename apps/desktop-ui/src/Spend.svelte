@@ -58,7 +58,7 @@
   /** The one sentence of a card without numbers, or without new ones. */
   const win = navigator.userAgent.includes("Windows");
   let feedback = $state("");
-  const probe = () => act(async () => { feedback = "확인 중…"; feedback = await call("spend.probe", {}); await load(); });
+  const probe = () => act(async () => { feedback = "사용량을 확인하고 있습니다."; feedback = await call("spend.probe", {}); await load(); });
   const codexProbe = (codex: "install" | "retry" | "login" | "claudeinstall" | "geminiinstall") => act(async () => {
     await call("spend.probe", { codex });
     pendingLogin = codex === "login";

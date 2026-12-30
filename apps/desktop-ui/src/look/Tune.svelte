@@ -109,7 +109,7 @@
   {#if scene === "cards"}
     <div class="disc"></div>
     <div class="wheel"><svg viewBox="0 0 400 400" style:transform={`rotate(${-share * 120}deg)`}>{#each { length: 180 } as _, i (i)}<line x1="200" x2="200" y1="3" y2={i % 5 ? 12 : 18} transform={`rotate(${i * 2} 200 200)`} />{/each}</svg><i></i></div>
-    <div class="fan">{#each fan as c, i (c)}{const place = $derived(i === 0 ? 0 : i % 2 ? Math.ceil(i / 2) : -i / 2)}<div class="card" style:--n={place} style:z-index={10 - i}><img src={c} alt="" /></div>{/each}{#each bare as n (n)}<div class="card" style:--n={n} style:z-index={5 - Math.abs(n)}></div>{/each}</div>
+    <div class={["fan",{resting:!moving}]}>{#each fan as c, i (c)}{const place = $derived(i === 0 ? 0 : i % 2 ? Math.ceil(i / 2) : -i / 2)}<div class="card" style:--n={place} style:z-index={10 - i}><img src={c} alt="" /></div>{/each}{#each bare as n (n)}<div class="card" style:--n={n} style:z-index={5 - Math.abs(n)}></div>{/each}</div>
   {:else if scene === "pixels"}
     <canvas class={["squares", { tight: from.side > 40 }]} style:--cut={from.side} width={from.side} height={from.side} bind:this={squares}></canvas>
   {/if}
@@ -171,6 +171,7 @@
   .disc, .wheel { position: absolute; left: 50%; top: 69cqh; width: 72cqh; height: 72cqh; margin-left: -36cqh; border-radius: 50%; } .disc { background: linear-gradient(#0009, #000000d9 40%); box-shadow: inset 0 0 0 1px var(--edge), 0 -2cqh 6cqh #0007; }
   .wheel svg { width: 100%; height: 100%; will-change: transform; } line { stroke: #fff; stroke-width: 1; opacity: 0.55; } .wheel i { position: absolute; left: 50%; top: 0; width: 0.5cqh; height: 5.4cqh; margin-left: -0.25cqh; border-radius: 1cqh; background: #fff; box-shadow: 0 0 2cqh var(--l5); }
   .fan { position: absolute; left: 50%; top: 13cqh; width: 0; height: 40cqh; } .wide .fan { top: 17cqh; height: 33cqh; } .close .fan { top: 9cqh; height: 46cqh; }
+  .resting .card{animation:none!important}
   .card { position: absolute; left: 0; top: 0; height: 100%; aspect-ratio: 0.9; overflow: hidden; border-radius: 3.2cqh; background: radial-gradient(90% 70% at 50% 100%, var(--l5), var(--l4) 28%, var(--l3) 52%, var(--l1) 82%, #000); box-shadow: 0 3cqh 7cqh #000a; transform: translateX(calc(-50% + var(--n) * 88%)) rotate(calc(var(--n) * 13deg)) translateY(calc(max(var(--n), -1 * var(--n)) * 3cqh)); transition: transform 420ms cubic-bezier(0.2, 0.78, 0.2, 1); } .card img { width: 100%; height: 100%; } .card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--edge), inset 0 1px 0 #ffffff4d; }
 
   /* So many points to a side, enlarged; the sharp round squares are the holes of a still mask. A whole number of points

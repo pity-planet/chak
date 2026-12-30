@@ -93,24 +93,60 @@ impl Over {
 const GAP: f64 = 28.0;
 /// Where the card hangs. The wide one takes a little less than half of the screen.
 fn seat(p: &slide::Prefs, d: &Display) -> Rect {
-    let (area, k) = (&d.work_area, d.scale);
+    let (area, k) = (ol_platform_windows::veil::attached(d.frame, d.work_area), d.scale);
     let wide = if p.over_wide { (area.w * 0.46).max((p.width + 80.0) * k) } else { p.width * k };
     let width = wide.min(area.w - 2.0 * GAP * k).round();
-    let x = if p.edge == Edge::Left { d.frame.x } else { d.frame.x + d.frame.w - width };
+    let x = if p.edge == Edge::Left { area.x } else { area.x + area.w - width };
     Rect::new(x, area.y + GAP * k, width, area.h - 2.0 * GAP * k)
 }
 /// The phone keeps its form, as large as in the hand or as large as the person made it, in the middle of the side.
-fn seat_of(i: &Item, p: &slide::Prefs, d: &Display) -> Rect {
+fn resized(a: Rect, b: Rect) -> bool {
+    (a.w - b.w).abs() >= 1. || (a.h - b.h).abs() >= 1.
+}
+fn pulled_out(a: Rect, b: Rect, scale: f64, pressed: bool) -> bool {
+    pressed && !resized(a, b) && (a.x - b.x).hypot(a.y - b.y) > 48. * scale
+}
+#[test]
+fn only_dragging_far_detaches() {
+    let r = Rect::new(-500., 0., 500., 800.);
+    assert!(!pulled_out(r, Rect { x: -550., w: 550., ..r }, 1., true));
+    assert!(!pulled_out(r, Rect { x: -472., ..r }, 1., true));
+    assert!(!pulled_out(r, Rect { x: -410., ..r }, 2., true));
+    assert!(!pulled_out(r, Rect { x: -180., ..r }, 1., false));
+    assert!(pulled_out(r, Rect { x: -180., ..r }, 1., true));
+}
+fn size_key(i: &Item, p: &slide::Prefs) -> String {
+    format!("over.size.{}.{}", p.over_wide, i.key())
+}
+fn seat_of(o: &Over, i: &Item, p: &slide::Prefs, d: &Display) -> Rect {
     if !mirror::is(&i.window) {
-        return seat(p, d);
+        let mut at = seat(p, d);
+        if let Some((w, h)) = o
+            .app
+            .store()
+            .setting(&size_key(i, p))
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_str::<(f64, f64)>(&v).ok())
+            .filter(|(w, h)| *w > 0. && *h > 0.)
+        {
+            at.w = (w * d.scale).round().min(d.work_area.w);
+            at.h = (h * d.scale).round().min(d.work_area.h);
+            let room = ol_platform_windows::veil::attached(d.frame, d.work_area);
+            if p.edge == Edge::Right {
+                at.x = room.x + room.w - at.w
+            }
+            at.y = room.y + ((room.h - at.h) / 2.).round();
+        }
+        return at;
     }
-    let (area, k) = (&d.work_area, d.scale);
+    let (area, k) = (ol_platform_windows::veil::attached(d.frame, d.work_area), d.scale);
     let (w, h) = mirror::form();
     let room = (area.w * 0.62, area.h - 2.0 * GAP * k);
     let long = mirror::long_side(area.x + area.w / 2.0, area.y + area.h / 2.0, k, f64::MAX);
     let by = (room.0 / w).min(room.1 / h).min(long / w.max(h));
     let (w, h) = ((w * by).round(), (h * by).round());
-    let x = if p.edge == Edge::Left { d.frame.x } else { d.frame.x + d.frame.w - w };
+    let x = if p.edge == Edge::Left { area.x } else { area.x + area.w - w };
     Rect::new(x, (area.y + (area.h - h) / 2.0).round(), w, h)
 }
 /// As wide as the window really is, still at its edge.
@@ -227,7 +263,7 @@ fn bring_in(app: &AppHandle, slot: u32, keyboard: bool) -> AppResult<()> {
     if mirror::is(&i.window) {
         mirror::set_size(crate::iphone::on_display(app, &d.id)?);
     }
-    let wanted = seat_of(&i, &p, &d);
+    let wanted = seat_of(&o, &i, &p, &d);
     if mirror::is(&i.window) {
         mirror::ask(mirror::Ask::Card);
     }
@@ -321,12 +357,40 @@ fn widen(app: &AppHandle) -> AppResult<()> {
     Ok(())
 }
 /// A window can be moved, resized or closed by hand while it is a card. The form around it does not stay behind then.
-fn mind(app: &AppHandle, slot: u32, home: Rect) {
+#[test]
+fn only_a_change_of_size_counts() {
+    let a = Rect::new(-500., 30., 500., 700.);
+    assert!(!resized(a, Rect { x: -800., ..a }));
+    assert!(resized(a, Rect { x: -560., w: 560., ..a }));
+    assert!(resized(a, Rect { y: 10., h: 720., ..a }));
+    assert!(resized(a, Rect { h: 620., ..a }));
+}
+fn mind(app: &AppHandle, slot: u32, mut home: Rect) {
     static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let turn = TURN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     let app = app.clone();
     std::thread::spawn(move || {
         let o = of(&app);
+        struct Remember<'a>(&'a Over, Option<(Instant, String, String)>);
+        impl Remember<'_> {
+            fn save(&mut self) {
+                if let Some((_, key, value)) = self.1.take() {
+                    log(self.0.app.store().set_setting(&key, &value));
+                }
+            }
+        }
+        impl Drop for Remember<'_> {
+            fn drop(&mut self) {
+                self.save()
+            }
+        }
+        let mut pending_size = Remember(&o, None);
+        let display = slide::display_in_use(&app).ok();
+        let room = |d: &Display| ol_platform_windows::veil::attached(d.frame, d.work_area);
+        let mut previous = display.as_ref().map(room);
+        let mut pressed = false;
+        let mut anchor = home;
+        let mut scale = slide::display_in_use(&app).map_or(1., |d| d.scale);
         let presses = ol_platform_windows::press::Presses::listen();
         loop {
             std::thread::sleep(Duration::from_millis(40));
@@ -339,15 +403,83 @@ fn mind(app: &AppHandle, slot: u32, home: Rect) {
             }
             let Ok(i) = o.item(slot) else { return };
             // Another window or the desktop was pressed, also when that was in front all the time.
-            if presses.take().is_some_and(|p| native::elsewhere(&i.window, p)) && leaves(&app, slot) {
+            let press = presses.take();
+            if let Some(point @ (x, y)) = press {
+                let (x, y) = (f64::from(x), f64::from(y));
+                pressed = x >= home.x - 12. * scale
+                    && x <= home.x + home.w + 12. * scale
+                    && y >= home.y - 12. * scale
+                    && y <= home.y + home.h + 12. * scale
+                    && (mirror::is(&i.window) || native::on_caption(&i.window, point.0, point.1));
+                anchor = home;
+            }
+            if press.is_some_and(|p| native::elsewhere(&i.window, p)) && leaves(&app, slot) {
                 // What was pressed comes to the front first, or the window used before would take its place.
                 std::thread::sleep(Duration::from_millis(70));
                 return log(push_out(&app));
             }
+            if let Some(d) = &display {
+                let next = room(d);
+                if previous != Some(next) && !ol_platform_windows::overlay::pressed() {
+                    let Ok(_guard) = o.moving.try_lock() else { continue };
+                    if TURN.load(std::sync::atomic::Ordering::SeqCst) != turn {
+                        return;
+                    }
+                    let p = app.state::<Slide>().prefs();
+                    let x = if p.edge == Edge::Left { next.x } else { next.x + next.w - home.w };
+                    if home.x != x {
+                        let dest = Rect { x, ..home };
+                        let many = o.state().items.len() > 1;
+                        let mut result = Ok(home);
+                        crate::rim::come(&app, dest, p.edge, d.scale, how(&i, many, &p), true, |h| {
+                            result = native::seat(&i.window, dest, h)
+                        });
+                        if let Ok(at) = result {
+                            home = at;
+                            anchor = at;
+                            log(app.state::<WindowService>().note_place(slot, at));
+                        }
+                    }
+                    previous = Some(next);
+                }
+            }
+            let actual = native::place_of(&i.window);
+            if let Some(r) = actual.filter(|b| {
+                !mirror::is(&i.window)
+                    && b.w > 0.
+                    && b.h > 0.
+                    && (resized(home, *b) || b.x != home.x || b.y != home.y)
+                    && !pulled_out(anchor, *b, scale, pressed)
+            }) {
+                let Ok(_guard) = o.moving.try_lock() else { continue };
+                if TURN.load(std::sync::atomic::Ordering::SeqCst) != turn {
+                    return;
+                }
+                let p = app.state::<Slide>().prefs();
+                let Ok(d) = slide::display_in_use(&app) else { continue };
+                let many = o.state().items.len() > 1;
+                crate::rim::come(&app, r, p.edge, d.scale, how(&i, many, &p), true, |_| {});
+                log(app.state::<WindowService>().note_place(slot, r));
+                if resized(home, r) {
+                    pending_size.1 =
+                        Some((Instant::now(), size_key(&i, &p), json!([r.w / d.scale, r.h / d.scale]).to_string()));
+                    anchor = r;
+                }
+                scale = d.scale;
+                home = r;
+                continue;
+            }
+            if !ol_platform_windows::overlay::pressed() {
+                pressed = false;
+                anchor = home;
+            }
+            if pending_size.1.as_ref().is_some_and(|(t, _, _)| t.elapsed() >= Duration::from_millis(160)) {
+                pending_size.save();
+            }
             let near =
                 |r: &Rect| [r.x - home.x, r.y - home.y, r.w - home.w, r.h - home.h].iter().all(|v| v.abs() < 6.0);
             // Asked often, so only for its place: all that is known of a window takes a hundred times as long.
-            if !native::place_of(&i.window).is_some_and(|b| near(&b)) {
+            if !actual.is_some_and(|b| near(&b)) {
                 let _lock = o.moving.lock().unwrap_or_else(PoisonError::into_inner);
                 if TURN.load(std::sync::atomic::Ordering::SeqCst) == turn {
                     crate::rim::drop_it(&app);
@@ -432,7 +564,7 @@ fn refit(app: &AppHandle, slot: u32) -> AppResult<()> {
     if mirror::is(&i.window) {
         mirror::set_size(crate::iphone::on_display(app, &d.id)?);
     }
-    let home = o.app.platform.place_window(&i.window, seat_of(&i, &p, &d))?;
+    let home = o.app.platform.place_window(&i.window, seat_of(&o, &i, &p, &d))?;
     let many = o.state().items.len() > 1;
     let mut at = Ok(home);
     crate::rim::come(app, home, p.edge, d.scale, how(&i, many, &p), true, |rim| {

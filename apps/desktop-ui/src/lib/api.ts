@@ -235,6 +235,7 @@ export interface AirDrop { on: boolean; always: boolean; old: boolean; ready: bo
 /** A screen of this computer on a tablet. Windows only. */
 export interface PadState { on: boolean; seen: boolean; address: string; svg: string }
 export interface Iphone {
+  missingPair?:boolean;
   on: boolean; screen: boolean; receiver: boolean; seen: boolean; hands: boolean; reach: boolean; words: boolean; name: string; battery: number | null; status: "off" | "missing" | "away" | "refused" | "on"; quiet: Record<string, string>;
   notices: { uid: number; app: string; name: string; title: string; text: string; date: string; rings: boolean; yes: string | null; no: string | null }[];
 }
@@ -448,6 +449,7 @@ export interface AmbientState {
     words: "large" | "card" | "none";
     framing: "wide" | "medium" | "close";
     display: string | null;
+    browserMusic: boolean;
     onlyPlaying: boolean;
     /** How finely the cover is cut into squares. */
     detail: "coarse" | "medium" | "fine";
@@ -545,7 +547,7 @@ interface Commands {
   "media.copy_day": [{ day: string }, { copied: number }];
   "media.play": [{ id: number }, AmbientState];
   "media.forget": [Record<string, never>, { removed: number }];
-  "ambient.areas": [{ areas: Area[] }, null];
+  "ambient.areas": [{ areas: Area[];ready?:boolean }, null];
   "media.seek": [{ seconds: number }, AmbientState];
   "ambient.set": [Partial<Omit<AmbientState["prefs"], "connected" | "hasPhoto">>, AmbientState];
   "ambient.toggle": [Record<string, never>, AmbientState];
@@ -663,11 +665,13 @@ interface Commands {
   "recall.preview_limit": [{ megabytes?:number; days: number }, { count: number }];
   "recall.add_files": [Record<string, never>, { count: number }];
   "recall.export": [Record<string, never>, { saved: boolean; count?: number }];
+  "share.identify": [Record<string,never>,null];
   "share.status": [Record<string, never>, ShareState];
   "share.look": [{ on: boolean }, ShareState];
   "share.pair": [{ place: string }, null];
   "share.answer": [{ code: string; yes: boolean }, null];
   "share.set": [{ id: string; clipboard?: boolean; ask?: boolean; hands?: boolean; side?: number; pressure?: number; position?:[number,number] }, ShareState];
+  "share.tablet": [{on:boolean;clipboard:boolean;portrait:boolean},ShareState];
   "share.drive": [{ id: string }, null];
   "share.let_go": [Record<string, never>, null];
   "share.forget": [{ id: string }, ShareState];

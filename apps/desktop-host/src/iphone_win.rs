@@ -123,6 +123,7 @@ impl Prefs {
 }
 #[derive(Default)]
 struct State {
+    disconnected: bool,
     status: Option<Status>,
     name: String,
     battery: Option<u8>,
@@ -168,7 +169,7 @@ fn view(app: &AppHandle) -> Value {
     let p = prefs(app.state::<Arc<App>>().inner());
     let phone = app.state::<Phone>();
     let s = phone.state();
-    json!({ "on": p.on, "screen": p.screen, "receiver": spoken(&p) || mirror::receiver_there(), "seen": s.window.is_some(),
+    json!({ "missingPair": p.on && (s.status==Some(Status::Missing) || p.device.is_none() && !matches!(s.status,Some(Status::On | Status::Refused))), "on": p.on, "screen": p.screen, "receiver": spoken(&p) || mirror::receiver_there(), "seen": s.window.is_some(),
             "hands": s.hands, "reach": p.reach.is_some(), "words": p.words, "quiet": p.quiet, "status": s.status.unwrap_or(Status::Off),
             "name": s.name, "battery": s.battery, "notices": s.notices })
 }
@@ -604,7 +605,11 @@ pub fn refresh(app: &AppHandle) {
         let say = Arc::new(move |n| heard(&h, n));
         // A demo never comes near the person's own phone.
         if !a.demo {
-            iphone::watch(prefs(&a).device, say);
+            let device = prefs(&a).device;
+            if device.is_none() && app.state::<Phone>().state().status.is_none() {
+                heard(app, News::Status(Status::Missing));
+            }
+            iphone::watch(device, say);
         } else {
             #[cfg(feature = "selftest")]
             fake::play(say);
@@ -688,6 +693,27 @@ fn heard(app: &AppHandle, news: News) {
                 });
             }
             let mut s = phone.state();
+            let lost = now == Status::Missing;
+            if matches!(now, Status::On | Status::Refused) {
+                s.disconnected = false;
+            }
+            if lost && !s.disconnected {
+                s.disconnected = true;
+                drop(s);
+                alarm::say(
+                    app,
+                    Note {
+                        about: About::Phone,
+                        title: "아이폰 알림이 연결되어 있지 않습니다.".into(),
+                        text: "아이폰에서 설정을 열고 Bluetooth를 선택하세요.".into(),
+                        buttons: vec![("다시 연결", "permissions.open", json!({"id":"bluetooth"}))],
+                        hold: Some(10.),
+                        page: "today",
+                        open: None,
+                    },
+                );
+                s = phone.state();
+            }
             s.status = Some(now);
             if now != Status::On {
                 // The numbers of the notices are only good for one connection.
@@ -967,24 +993,24 @@ pub fn drive(app: &AppHandle, goal: To, computer: Option<&str>) -> AppResult<()>
     let (h, computer) = (app.clone(), computer.map(ToOwned::to_owned));
     let who = computer.as_ref().map_or("아이폰".to_owned(), |n| format!("“{n}”"));
     let near = if computer.is_some() {
-        "저쪽에서 끝냈거나 연결이 끊겼습니다"
+        "상대 기기에서 조작을 끝냈거나 연결이 끊겼습니다."
     } else {
-        "아이폰의 Bluetooth가 켜져 있고 가까이 있는지 확인하세요"
+        "아이폰에서 Bluetooth를 켜고 이 PC 가까이에 두세요."
     };
     if computer.is_none() {
-        say(app, About::Phone, "아이폰에 연결하는 중", "잠시만 기다리세요", 12.0);
+        say(app, About::Phone, "아이폰에 연결하고 있습니다.", "잠시만 기다리세요.", 12.0);
     }
     let back = if computer.is_some() {
-        "Ctrl+Alt+마침표(.)를 누르면 이 PC로 돌아옵니다"
+        "Ctrl+Alt+마침표를 누르면 이 PC로 돌아옵니다."
     } else {
-        "Ctrl과 Alt를 함께 누르면 이 PC로 돌아옵니다"
+        "Ctrl과 Alt를 함께 누르면 이 PC로 돌아옵니다."
     };
     let told = Arc::new(move |t: Told| {
         let (title, text, hold) = match t {
-            Told::Began => (format!("{who} 조작 중"), back, 5.0),
-            Told::Ended => ("이 PC로 돌아왔습니다".into(), "마우스와 키보드가 다시 이 PC를 조작합니다", 2.0),
-            Told::Lost => ("연결이 끊겼습니다".into(), "마우스와 키보드가 이 PC로 돌아왔습니다", 4.0),
-            Told::Refused => (format!("{who} 조작을 시작하지 못했습니다"), near, 5.0),
+            Told::Began => (format!("{who} 기기를 조작하고 있습니다."), back, 5.0),
+            Told::Ended => ("이 PC로 돌아왔습니다".into(), "이 PC에서 마우스와 키보드를 사용할 수 있습니다.", 2.0),
+            Told::Lost => ("연결이 끊겼습니다".into(), "이 PC에서 마우스와 키보드를 사용할 수 있습니다.", 4.0),
+            Told::Refused => (format!("{who} 기기를 조작할 수 없습니다."), near, 5.0),
         };
         say(&h, if matches!(t, Told::Began | Told::Ended) { About::Phone } else { About::Trouble }, &title, text, hold);
         h.state::<Arc<App>>().bus.publish("iphone.drive", None, json!({ "on": t == Told::Began }));

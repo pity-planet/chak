@@ -67,13 +67,19 @@ pub trait Home: Send + Sync {
     }
     fn clip_files(&self, _peer: &Peer, _paths: &[PathBuf]) {}
     /// Takes the hands of another computer. Whatever they hold has to be let go when what is given back here is dropped.
+    fn routed(&self, peer: &Peer, _exit: Arc<AtomicU64>) -> AppResult<Box<dyn FnMut(Hand) + Send>> {
+        self.hands(peer)
+    }
     fn hands(&self, _peer: &Peer) -> AppResult<Box<dyn FnMut(Hand) + Send>> {
         Err(AppError::unsupported("이 컴퓨터는 아직 조작을 받을 수 없습니다."))
     }
     fn ended(&self, t: &Transfer);
     /// Something in the status is different.
     fn changed(&self);
-    fn desk(&self, _peer:&Peer, _offset:Option<(i32,i32)>)->crate::desk::Desk{Default::default()}
+    fn identify(&self, _peer: &Peer) {}
+    fn desk(&self, _peer: &Peer, _offset: Option<(i32, i32)>) -> crate::desk::Desk {
+        Default::default()
+    }
     /// Tests stay on their own computer.
     fn may_call(&self) -> bool {
         true
@@ -321,13 +327,22 @@ impl Share {
         Ok(n)
     }
     /// The way for the mouse and the keyboard here to another computer, once that has agreed.
-    pub fn desk(&self,id:&str,offset:Option<(i32,i32)>)->AppResult<crate::desk::Desk>{
-        let peer=self.0.home.peers().into_iter().find(|p|p.id==id).ok_or_else(away)?;
-        let at=self.0.place_of(&peer).ok_or_else(away)?;
-        let (tx,mut rx,_stream)=self.0.greet(&peer,at,b'D')?;
+    pub fn identify(&self, id: &str) -> AppResult<()> {
+        let peer = self.0.home.peers().into_iter().find(|p| p.id == id).ok_or_else(away)?;
+        let at = self.0.place_of(&peer).ok_or_else(away)?;
+        let (tx, mut rx, _stream) = self.0.greet(&peer, at, b'I')?;
+        tx.send(&())?;
+        rx.read()
+    }
+    pub fn desk(&self, id: &str, offset: Option<(i32, i32)>) -> AppResult<crate::desk::Desk> {
+        let peer = self.0.home.peers().into_iter().find(|p| p.id == id).ok_or_else(away)?;
+        let at = self.0.place_of(&peer).ok_or_else(away)?;
+        let (tx, mut rx, _stream) = self.0.greet(&peer, at, b'D')?;
         tx.send(&offset)?;
-        let desk:crate::desk::Desk=rx.read()?;
-        if !desk.valid(){return Err(wire::refused(()))}
+        let desk: crate::desk::Desk = rx.read()?;
+        if !desk.valid() {
+            return Err(wire::refused(()));
+        }
         Ok(desk)
     }
     pub fn reach(&self, id: &str) -> AppResult<Reach> {
@@ -341,9 +356,15 @@ impl Share {
             return Err(AppError::new(ErrorCode::PermissionDenied, why));
         }
         // Older hosts discard the greeting and never advertise acknowledgements.
-        let edges = a.message.as_deref() == Some("edges1") || a.message.as_deref()==Some("desk1");
+        let desk = matches!(a.message.as_deref(), Some("desk1" | "desk2"));
+        let edges = desk || a.message.as_deref() == Some("edges1");
         let pulse = edges || a.message.as_deref() == Some("pulse1");
-        if !pulse {return Err(AppError::new(ErrorCode::PermissionDenied,"상대 기기가 연결 확인에 응답하지 않습니다. 양쪽 앱을 업데이트하세요."))}
+        if !pulse {
+            return Err(AppError::new(
+                ErrorCode::PermissionDenied,
+                "상대 기기가 연결 확인에 응답하지 않습니다. 양쪽 앱을 업데이트하세요.",
+            ));
+        }
         let limit = pulse.then_some(Duration::from_secs(1));
         rx.source().set_read_timeout(limit).map_err(wire::gone)?;
         s.set_write_timeout(limit.or(Some(STILL))).map_err(wire::gone)?;
@@ -362,15 +383,29 @@ impl Share {
             });
         }
         let ended = over.clone();
+        let exit = Arc::new(AtomicU64::new(0));
+        let result = exit.clone();
+        let routed = a.message.as_deref() == Some("desk2");
         std::thread::spawn(move || {
             while let Ok(reply) = rx.read::<Answer>() {
+                if routed && reply.ok {
+                    if let Some(v) = reply
+                        .message
+                        .as_deref()
+                        .and_then(|s| s.strip_prefix("exit:"))
+                        .and_then(|s| s.parse::<u64>().ok())
+                    {
+                        result.store(v, Ordering::SeqCst);
+                        break;
+                    }
+                }
                 if !pulse || !reply.ok {
                     break;
                 }
             }
             ended.store(true, Ordering::SeqCst);
         });
-        Ok(Reach { tx, stream: s, over, edges, desk:a.message.as_deref()==Some("desk1") })
+        Ok(Reach { tx, stream: s, over, edges, desk, exit })
     }
     /// Nobody uses this computer from elsewhere any more.
     pub fn let_go(&self) {
@@ -455,12 +490,21 @@ impl Drop for Share {
 
 pub struct Reach {
     pub edges: bool,
-    pub desk:bool,
+    pub desk: bool,
+    exit: Arc<AtomicU64>,
     tx: Arc<Tx>,
     stream: TcpStream,
     over: Arc<AtomicBool>,
 }
 impl Reach {
+    pub fn exit(&self) -> Option<(usize, u8, u16)> {
+        let v = self.exit.load(Ordering::SeqCst);
+        if !(65536..1 << 32).contains(&v) {
+            return None;
+        }
+        let side = ((v >> 16) & 255) as u8;
+        (1..=4).contains(&side).then_some(((v >> 24) as usize, side, v as u16))
+    }
     pub fn connected(&self) -> bool {
         !self.over.load(Ordering::SeqCst)
     }
@@ -751,7 +795,7 @@ impl Inner {
             (&mut &*s).read_exact(&mut kind).map_err(wire::gone)?;
             Ok(match kind[0] {
                 b'P' if self.state().visible.is_some_and(|v| v.elapsed() < VISIBLE) => None,
-                k @ (b'C' | b'F' | b'G' | b'H' | b'D') => {
+                k @ (b'C' | b'F' | b'G' | b'H' | b'D' | b'I') => {
                     let mut h = wire::builder(wire::SESSION)?
                         .local_private_key(&self.me.private)
                         .and_then(snow::Builder::build_responder)
@@ -788,9 +832,16 @@ impl Inner {
                 let offer: Offer = rx.read()?;
                 self.take_in(&peer, &offer, &tx, &mut rx, s)
             }
-            b'D'=>{
-                let offset:Option<(i32,i32)>=rx.read()?;
-                if offset.is_some_and(|(x,y)|x.unsigned_abs()>500000 || y.unsigned_abs()>500000){return Err(wire::refused(()))}
+            b'I' => {
+                rx.read::<()>()?;
+                self.home.identify(&peer);
+                tx.send(&())
+            }
+            b'D' => {
+                let offset: Option<(i32, i32)> = rx.read()?;
+                if offset.is_some_and(|(x, y)| x.unsigned_abs() > 500000 || y.unsigned_abs() > 500000) {
+                    return Err(wire::refused(()));
+                }
                 tx.send(&self.home.desk(&peer, offset))
             }
             b'H' => self.held(&peer, &tx, &mut rx, s),
@@ -823,10 +874,14 @@ impl Inner {
             }
             st.hands = s.try_clone().ok();
         }
-        let r = match self.home.hands(peer) {
+        let exit = Arc::new(AtomicU64::new(0));
+        let r = match self.home.routed(peer, exit.clone()) {
             Err(e) => no(&e.message),
             Ok(mut hands) => (|| {
-                let ack = Answer { ok: true, message: pulse.then(|| if self.home.desk(peer,None).pointer {"desk1"}else{"edges1"}.into()) };
+                let ack = Answer {
+                    ok: true,
+                    message: pulse.then(|| if self.home.desk(peer, None).pointer { "desk2" } else { "edges1" }.into()),
+                };
                 tx.send(&ack)?;
                 let timeout = if pulse { Duration::from_secs(1) } else { STILL };
                 rx.source().set_read_timeout(Some(timeout)).map_err(wire::gone)?;
@@ -839,6 +894,11 @@ impl Inner {
                     match hand {
                         Hand::Pulse if pulse => {
                             hands(Hand::Pulse);
+                            let v = exit.load(Ordering::SeqCst);
+                            if v != 0 {
+                                tx.send(&Answer { ok: true, message: Some(format!("exit:{v}")) })?;
+                                break Ok(());
+                            }
                             tx.send(&ack)?;
                         }
                         hand => hands(hand),

@@ -87,6 +87,7 @@ pub struct Prefs {
     /// `None` means the primary display.
     pub display: Option<String>,
     pub only_playing: bool,
+    pub browser_music: bool,
     pub detail: Detail,
     pub season: Season,
     pub photo: Option<PathBuf>,
@@ -107,6 +108,7 @@ impl Default for Prefs {
             framing: Framing::default(),
             display: None,
             only_playing: false,
+            browser_music: false,
             detail: Detail::default(),
             season: Season::default(),
             photo: None,
@@ -279,6 +281,8 @@ impl Ambient {
     pub fn load(app: &Arc<App>) -> AppResult<Self> {
         let prefs: Prefs = app.store().setting(KEY)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let day = app.store().setting(TODAY)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        #[cfg(windows)]
+        ol_platform_windows::BROWSER_MUSIC.store(prefs.browser_music, std::sync::atomic::Ordering::Relaxed);
         let me = Self {
             app: app.clone(),
             players: players(),
@@ -305,6 +309,8 @@ impl Ambient {
     fn save(&self, next: Prefs) -> AppResult<()> {
         let text = serde_json::to_string(&next).map_err(|_| AppError::internal("설정을 저장하지 못했습니다."))?;
         self.app.store().set_setting(KEY, &text)?;
+        #[cfg(windows)]
+        ol_platform_windows::BROWSER_MUSIC.store(next.browser_music, std::sync::atomic::Ordering::Relaxed);
         *self.prefs.lock().unwrap_or_else(PoisonError::into_inner) = next;
         Ok(())
     }
@@ -373,7 +379,7 @@ impl Ambient {
         json!({
             "prefs": {
                 "on": prefs.on, "scene": prefs.scene, "framing": prefs.framing, "display": prefs.display,
-                "onlyPlaying": prefs.only_playing, "detail": prefs.detail, "ground": prefs.ground, "words": prefs.words, "season": prefs.season,
+                "browserMusic":prefs.browser_music,"onlyPlaying": prefs.only_playing, "detail": prefs.detail, "ground": prefs.ground, "words": prefs.words, "season": prefs.season,
                 "connected": prefs.connected, "hasPhoto": prefs.photo.is_some(),
                 "sound": prefs.sound, "history": prefs.history,
             },
@@ -422,6 +428,16 @@ impl Ambient {
 
     fn heard(self: &Arc<Self>, app: &AppHandle, id: PlayerId, mut track: Track) {
         let connected = self.prefs().connected.contains(&id);
+        #[cfg(windows)]
+        if track.excluded_from_music {
+            self.count(id, &Track::default());
+            self.count_day(false);
+            if let Some(k) = self.now().tracks.get_mut(&slot(id)) {
+                k.track.state = PlayState::Paused
+            }
+            self.announce();
+            return;
+        }
         let unplaced = track.position.is_none();
         let changed = {
             let mut n = self.now();
@@ -761,7 +777,28 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
         return layer::hide(app);
     }
     let p = me.prefs();
-    let playing = me.current().is_some_and(|(_, t)| t.state == PlayState::Playing);
+    let track = me.current();
+    let playing = track.as_ref().is_some_and(|(_, t)| t.state == PlayState::Playing && !t.title.is_empty());
+    #[cfg(windows)]
+    let scene = {
+        static GRACE: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+        static WAS_PLAYING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let was = WAS_PLAYING.swap(playing && p.on, std::sync::atomic::Ordering::SeqCst);
+        let mut since = GRACE.lock().unwrap_or_else(PoisonError::into_inner);
+        let paused = track.as_ref().is_some_and(|(_, t)| t.state == PlayState::Paused && !t.title.is_empty());
+        if playing || !p.on {
+            *since = None;
+        } else if was && since.is_none() {
+            *since = Some(Instant::now());
+            let h = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(3001));
+                let _ = refresh(&h);
+            });
+        }
+        p.on && (playing || (paused && !p.only_playing) || since.is_some_and(|start| start.elapsed() < Duration::from_secs(3)))
+    };
+    #[cfg(not(windows))]
     let scene = p.on && (!p.only_playing || playing);
     me.follow_sound(app, scene);
     if scene {
@@ -880,6 +917,7 @@ mod layer {
                 .skip_taskbar(true)
                 .focused(false)
                 .focusable(false)
+                .transparent(true)
                 .always_on_bottom(true)
                 .shadow(false)
                 .resizable(false)
@@ -889,12 +927,67 @@ mod layer {
                 .map_err(ui)?,
         };
         let h = window.hwnd().map_err(ui)?.0 as isize;
-        backdrop::show(h, area)?;
+        let _guard = FADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        CLOSING.store(false, Ordering::SeqCst);
+        app.state::<Arc<App>>().bus.publish("ambient.fade", None, json!({"on":true}));
+        if !READY.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        if !ATTACHED.swap(true, Ordering::SeqCst) {
+            if let Err(e) = backdrop::show(h, area) {
+                ATTACHED.store(false, Ordering::SeqCst);
+                return Err(e);
+            }
+        } else {
+            ol_platform_windows::overlay::put(h, area)?;
+        }
+        fade_to(h, true);
         wake(app, backdrop::is_seen(h));
         mind(app, h);
         Ok(())
     }
     /// Which watch counts, and whether the scene draws.
+    static ATTACHED: AtomicBool = AtomicBool::new(false);
+    static LEVEL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    static DIRECTION: AtomicBool = AtomicBool::new(false);
+    static CYCLE: AtomicU64 = AtomicU64::new(0);
+    fn fade_to(h: isize, on: bool) {
+        if DIRECTION.swap(on, Ordering::SeqCst) == on {
+            return;
+        }
+        let cycle = CYCLE.fetch_add(1, Ordering::SeqCst) + 1;
+        let from = f64::from(LEVEL.load(Ordering::SeqCst)) / 255.;
+        let goal = if on { 1. } else { 0. };
+        let duration = if on {0.60} else {0.40};
+        std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            loop {
+                let t = (start.elapsed().as_secs_f64() / duration).min(1.);
+                let v = from + (goal - from) * t * t * (3. - 2. * t);
+                {
+                    let _guard = FADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if CYCLE.load(Ordering::SeqCst) != cycle {
+                        return;
+                    }
+                    let alpha = (255. * v).round() as u8;
+                    backdrop::opacity(h, alpha);
+                    LEVEL.store(alpha, Ordering::SeqCst);
+                }
+                if t >= 1. {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(8));
+            }
+        });
+    }
+    static READY: AtomicBool = AtomicBool::new(false);
+    static CLOSING: AtomicBool = AtomicBool::new(false);
+    static FADE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub fn ready(app: &AppHandle) {
+        if !READY.swap(true, Ordering::SeqCst) {
+            let _ = super::refresh(app);
+        }
+    }
     static TURN: AtomicU64 = AtomicU64::new(0);
     static AWAKE: AtomicBool = AtomicBool::new(false);
     /// The page draws, or rests and gives back what it holds on the graphics card.
@@ -933,9 +1026,25 @@ mod layer {
     pub fn hide(app: &AppHandle) -> AppResult<()> {
         if let Some(window) = app.get_webview_window(LABEL) {
             let hwnd = window.hwnd().map_err(|_| AppError::internal("음악 배경화면을 찾지 못했습니다."))?;
-            TURN.fetch_add(1, Ordering::SeqCst);
-            backdrop::hide(hwnd.0 as isize)?;
-            wake(app, false);
+            let _guard = FADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if CLOSING.swap(true, Ordering::SeqCst) {
+                return Ok(());
+            }
+            let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
+            app.state::<Arc<App>>().bus.publish("ambient.fade", None, json!({"on":false}));
+            let handle = app.clone();
+            let h = hwnd.0 as isize;
+            fade_to(h, false);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(415));
+                let _guard = FADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if TURN.load(Ordering::SeqCst) == turn && CLOSING.load(Ordering::SeqCst) {
+                    ATTACHED.store(false, Ordering::SeqCst);
+                    LEVEL.store(0, Ordering::SeqCst);
+                    let _ = backdrop::hide(h);
+                    wake(&handle, false);
+                }
+            });
         }
         Ok(())
     }
@@ -1099,9 +1208,11 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Args {
+            #[serde(default)]
+            ready: bool,
             areas: Vec<Area>,
         }
-        let Args { areas } = parse_args(args)?;
+        let Args { areas, ready } = parse_args(args)?;
         let fits = |a: &Area| {
             let sizes = (1.0..=4000.0).contains(&a.w) && (1.0..=1600.0).contains(&a.h);
             sizes && a.x.is_finite() && a.y.is_finite()
@@ -1110,6 +1221,10 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             return Err(AppError::invalid("버튼의 위치가 올바르지 않습니다."));
         }
         *me(&h).areas.lock().unwrap_or_else(PoisonError::into_inner) = areas;
+        #[cfg(windows)]
+        if ready {
+            layer::ready(&h);
+        }
         layer::listen(&h)?;
         Ok(Value::Null)
     });
@@ -1178,6 +1293,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             framing: Option<Framing>,
             display: Option<String>,
             only_playing: Option<bool>,
+            browser_music: Option<bool>,
             detail: Option<Detail>,
             ground: Option<Ground>,
             words: Option<Words>,
@@ -1194,6 +1310,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         p.on = a.on.unwrap_or(p.on);
         p.scene = a.scene.unwrap_or(p.scene);
         p.framing = a.framing.unwrap_or(p.framing);
+        p.browser_music = a.browser_music.unwrap_or(p.browser_music);
         p.only_playing = a.only_playing.unwrap_or(p.only_playing);
         p.detail = a.detail.unwrap_or(p.detail);
         p.ground = a.ground.unwrap_or(p.ground);
@@ -1204,7 +1321,15 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         if let Some(d) = a.display {
             p.display = Some(d).filter(|d| !d.is_empty());
         }
+        #[cfg(windows)]
+        let reread = p.browser_music != m.prefs().browser_music;
         m.save(p)?;
+        #[cfg(windows)]
+        if reread {
+            if let Ok(t) = m.players.now(PlayerId::System) {
+                m.heard(&h, PlayerId::System, t);
+            }
+        }
         m.announce();
         refresh(&h)?;
         m.fill();

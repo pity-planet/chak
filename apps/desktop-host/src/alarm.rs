@@ -430,10 +430,10 @@ fn turn(app: &AppHandle) {
     };
     let late = (r.since - r.at) / 60;
     let text =
-        if late > 0 { format!("{} · {late}분 전에 울렸어야 합니다", r.label) } else { r.label.clone() };
+        if late > 0 { format!("{} · {late}분 늦게 알람이 울렸습니다.", r.label) } else { r.label.clone() };
     let note = Note {
         about: About::Alarm,
-        title: if sound_off(app) { format!("{} · 소리 꺼짐", r.time) } else { r.time.clone() },
+        title: if sound_off(app) { format!("{} · 소리가 꺼져 있습니다.", r.time) } else { r.time.clone() },
         text,
         buttons: vec![
             ("끄기", "alarm.stop", json!({"token":r.token})),
@@ -475,12 +475,12 @@ fn summary(mut held: Vec<Note>) -> Option<Note> {
         .map(|n| format!("{} {}", n.title.split_whitespace().next().unwrap_or_default(), n.text))
         .collect::<Vec<_>>()
         .join(" · ");
-    Some(Note { title: format!("알람 {}개를 놓쳤습니다", missed.len()), text, ..missed.pop()? })
+    Some(Note { title: format!("알람 {}개를 놓쳤습니다.", missed.len()), text, ..missed.pop()? })
 }
 fn unheard(time: &str, label: &str) -> Note {
     Note {
         about: About::Alarm,
-        title: format!("{time} 알람을 놓쳤습니다"),
+        title: format!("{time} 알람을 놓쳤습니다."),
         text: label.to_owned(),
         buttons: vec![("확인", "", Value::Null)],
         hold: Some(3600.0),

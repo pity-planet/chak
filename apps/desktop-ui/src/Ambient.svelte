@@ -14,6 +14,8 @@
   import Tune, { type Hands } from "./look/Tune.svelte";
 
   let s = $state.raw<AmbientState | null>(null);
+  let shown = $state(false);
+  const win=navigator.userAgent.includes("Windows");
   let visible = $state(true);
   let reduced = $state(false);
   const pulse = new Pulse();
@@ -28,6 +30,7 @@
     const off = follow(["motion"]);
     const stop = subscribe(({ type, payload }) => {
       if (type === "ambient.changed") s = { ...(payload as AmbientState), players: s?.players ?? [] };
+      else if (type === "ambient.fade") {requested=(payload as {on:boolean}).on;shown=requested && painted}
       else if (type === "ambient.visible") visible = (payload as { visible: boolean }).visible;
       else if (type === "settings.changed") reduced = (payload as Settings).motion === "reduced";
     }, () => void load());
@@ -105,13 +108,36 @@
   }
 
   // Which parts can be touched, told again whenever something of the scene may have moved.
+  $effect(()=>{
+    if(!all || !win || painted || !s)return;
+    const cover=s?.cover;
+    let cancelled=false;
+    const ready=async()=>{
+      await document.fonts.ready;
+      if(cancelled)return;
+      const imgs=[...document.querySelectorAll<HTMLImageElement>(".all img")];
+      if(cover){const img=new Image();img.src=cover;imgs.push(img)}
+      await Promise.allSettled(imgs.map(i=>i.decode()));
+      if(cancelled)return;
+      await new Promise(resolve=>setTimeout(resolve,17));
+      if(cancelled)return;
+      painted=true;
+      shown=requested;
+      told="";
+      tell();
+    };
+    const later=setTimeout(()=>void ready(),20);
+    return ()=>{cancelled=true;clearTimeout(later);};
+  });
+  let painted=false;
+  let requested=false;
   let told = "";
   function tell() {
     const areas = !visible || !s?.pressable ? [] : [...document.querySelectorAll<HTMLElement>("[data-area]")].map((el) => { const r = el.getBoundingClientRect(), up = el.dataset["clock"] !== undefined ? 0.02 * innerHeight : 0; return { x: Math.round(r.x - up), y: Math.round(r.y - up), w: Math.round(r.width + 2 * up), h: Math.round(r.height + 2 * up) }; }).filter((a) => a.w > 0 && a.h > 0);
-    const now = JSON.stringify(areas);
+    const now = JSON.stringify({areas,painted});
     if (now === told) return;
     told = now;
-    void call("ambient.areas", { areas }).catch(() => (told = ""));
+    void call("ambient.areas", { areas,ready:painted }).catch(() => (told = ""));
   }
   let all = $state<HTMLElement>();
   $effect(() => {
@@ -124,9 +150,18 @@
   $effect(() => { if (!all) return; const o = new ResizeObserver(tell); o.observe(all); return () => o.disconnect(); });
 </script>
 
-{#if s}<div class="all" bind:this={all}><Tune {s} covers={covers.slice(1)} moving={visible && !reduced && playing} position={pulled ?? at.now} {exact} {aim} {held} {pulse} hands={s.pressable ? hands : null} /></div>{/if}
+{#if s}<div class={["all",{shown:shown||!win,reduced,win}]} bind:this={all}><Tune {s} covers={covers.slice(1)} moving={visible && !reduced && playing} position={pulled ?? at.now} {exact} {aim} {held} {pulse} hands={s.pressable ? hands : null} /></div>{/if}
 
 <style>
-  :global(:root[data-page="ambient"]), :global([data-page="ambient"] body) { background: #000; }
-  .all { position: fixed; inset: 0; }
+  :global(:root[data-page="ambient"]), :global([data-page="ambient"] body) { background: transparent; }
+  .all { position:fixed; inset:0; }
+  .win {background:transparent}
+  .win.shown :global(.fan .card:first-child) {animation:next-cover 440ms cubic-bezier(.22,.7,.2,1)}
+  @keyframes next-cover {from{translate:88% 0}}
+  .win :global(.fan .card){transition:transform 500ms ease-in-out}
+  .win :global(:is(.fan,.song img,.names,.song p)) {opacity:0;transition:opacity 200ms ease-in-out,scale 300ms ease-in-out}
+  .win :global(:is(.fan,.song img)){scale:.965;transition-delay:65ms}
+  .win.shown :global(:is(.fan,.song img,.names,.song p)){opacity:1;scale:1;transition-duration:380ms;transition-delay:115ms}
+  .win.shown :global(:is(.names,.song p)){transition-delay:220ms}
+  .win.reduced :global(*)  {animation:none!important;transition:none!important;scale:1!important}
 </style>

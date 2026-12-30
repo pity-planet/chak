@@ -5,7 +5,7 @@
   import { onMount } from "svelte";
   import { call, subscribe, type MeterPlan, type MeterTell, type MeterView } from "./lib/api";
   import AppIcon from "./lib/AppIcon.svelte";
-  import { css, END, Form, type Spring } from "./look/drop";
+  import { css, Form, springs, type Spring } from "./look/drop";
   import { DropLight, lit, type Aim } from "./look/lamp";
   import { body, center, column, covers, DEPTH, dotBody, list, REACH, ringsBody, SHEET, shape, sheetBody, SIZE } from "./look/meter";
   import { follow } from "./look/paint";
@@ -14,12 +14,17 @@
 
   const LIVELY: Spring = [300, 25], CALM: Spring = [210, 28], WIDE: Spring = [230, 26];
   /** How long the pointer may be away before everything goes back, and how old open figures may get. */
-  const AWAY = 400, OLD = 60_000;
-  const usage = () => call("spend.probe", { codex: "claudeusage" }).catch(() => feedback = "사용량 페이지를 열지 못했습니다");
+  const AWAY = 250, OLD = 60_000;
+  const usage = () => call("spend.probe", { codex: "claudeusage" }).catch(() => feedback = "사용량 페이지를 열지 못했습니다.");
   let feedback = $state("");
+  $effect(()=>{
+    if(!feedback)return;
+    const clear=setTimeout(()=>feedback="",5000);
+    return ()=> clearTimeout(clear);
+  });
   async function probe() {
-    feedback = "확인 중…";
-    feedback = await call("spend.probe", {}).catch(() => "사용량을 확인하지 못했습니다");
+    feedback = "사용량을 확인하고 있습니다.";
+    feedback = await call("spend.probe", {}).catch(() => "사용량을 확인하지 못했습니다.");
   }
   let v = $state.raw<MeterView | null>(null);
   let open = $state<"dot" | "rings" | "sheet">("dot"), at = $state<number | null>(null), pinned = $state(false), detail = $state(false);
@@ -42,7 +47,9 @@
     stage.style.clipPath = hand ? `circle(19px at ${hand.x}px ${hand.y}px)` : now.depth < 0.3 ? "inset(50%)" : css([shape(now, left)]).replace(/"\)$/, `${open === "dot" ? "" : disc()}")`);
     light?.step(Math.min(0.05, Math.max(0.001, t - last)));
     last = t;
+    if(!hand)cover(now);
     frame = going ? requestAnimationFrame(draw) : 0;
+    if(!going && !pinned && open!=="dot" && !stage.matches(":focus-within"))gone();
   }
   /** The wheel below the shape, as a piece of the same cut. */
   const disc = () => { const cx = x(DEPTH / 2, 0), r = 18; return `M${cx - r} ${gear}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`; };
@@ -51,7 +58,8 @@
     // An arm that is out of sight first goes, unseen, to where it will come out.
     if ((from[5] ?? 0) < 0.5 && to.reach > 0) { [from[3], from[4]] = [to.at, to.thick * 0.45]; form = new Form(from); }
     form ??= new Form(from);
-    form.go(goal, place?.reduce ? null : Array<Spring>(6).fill(s), seconds());
+    const [top,bottom,depth]=springs("dock",open!=="dot");
+    form.go(goal, place?.reduce ? null : [top!,bottom!,depth!,s,s,s], seconds());
     cancelAnimationFrame(frame);
     draw();
   }
@@ -63,55 +71,78 @@
     light.aim(to);
   }
   /** What of the window takes the pointer: the shape with a little around it, and the wheel below. */
+  let previous="";
+  let pending=false;
+  let latest:number[][]=[];
+  async function regions(){
+    pending=true;
+    try{
+      do{
+        const boxes=latest;
+        previous=JSON.stringify(boxes);
+        await call("meter.covers",{boxes:boxes as [number,number,number,number][]});
+      }while(previous!==JSON.stringify(latest));
+    }catch{previous=""}finally{pending=false}
+  }
   function cover(b: ReturnType<typeof dotBody>) {
-    const m = open === "sheet" ? 14 : 8, boxes: [number, number, number, number][] = [];
+    const boxes: [number, number, number, number][] = [];
     if (open !== "dot") {
-      const deep = b.depth + m;
+      const deep = Math.ceil(b.depth);
       // The hollows reach further along the edge than the form itself.
-      boxes.push([x(0, 22), b.from - END, 22, b.to - b.from + 2 * END]);
-      boxes.push([x(0, deep), b.from - m, deep, b.to - b.from + 2 * m], [x(0, DEPTH + 4), b.to, DEPTH + 4, gear + 26 - b.to]);
-      if (b.reach > 0) { const long = b.depth + b.reach + m; boxes.push([x(0, long), b.at - b.thick / 2 - m, long, b.thick + 2 * m]); }
+      boxes.push([x(0,deep),b.from,deep,b.to-b.from]);
+      if(deep>=DEPTH-1)boxes.push([x(DEPTH/2-18,36),gear-18,36,36]);
+      if (b.reach > 0) { const long = b.depth + b.reach; boxes.push([x(0, long), b.at - b.thick / 2, long, b.thick]); }
     }
-    void call("meter.covers", { boxes }).catch(() => {});
+    latest=boxes;
+    if(!pending && JSON.stringify(boxes)!==previous)void regions();
   }
   function go(to: typeof open, i: number | null = null, pin = false) {
-    const was = open, had = at;
+    const was = open;
+    epoch++;clearTimeout(leave);leave=0;
     [open, at, pinned] = [to, i, pin];
     if (to !== "sheet") detail = false;
     const b = to === "dot" ? dotBody(dot) : to === "sheet" ? sheetBody() : ringsBody(rings.length, i, now.at, dot);
     bend(b, to === "sheet" ? WIDE : to === "dot" || (was === "rings" && i === null) ? CALM : LIVELY);
     shine(b);
-    if (was !== to || had !== i) cover(b);
+    if(!frame)cover(now);
   }
   const ask = () => { asked = performance.now(); tell({ what: "opened" }); };
   const tell = (e: MeterTell) => void call("meter.tell", e).catch(() => {});
   function look(e: PointerEvent) {
     if (hand || !place) return;
-    clearTimeout(leave); leave = 0;
+    epoch++; clearTimeout(leave); leave=0;
     if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 5) {
       const onButton = (e.target as Element).closest("button");
       if (open !== "sheet" || !onButton) { grab(e.clientX, e.clientY); return; }
     }
     const away = left ? e.clientX : SIZE[0] - e.clientX, along = e.clientY;
     if (open === "dot") {
-      if (away < 12 && !calm && covers(dotBody(dot), along, away, 14)) { go("rings"); ask(); }
+      if (away <= 12 && !calm && covers(dotBody(dot), along, away, 14)) { go("rings"); ask(); }
       return;
     }
     if (performance.now() - asked > OLD) ask();
     if (open !== "rings" || pinned) return;
+    if(!covers(now,along,away,2) && Math.abs(along-gear)>20){gone();return}
     // The arm belongs to its ring, so pointing at the arm changes nothing.
     if (away >= DEPTH) return;
     const near = Math.abs(along - gear) < 26, i = Math.floor((along - column(rings.length, dot)[0] - 6) / 82);
     const next = near ? null : i >= 0 && i < rings.length ? i : at;
     if (next !== at) go("rings", next);
   }
+  let epoch=0;
   function gone() {
+    if(stage?.matches(":focus-visible"))return;
+    if(!place || !stage)return;
+    if(hand || pinned || leave)return;
     calm = false;
-    if (hand || open === "dot" || pinned || leave) return;
+    if (open === "dot") return;
+    const due=++epoch;
     leave = window.setTimeout(() => void call("meter.under", {}).catch(() => false).then((under) => {
-      if (!leave) return;
+      if (!leave || due!==epoch) return;
       leave = 0;
-      if (under) gone(); else if (!hand && !pinned) go("dot");
+      if (hand || pinned || open === "dot" || stage.querySelector(":focus-visible")) return;
+      if (under) gone();
+      else go("dot");
     }), AWAY);
   }
   function grab(px: number, py: number) {
@@ -140,13 +171,13 @@
       cover(dotBody(next.place.dot));
     } else if (open === "rings") {
       const i = at !== null && at < next.rings.length ? at : null;
-      if (next.rings.length !== before?.rings.length || i !== at) { go("rings", i, pinned && i !== null); cover(ringsBody(next.rings.length, i, now.at, next.place.dot)); }
+      if (next.rings.length !== before?.rings.length || i !== at) { go("rings", i, pinned && i !== null); }
     }
   }
   onMount(() => {
     const paint = follow(["motion", "contrast", "palette", "theme"]);
     const load = () => void call("meter.now", {}).then(take, () => {});
-    const end = subscribe(({ type, payload }) => { if (type === "spend.login") feedback = "터미널에서 로그인하면 이어서 보여 줍니다"; else if (type === "meter.changed") take(payload as MeterView); }, load);
+    const end = subscribe(({ type, payload }) => { if (type === "spend.login") feedback = "터미널에서 로그인하면 사용량을 표시합니다."; else if (type === "meter.changed") take(payload as MeterView); }, load);
     void end.then(load);
     return () => { paint(); cancelAnimationFrame(frame); clearTimeout(leave); void end.then((f) => f()); };
   });
@@ -163,11 +194,11 @@
   <div class="choice"><span>{title}</span><div role="radiogroup" aria-label={title}>{#each names as n, i (n)}<button type="button" role="radio" aria-checked={i === chosen} onclick={() => pick(i)}>{n}</button>{/each}</div></div>
 {/snippet}
 {#snippet missing(name: string)}
-  <div class="missing"><span>{name}</span><small>아직 받지 못했습니다</small><button type="button" class="way" onclick={usage}>사용량 보기</button></div>
+  <div class="missing" ><span>{name}</span><small>아직 사용량을 받지 못했습니다.</small><button type="button" class="way" onclick={usage}>사용량 보기</button></div>
 {/snippet}
 {#snippet plan(p: MeterPlan)}
   <section aria-label={p.name}>
-    <header><b>{p.name}</b>{#if p.probe}<button type="button" class="refresh" onclick={probe}>{feedback || "사용량 확인"}</button>{:else if p.bars.length}<small>{p.note}</small>{/if}</header>
+    <header><b>{p.name}</b>{#if p.probe}<button type="button" class="refresh" disabled={feedback.includes("확인하고 있습니다")} onclick={probe}>사용량 확인</button>{:else if p.bars.length}<small>{p.note}</small>{/if}</header>
     {#each usageRows(p.name === "Claude", p.bars) as row (row.name)}
       {const b = $derived(row.value)}
       {#if b}
@@ -175,19 +206,19 @@
       {:else}
         {@render missing(row.name)}
       {/if}
-    {:else}<p>{p.note}</p>{/each}
+    {:else}<p>{p.probe && feedback ? feedback : p.note}</p>{/each}
   </section>
 {/snippet}
 
 <svelte:window onpointerup={() => (press = null)} />
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class={["stage", { left }]} bind:this={stage} onpointermove={look} onpointerleave={gone} onpointerdown={(e) => { if (e.button === 0) press = { x: e.clientX, y: e.clientY }; }}>
+<div class={["stage", { left }]} bind:this={stage} onpointerenter={look} onpointermove={look} onpointerleave={gone} onpointerdown={(e) => { if (e.button === 0) press = { x: e.clientX, y: e.clientY }; }}>
   {#if hand}<span class="drop" style:left={`${hand.x}px`} style:top={`${hand.y}px`}>{@render sparkle(14)}</span>
   {:else if place}
     <span class={["nub", { on: open === "dot" }]} style:left={`${x(2.75, 3.5)}px`} style:top={`${dot - 1.75}px`}></span>
     {#if open === "rings"}
       {#each rings as r, i (r.name)}
-        <button type="button" class="ring" aria-label={`${r.name} ${r.label}`} aria-pressed={pinned && at === i} style:left={`${x(1, 56)}px`} style:top={`${center(rings.length, i, dot) - 28}px`} style:--wait={`${50 + 70 * Math.abs(i - (rings.length - 1) / 2)}ms`} onfocus={() => { if (at !== i) go("rings", i); }} onclick={() => go("rings", i, !(pinned && at === i))}>
+        <button type="button" class="ring" aria-label={`${r.name} ${r.label}`} aria-pressed={pinned && at === i} style:left={`${x(1, 56)}px`} style:top={`${center(rings.length, i, dot) - 28}px`} style:--wait={`${35 + 22 * Math.abs(i - (rings.length - 1) / 2)}ms`} onfocus={() => { if (!pinned && at !== i) go("rings", i); }} onclick={() => go("rings", i, !(pinned && at === i))}>
           <svg viewBox="0 0 56 56" aria-hidden="true">{@render arc(r.share, 16.5, 3, rgb(r.color), 1)}{#if r.second}{@render arc(r.second[0], 21.5, 1.5, rgb(r.color), 0.62)}{/if}</svg>
           <span class="mark">{#if r.app}<AppIcon id={r.app} name={r.name} size={25} />{:else}{@render sparkle(13)}{/if}</span>
           <b>{r.label}</b>{#if r.second}<small>{r.second[1]}</small>{/if}
@@ -199,7 +230,7 @@
           {#if "figures" in arm.says}<div class="figures">{#each arm.says.figures as [value, caption] (caption)}<span><strong>{value}</strong><small>{caption}</small></span>{/each}</div>
           {:else if arm.says.plan.name === "Claude" || arm.says.plan.bars.length}
             {const plan = $derived(arm.says.plan)}
-            {#if plan.probe}<button type="button" class="refresh" onclick={probe}>{feedback || "사용량 확인"}</button>{:else}<em>{plan.note}</em>{/if}
+            {#if plan.probe}<button type="button" class="refresh" onclick={probe}>사용량 확인</button>{:else}<em>{plan.note}</em>{/if}
             {#each usageRows(plan.name === "Claude", plan.bars) as row (row.name)}
             {const p = $derived(row.value)}
             {#if p}
@@ -208,7 +239,7 @@
               {@render missing(row.name)}
             {/if}
           {/each}
-          {:else}<p>{arm.says.plan.note}</p>{/if}
+          {:else}<p role="status">{feedback || arm.says.plan.note}</p>{/if}
         </div>{/key}{/if}
     {:else if open === "sheet" && sheet}{const b = sheetBody()}
       <div class="sheet" role="group" aria-label="AI 사용량" style:left={`${x(0, SHEET[0])}px`} style:top={`${b.from}px`}>
@@ -218,7 +249,7 @@
           <div class="when">{@render choice("기간", PERIODS, sheet.period, (i) => tell({ what: "period", value: i }))}</div>
           <table><thead><tr><th scope="col">모델</th><th scope="col">토큰</th><th scope="col">API 요금</th></tr></thead><tbody>{#each sheet.rows as [name, tokens, cost] (name)}<tr><th scope="row">{name}</th><td>{tokens}</td><td>{cost}</td></tr>{/each}</tbody><tfoot><tr><th scope="row">합계</th><td>{sheet.total[0]}</td><td>{sheet.total[1]}</td></tr></tfoot></table>
           <div class="budget"><span>하루 예산</span><button type="button" aria-label="예산 낮추기" onclick={() => tell({ what: "budget", value: -1 })}>−</button><b>{sheet.budget}</b><button type="button" aria-label="예산 높이기" onclick={() => tell({ what: "budget", value: 1 })}>+</button></div>
-          <small class="note">{sheet.note}</small>
+          <small class="note" role="status">{feedback || sheet.note}</small>
         {:else}
           <div class="plans">{#each sheet.plans.slice(0, 2) as p (p.name)}{@render plan(p)}{/each}</div>
           <div class="low">{@render choice("표시할 값", SHOWS, sheet.show, (i) => tell({ what: "show", value: i }))}{@render choice("위치", EDGES, left ? 0 : 1, (i) => tell({ what: "moved", value: i ? "right" : "left" }))}<button type="button" class="way" onclick={() => (detail = true)}>자세히</button></div>
@@ -235,7 +266,8 @@
   button { padding: 0; border: 0; background: none; color: inherit; font: inherit; }
   .nub { position: absolute; width: 3.5px; height: 3.5px; border-radius: 50%; background: #ffffffe6; opacity: 0; transition: opacity 80ms; } .nub.on { opacity: 1; transition: opacity 160ms 120ms; }
   .drop { position: absolute; display: grid; place-items: center; width: 38px; height: 38px; translate: -50% -50%; border-radius: 50%; }
-  .ring { position: absolute; display: grid; justify-items: center; width: 56px; height: 78px; animation: arrive 260ms cubic-bezier(0.2, 0.9, 0.25, 1) var(--wait) backwards; }
+  .ring :is(b,small) { animation: words 145ms ease-out 225ms backwards; }
+  .ring { position: absolute; display: grid; justify-items: center; width: 56px; height: 78px; animation: arrive 220ms cubic-bezier(0.2, 0.9, 0.25, 1) var(--wait) backwards; }
   .sparkle { display: block; fill: #fff; }
   .ring > svg { width: 56px; height: 56px; fill: none; stroke-linecap: round; } .arc { animation: fill 600ms cubic-bezier(0.2, 0.78, 0.2, 1) calc(var(--wait) + 50ms) backwards; }
   .mark { position: absolute; top: 28px; left: 28px; translate: -50% -50%; } .ring b { position: absolute; top: 51px; font-size: 11.5px; font-weight: 500; line-height: 15px; } .ring small { position: absolute; top: 65px; font-size: 9.5px; line-height: 13px; opacity: 0.6; white-space: nowrap; }
@@ -257,6 +289,6 @@
   .way { height: 28px; border-radius: 14px; background: #ffffff1f; font-size: 12px; font-weight: 500; } .short { position: absolute; top: 16px; right: 18px; width: 60px; }
   table { position: absolute; inset: 104px 18px auto; width: 236px; border-collapse: collapse; font-size: 12px; } th { font-weight: 500; text-align: left; } td, thead th:not(:first-child) { text-align: right; } tr { height: 22px; } thead th { font-size: 10.5px; font-weight: 400; opacity: 0.5; } tfoot tr { height: 30px; } tfoot :is(th, td) { border-top: 1px solid #ffffff24; font-weight: 700; } tbody th { max-width: 118px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .budget { position: absolute; inset: 330px 18px auto; display: grid; grid-template-columns: 1fr 28px 64px 28px; align-items: center; height: 28px; font-size: 12px; font-weight: 500; text-align: center; } .budget span { text-align: left; } .budget button { height: 28px; border-radius: 14px; background: #ffffff24; font-size: 16px; } .note { position: absolute; left: 18px; top: 377px; font-size: 10px; opacity: 0.5; }
-  @keyframes arrive { from { opacity: 0; scale: 0.35; } } @keyframes words { from { opacity: 0; } } @keyframes fill { from { stroke-dasharray: 0 1; } }
+  @keyframes arrive { from { opacity: 0; scale: 0.91; } } @keyframes words { from { opacity: 0; } } @keyframes fill { from { stroke-dasharray: 0 1; } }
   :global(:root[data-motion="reduced"]) .stage * { animation: none; }
 </style>

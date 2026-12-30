@@ -160,10 +160,10 @@ fn plan(id: &'static str, s: [Option<Standing>; 2], need: Need, now: i64, offset
             return None;
         }
         let reset = match (s.over, s.resets_at) {
-            (true, _) => "초기화됨".into(),
+            (true, _) => "사용량이 초기화되었습니다.".into(),
             (false, None) => String::new(),
-            (false, Some(t)) if i == 0 => until(t - now),
-            (false, Some(t)) => on_day(t, offset),
+            (false, Some(t)) if i == 0 =>format!("{}됩니다.",until(t-now)),
+            (false, Some(t)) =>format!("{}됩니다.",on_day(t,offset)),
         };
         Some(Window { name: ["5시간", "주간"][i], used: s.used, reset })
     };
@@ -189,24 +189,24 @@ fn claude_needs(line: StatusLine) -> Need {
     match line {
         StatusLine::None => Need {
             state: "connect",
-            hint: if cfg!(windows) { "사용량을 아주 조금 씁니다" } else { "설정에서 연결하세요" },
+            hint: if cfg!(windows) { "사용량을 확인하면 한도가 조금 줄어듭니다." } else { "설정에서 연결하세요." },
         },
         StatusLine::Ours => Need {
             state: "wait",
             hint: if cfg!(windows) {
-                "사용량을 아주 조금 씁니다"
+                "사용량을 확인하면 한도가 조금 줄어듭니다."
             } else {
-                "Claude Code에서 한 번 대화하세요"
+                "Claude Code에서 한 번 대화하세요."
             },
         },
         StatusLine::Theirs => Need {
             state: "theirs",
-            hint: "Claude Code에 다른 상태 표시줄이 있어\n숫자를 받을 수 없습니다",
+            hint: "Claude Code에서 다른 상태 표시줄을 사용하고 있어\n사용량을 확인할 수 없습니다.",
         },
     }
 }
 #[cfg(any(not(windows), test))]
-const CODEX_NEEDS: Need = Need { state: "use", hint: "Codex를 쓰면 나타납니다" };
+const CODEX_NEEDS: Need = Need { state: "use", hint: "Codex를 사용하면 표시됩니다." };
 
 #[cfg(windows)]
 #[derive(Default)]
@@ -260,13 +260,13 @@ fn codex_plan(app: &AppHandle, records: Limits, now: i64, offset: i32, retry: bo
         });
     }
     let hint = if cache.busy {
-        "사용량 확인 중…"
+        "사용량을 확인하고 있습니다."
     } else {
         match cache.failure {
             Some(Failure::Missing) => "Codex가 없습니다. 공식 설치 안내를 확인하세요.",
-            Some(Failure::Login) => "Codex에 로그인",
+            Some(Failure::Login) => "Codex에 로그인하세요.",
             Some(Failure::Retry) => "사용량을 확인하지 못했습니다. 설정에서 사용량 보기를 누르세요.",
-            None => "사용량 확인 대기 중",
+            None => "사용량 정보를 기다리고 있습니다.",
         }
     };
     let mut result = plan("codex", limits.standing(now, None), Need { state: "use", hint }, now, offset);
@@ -496,7 +496,7 @@ mod shape {
             .collect();
         if out.is_empty() {
             out.push(Ring {
-                name: ["오늘 사용 기록 없음", "7일간 사용 기록 없음", "30일간 사용 기록 없음"][p.period.min(2)].into(),
+                name: ["오늘은 사용 기록이 없습니다.", "지난 7일간 사용 기록이 없습니다.", "지난 30일간 사용 기록이 없습니다."][p.period.min(2)].into(),
                 share: 0.0,
                 label: "0".into(),
                 second: None,
@@ -692,11 +692,11 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
                 CodexAction::Claude => Ok(json!(probe::start(&app)?)),
                 CodexAction::Install => {
                     app.state::<Arc<App>>().platform.open_url("https://developers.openai.com/codex/cli/")?;
-                    Ok(json!("Codex 공식 설치 안내를 열었습니다"))
+                    Ok(json!("Codex 공식 설치 안내를 열었습니다."))
                 }
                 CodexAction::Login => {
                     crate::codex_win::login()?;
-                    Ok(json!("로그인 창을 열었습니다"))
+                    Ok(json!("로그인 창을 열었습니다."))
                 }
                 action @ (CodexAction::ClaudeInstall
                 | CodexAction::GeminiInstall
@@ -711,14 +711,14 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
                         _ => "https://ai.dev/usage",
                     };
                     app.state::<Arc<App>>().platform.open_url(url)?;
-                    Ok(json!("공식 페이지를 열었습니다"))
+                    Ok(json!("공식 페이지를 열었습니다."))
                 }
                 CodexAction::Retry => {
                     let now = crate::focus::unix();
                     let records =
                         app.state::<Spend>().book.lock().unwrap_or_else(PoisonError::into_inner).codex_limits();
                     codex_plan(&app, records, now, 0, true);
-                    Ok(json!("확인 중…"))
+                    Ok(json!("사용량을 확인하고 있습니다."))
                 }
             }
         });
@@ -858,12 +858,12 @@ mod tests {
             540,
         );
         let [five, week] = p.windows.map(Option::unwrap);
-        assert_eq!((five.name, five.used, five.reset.as_str()), ("5시간", 47.0, "2시간 10분 뒤 초기화"));
-        assert_eq!((week.name, week.used, week.reset.as_str()), ("주간", 91.0, "토요일 오전 10시 초기화"));
+        assert_eq!((five.name, five.used, five.reset.as_str()), ("5시간", 47.0, "2시간 10분 뒤 초기화됩니다."));
+        assert_eq!((week.name, week.used, week.reset.as_str()), ("주간", 91.0, "토요일 오전 10시 초기화됩니다."));
         assert_eq!((p.age.as_deref(), p.hint, p.state), (Some("25분 전 기준"), None, None));
         // Over: nothing used, and no age for a figure that is no longer shown.
         let p = plan("codex", [s(0.0, None, true, None), None], CODEX_NEEDS, now, 540);
-        assert_eq!(p.windows[0].as_ref().map(|w| (w.used, w.reset.as_str())), Some((0.0, "초기화됨")));
+        assert_eq!(p.windows[0].as_ref().map(|w| (w.used, w.reset.as_str())), Some((0.0, "사용량이 초기화되었습니다.")));
         assert_eq!((p.windows[1].is_none(), p.age, p.hint), (true, None, None));
         // Without a figure there is only the way to get one.
         let claude = |figures, line| plan("claude", figures, claude_needs(line), now, 540);

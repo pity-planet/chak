@@ -61,6 +61,24 @@ fn refresh_row(app: &App) {
         let _ = app.store().set_setting(LOCKED, "0");
     }
 }
+static TRACK: Mutex<Option<(isize, Rect, Rect)>> = Mutex::new(None);
+pub fn follow() {
+    let Ok(guard) = TRACK.try_lock() else { return };
+    if let Some((h, base, frame)) = *guard {
+        let r = ol_platform_windows::veil::attached(frame, frame);
+        let mut at = base;
+        if base.x == frame.x {
+            at.x = r.x
+        }
+        if base.x + base.w == frame.x + frame.w {
+            at.x = r.x + r.w - base.w
+        }
+        if base.y == frame.y {
+            at.y = r.y
+        }
+        let _ = overlay::put(h, at);
+    }
+}
 static HANDLE: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 /// For what a key of the row shows.
 pub fn know(app: &AppHandle) {
@@ -138,7 +156,8 @@ pub fn show(app: &AppHandle, z: &Zone, said: Said) {
             };
             // It stays where it came out; the pointer may tremble along the edge meanwhile.
             if !app.get_webview_window(LABEL).is_some_and(|w| w.is_visible().unwrap_or(false)) {
-                let _ = overlay::put(h, at);
+                *TRACK.lock().unwrap_or_else(PoisonError::into_inner) = Some((h, at, *s));
+                follow();
                 let _ = overlay::show(h);
             }
             Some(share)
@@ -148,6 +167,7 @@ pub fn show(app: &AppHandle, z: &Zone, said: Said) {
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(600));
                 if TURN.load(Ordering::SeqCst) == turn && app.get_webview_window(LABEL).is_some() {
+                    TRACK.lock().unwrap_or_else(PoisonError::into_inner).take();
                     overlay::hide(h);
                 }
             });

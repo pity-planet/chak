@@ -1,0 +1,11 @@
+# 0.7.0 이어서 볼 곳 (2026-12-31)
+- 50·20 배치와 세 기기 이동 코드를 연결했습니다. 실제 화면과 복귀 조건을 확인하세요. apps/desktop-host/src/share_board.rs:84, share.rs:1078
+- 20 파일은 가장자리에서 복사 표시가 뜰 때 놓으면 기존 전송으로 보냅니다. 원격 폴더 지정은 지원하지 않습니다. crates/platform-windows/src/catch.rs:80
+- 49 검색의 조종 단추와 최근 기기 선택을 연결했습니다. 키보드로 시작과 복귀를 확인하세요. apps/desktop-ui/src/Palette.svelte:115
+- 48 iPad 입력과 글 공유를 연결했습니다. 실제 페어링과 돌아오는 변을 확인하세요. apps/desktop-host/src/share_tablet.rs:106
+- Mac 송수신 규약을 적었습니다. Mac 구현과 상호 운용 확인이 남았습니다. docs/windows/MAC.md:185
+- 106 제목 표시줄과 크기 변경을 구별합니다. 재시작과 최소 크기를 확인하세요. apps/desktop-host/src/over_win.rs:406
+- Meter가 보이는 변을 따르고 포인터 이탈을 다시 확인합니다. 고정과 60Hz 이상 측정이 남았습니다. apps/desktop-ui/src/Meter.svelte:133
+- 배경 전환과 음악 분류를 연결했습니다. 곡 순서와 영상 재생 중 보관함을 확인하세요. apps/desktop-host/src/ambient_commands.rs:781, crates/platform-windows/src/player.rs:34
+- 아이폰 알림 재연결과 안내 문장을 고쳤습니다. 실제 해제 알림이 한 번만 오는지 확인하세요. apps/desktop-host/src/iphone_win.rs:707
+- 후속 Rust 시험 48개 통과, 입력 장치 시험 2개 제외. 전체 검증은 외부 스크립트에서 진행하세요. 앞선 294개와 UI 274개는 이전 작업 기록입니다.

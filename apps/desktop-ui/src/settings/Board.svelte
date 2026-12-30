@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { ShareState } from "../lib/api";
-  let {data,move}:{data:ShareState;move:(id:string,position:[number,number])=>void}=$props();
+  let {data,move,identify}:{data:ShareState;identify:()=>void;move:(id:string,position:[number,number])=>void}=$props();
   let drag=$state<{id:string;x:number;y:number;dx:number;dy:number}|null>(null);
   const panels=$derived(Object.entries(data.board??{}).flatMap(([id,g])=>g.desk.screens.map((r,i)=>({
-    ...r,id,left:r.x+g.x,top:r.y+g.y,name:(id?data.peers.find(p=>p.id===id)?.name:data.name)+' '+(i+1)
+    ...r,id,left:r.x+g.x,top:r.y+g.y,name:(id==="tablet"?"iPad":id?data.peers.find(p=>p.id===id)?.name:data.name)+' '+(i+1)
   }))));
   const left=$derived(Math.min(...panels.map(p=>p.left)));
   const top=$derived(Math.min(...panels.map(p=>p.top)));
@@ -23,8 +23,9 @@
   }
 </script>
 <div class="card">
-  <b>화면 배치 · 시험 중</b>
-  <span class="note">기기를 끌거나 화살표로 옮기세요. Shift를 누르면 1cm씩 옮깁니다. 이 PC의 화면은 Windows에서 옮기세요.</span>
+  <div class="board-title"><b>화면 배치 · 시험 중</b>
+  <button class="btn" type="button" onclick={identify}>화면 확인</button></div>
+  <span class="note">기기를 끌거나 화살표로 옮기세요. Shift를 누르면 1cm씩 옮깁니다.</span>
   <div class="board" bind:clientWidth={pixels}>
     {#each panels as p}
 
@@ -41,17 +42,19 @@
       </button>
     {/each}
   </div>
+  {#if data.board?.["tablet"]}<span class="note">iPad · 마우스 · 키보드{data.board["tablet"].desk.clipboard?" · 텍스트 클립보드":""}</span>{/if}
   {#each data.peers.filter(p=>p.linked) as p}
     {#each [data.board?.[p.id]] as g}
     {#if g}
-      <span class="note">{p.name} · {g.desk.pointer && g.desk.keyboard ? "마우스 · 키보드" : g.known ? "상대 기기에서 조작 허용이 꺼져 있습니다" : "화면 정보가 없습니다 · 한 화면으로 표시"}{g.desk.clipboard && p.clipboard?" · 클립보드":""}{g.desk.files?" · 파일":""}</span>
+      <span class="note">{p.name} · {g.desk.pointer && g.desk.keyboard ? "마우스 · 키보드" : g.known ? "상대 기기에서 조작 허용이 꺼져 있습니다." : "화면 정보를 받을 수 없어 한 화면으로 표시합니다."}{g.desk.clipboard && p.clipboard?" · 클립보드":""}{g.desk.files?" · 파일":""}</span>
     {/if}
     {/each}
   {/each}
 </div>
 <style>
+.board-title{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .board{position:relative;height:200px;overflow:hidden;background:color-mix(in srgb,currentColor 5%,transparent);border-radius:12px;margin:10px 0}
-button{position:absolute;color:inherit;border:1px solid currentColor;border-radius:5px;background:color-mix(in srgb,#559bee 24%,transparent);cursor:grab;touch-action:none;overflow:hidden;padding:0;font:inherit;font-size:12px}
+.board button{position:absolute;color:inherit;border:1px solid currentColor;border-radius:5px;background:color-mix(in srgb,#559bee 24%,transparent);cursor:grab;touch-action:none;overflow:hidden;padding:0;font:inherit;font-size:12px}
 button:disabled{background:transparent;cursor:default;opacity:1}
 button:focus-visible{outline:2px solid currentColor;z-index:1}
 span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

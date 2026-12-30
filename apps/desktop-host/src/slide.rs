@@ -260,6 +260,11 @@ fn density(d: &Display) -> f64 {
 }
 
 fn room(d: &Display) -> Rect {
+    #[cfg(windows)]
+    {
+        ol_platform_windows::veil::attached(d.frame, Rect::new(d.frame.x, d.work_area.y, d.frame.w, d.work_area.h))
+    }
+    #[cfg(not(windows))]
     if HANGS {
         Rect::new(d.frame.x, d.work_area.y, d.frame.w, d.work_area.h)
     } else {

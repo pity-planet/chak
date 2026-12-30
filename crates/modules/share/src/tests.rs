@@ -28,8 +28,21 @@ impl Room {
     }
 }
 impl Home for Room {
-    fn desk(&self,peer:&Peer,_offset:Option<(i32,i32)>)->crate::desk::Desk{
-        crate::desk::Desk{screens:vec![crate::desk::Screen{w:4000,h:2500,width:1600,height:1000,dpi:96,..Default::default()}],pointer:peer.hands,keyboard:peer.hands,clipboard:peer.clipboard,files:true}
+    fn desk(&self, peer: &Peer, _offset: Option<(i32, i32)>) -> crate::desk::Desk {
+        crate::desk::Desk {
+            screens: vec![crate::desk::Screen {
+                w: 4000,
+                h: 2500,
+                width: 1600,
+                height: 1000,
+                dpi: 96,
+                ..Default::default()
+            }],
+            pointer: peer.hands,
+            keyboard: peer.hands,
+            clipboard: peer.clipboard,
+            files: true,
+        }
     }
     fn name(&self) -> String {
         self.name.into()
@@ -324,45 +337,45 @@ fn hands_reach_only_who_allows_them_and_let_go_at_the_end() {
 }
 
 #[test]
-fn permission_revocation_releases_idle_input(){
- let (ra,a,rb,b)=two();
- let id=&ra.peers()[0].id;
- assert!(!a.desk(id,None).unwrap().pointer);
- rb.set(|p|p.hands=true);
- assert!(a.desk(id,None).unwrap().pointer);
- let line=a.reach(id).unwrap();
- assert!(line.desk);
- rb.set(|p|p.hands=false);
- until("revoked",|| !line.connected());
- until("released",|| !b.receiving_input());
+fn permission_revocation_releases_idle_input() {
+    let (ra, a, rb, b) = two();
+    let id = &ra.peers()[0].id;
+    assert!(!a.desk(id, None).unwrap().pointer);
+    rb.set(|p| p.hands = true);
+    assert!(a.desk(id, None).unwrap().pointer);
+    let line = a.reach(id).unwrap();
+    assert!(line.desk);
+    rb.set(|p| p.hands = false);
+    until("revoked", || !line.connected());
+    until("released", || !b.receiving_input());
 }
 #[test]
-fn remote_shutdown_breaks_idle_control(){
- let (ra,a,rb,b)=two();
- rb.set(|p|p.hands=true);
- let line=a.reach(&ra.peers()[0].id).unwrap();
- b.stop();
- until("quit",|| !line.connected());
+fn remote_shutdown_breaks_idle_control() {
+    let (ra, a, rb, b) = two();
+    rb.set(|p| p.hands = true);
+    let line = a.reach(&ra.peers()[0].id).unwrap();
+    b.stop();
+    until("quit", || !line.connected());
 }
 #[test]
-fn silent_controller_releases_keys(){
- let (ra,a,rb,b)=two();
- rb.set(|p|p.hands=true);
- let peer=&ra.peers()[0];
- let (tx,mut rx,_s)=a.0.greet(peer,a.0.place_of(peer).unwrap(),b'H').unwrap();
- tx.send(&Hand::Media{m:0}).unwrap();
- assert!(rx.read::<Answer>().unwrap().ok);
- tx.send(&Hand::Keys{k:[8,0,4,0,0,0,0,0]}).unwrap();
- let start=Instant::now();
- until("no pulse",||!b.receiving_input());
- assert!(start.elapsed()<Duration::from_secs(2));
- assert!(rb.hands.lock().unwrap().1);
+fn silent_controller_releases_keys() {
+    let (ra, a, rb, b) = two();
+    rb.set(|p| p.hands = true);
+    let peer = &ra.peers()[0];
+    let (tx, mut rx, _s) = a.0.greet(peer, a.0.place_of(peer).unwrap(), b'H').unwrap();
+    tx.send(&Hand::Media { m: 0 }).unwrap();
+    assert!(rx.read::<Answer>().unwrap().ok);
+    tx.send(&Hand::Keys { k: [8, 0, 4, 0, 0, 0, 0, 0] }).unwrap();
+    let start = Instant::now();
+    until("no pulse", || !b.receiving_input());
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert!(rb.hands.lock().unwrap().1);
 }
 #[test]
-fn broken_stream_releases_receiver(){
- let (ra,a,rb,b)=two();
- rb.set(|p|p.hands=true);
- let line=a.reach(&ra.peers()[0].id).unwrap();
- line.stream.shutdown(Shutdown::Both).unwrap();
- until("disconnect",||!b.receiving_input() && !line.connected());
+fn broken_stream_releases_receiver() {
+    let (ra, a, rb, b) = two();
+    rb.set(|p| p.hands = true);
+    let line = a.reach(&ra.peers()[0].id).unwrap();
+    line.stream.shutdown(Shutdown::Both).unwrap();
+    until("disconnect", || !b.receiving_input() && !line.connected());
 }

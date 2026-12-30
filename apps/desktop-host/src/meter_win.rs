@@ -22,6 +22,7 @@ const MARGIN: f64 = NUB.1 / 2.0 + 4.0;
 const HAND: f64 = 24.0;
 
 struct Up {
+    screen: Rect,
     area: Rect,
     k: f64,
     edge: Edge,
@@ -33,11 +34,13 @@ impl Up {
     /// Where the middle of the dot is on the screen, and the upper left corner of the window.
     fn place(&self) -> (f64, Rect) {
         let (a, k) = (&self.area, self.k);
+        let room = ol_platform_windows::veil::attached(self.screen, *a);
+        let a = &room;
         let y = at_height(a, k, self.height);
         let (w, h) = (SIZE.0 * k, SIZE.1 * k);
         // Beside the dot, but so that all of it is on the screen.
         let top = if a.h <= h { a.y + (a.h - h) / 2.0 } else { (y - h / 2.0).clamp(a.y, a.y + a.h - h) };
-        let x = if self.edge == Edge::Left { a.x } else { a.x + a.w - w };
+        let x = if self.edge == Edge::Left { room.x } else { room.x + room.w - w };
         (y, Rect::new(x, top, w, h))
     }
     fn dot(&self) -> f64 {
@@ -63,6 +66,20 @@ fn height_of(a: &Rect, k: f64, y: f64) -> f64 {
     ((y - a.y - MARGIN * k) / room).clamp(0.0, 1.0)
 }
 
+static FOLLOW: Mutex<Option<(isize, Rect)>> = Mutex::new(None);
+fn follow() {
+    crate::edges::follow();
+    crate::bar::follow();
+    let Some(up) = UP.try_lock().ok() else { return };
+    let Some(u) = up.as_ref() else { return };
+    let Ok(mut last) = FOLLOW.try_lock() else { return };
+    if let Some((h, old)) = last.as_mut() {
+        let at = u.place().1;
+        if (at.x != old.x || at.y != old.y) && overlay::put(*h, at).is_ok() {
+            *old = at
+        }
+    }
+}
 static UP: Mutex<Option<Up>> = Mutex::new(None);
 static FIGURES: Mutex<(Vec<Ring>, Option<Sheet>)> = Mutex::new((Vec::new(), None));
 /// What of the window takes the pointer now, in its pixels.
@@ -112,6 +129,8 @@ fn stand(app: &AppHandle) {
     let Some(h) = build(app) else { return };
     let Some((at, nub)) = held(&UP).as_ref().map(|u| (u.place().1, u.nub())) else { return };
     let _ = overlay::put(h, at);
+    *held(&FOLLOW) = Some((h, at));
+    *held(&SPOTS) = vec![nub];
     overlay::cut(h, &[nub]);
     let _ = overlay::show(h);
     tell(app);
@@ -121,7 +140,8 @@ fn act(app: &AppHandle, what: Do) {
         Do::Show { area, at: (edge, height), reduce, listener } => {
             let displays = app.state::<Arc<App>>().platform.list_displays().unwrap_or_default();
             let k = displays.iter().find(|d| d.work_area == area).map_or(1.0, |d| d.scale);
-            *held(&UP) = Some(Up { area, k, edge, height, reduce, listener });
+            let screen = displays.iter().find(|d| d.work_area == area).map_or(area, |d| d.frame);
+            *held(&UP) = Some(Up { screen, area, k, edge, height, reduce, listener });
             stand(app);
         }
         Do::Style { reduce } => {
@@ -131,6 +151,7 @@ fn act(app: &AppHandle, what: Do) {
             tell(app);
         }
         Do::Hide => {
+            held(&FOLLOW).take();
             if held(&UP).take().is_some() {
                 tell(app);
             }
@@ -145,6 +166,7 @@ fn act(app: &AppHandle, what: Do) {
     }
 }
 pub fn listen(app: &AppHandle) {
+    ol_platform_windows::veil::follow_edge(follow);
     let h = app.clone();
     meter::draw_with(Box::new(move |what| act(&h, what)));
 }
@@ -291,7 +313,7 @@ mod tests {
         let area = Rect::new(0.0, 0.0, 2880.0, 1700.0);
         for edge in [Edge::Left, Edge::Right] {
             for height in [0.0, 0.3, 0.5, 1.0] {
-                let u = Up { area, k: 2.0, edge, height, reduce: false, listener: Arc::new(|_| {}) };
+                let u = Up { screen: area, area, k: 2.0, edge, height, reduce: false, listener: Arc::new(|_| {}) };
                 let (y, w) = u.place();
                 assert!(w.y >= 0.0 && w.y + w.h <= 1700.0 && (74.0..=1626.0).contains(&y), "{height}");
                 assert!((height_of(&area, 2.0, y) - height).abs() < 1e-9);

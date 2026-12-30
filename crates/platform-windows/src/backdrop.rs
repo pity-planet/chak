@@ -20,7 +20,13 @@ pub fn show(hwnd: isize, area: Rect) -> AppResult<()> {
         // It fills the screen, and Windows would take it for an app in full screen and keep a hidden taskbar away. This is
         // the mark the system has for windows that are none.
         SetPropW(window, windows::core::w!("NonRudeHWND"), Some(HANDLE(1 as _))).map_err(|_| failed())?;
-        SetLayeredWindowAttributes(window, Default::default(), 255, LWA_ALPHA).map_err(|_| failed())?;
+        SetLayeredWindowAttributes(
+            window,
+            Default::default(),
+            if IsWindowVisible(window).as_bool() { 255 } else { 0 },
+            LWA_ALPHA,
+        )
+        .map_err(|_| failed())?;
         let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED;
         SetWindowPos(window, Some(HWND_BOTTOM), 0, 0, 0, 0, how).map_err(|_| failed())?;
         // An unseen frame around it would leave a rim of the wallpaper.
@@ -72,6 +78,10 @@ pub fn is_seen(hwnd: isize) -> bool {
     look.free.len() * 25 > PLACES.0 * PLACES.1
 }
 
+pub fn opacity(hwnd: isize, level: u8) {
+    // SAFETY: the wallpaper owns this layered HWND; a closed handle fails.
+    let _ = unsafe { SetLayeredWindowAttributes(HWND(hwnd as _), Default::default(), level, LWA_ALPHA) };
+}
 pub fn hide(hwnd: isize) -> AppResult<()> {
     // SAFETY: The handle is opaque and SetWindowPos validates it. No pointers are passed.
     unsafe {
