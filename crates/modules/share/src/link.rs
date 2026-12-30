@@ -73,6 +73,7 @@ pub trait Home: Send + Sync {
     fn ended(&self, t: &Transfer);
     /// Something in the status is different.
     fn changed(&self);
+    fn desk(&self, _peer:&Peer, _offset:Option<(i32,i32)>)->crate::desk::Desk{Default::default()}
     /// Tests stay on their own computer.
     fn may_call(&self) -> bool {
         true
@@ -320,6 +321,15 @@ impl Share {
         Ok(n)
     }
     /// The way for the mouse and the keyboard here to another computer, once that has agreed.
+    pub fn desk(&self,id:&str,offset:Option<(i32,i32)>)->AppResult<crate::desk::Desk>{
+        let peer=self.0.home.peers().into_iter().find(|p|p.id==id).ok_or_else(away)?;
+        let at=self.0.place_of(&peer).ok_or_else(away)?;
+        let (tx,mut rx,_stream)=self.0.greet(&peer,at,b'D')?;
+        tx.send(&offset)?;
+        let desk:crate::desk::Desk=rx.read()?;
+        if !desk.valid(){return Err(wire::refused(()))}
+        Ok(desk)
+    }
     pub fn reach(&self, id: &str) -> AppResult<Reach> {
         let peer = self.0.home.peers().into_iter().find(|p| p.id == id).ok_or_else(away)?;
         let at = self.0.place_of(&peer).ok_or_else(away)?;
@@ -331,8 +341,9 @@ impl Share {
             return Err(AppError::new(ErrorCode::PermissionDenied, why));
         }
         // Older hosts discard the greeting and never advertise acknowledgements.
-        let edges = a.message.as_deref() == Some("edges1");
+        let edges = a.message.as_deref() == Some("edges1") || a.message.as_deref()==Some("desk1");
         let pulse = edges || a.message.as_deref() == Some("pulse1");
+        if !pulse {return Err(AppError::new(ErrorCode::PermissionDenied,"상대 기기가 연결 확인에 응답하지 않습니다. 양쪽 앱을 업데이트하세요."))}
         let limit = pulse.then_some(Duration::from_secs(1));
         rx.source().set_read_timeout(limit).map_err(wire::gone)?;
         s.set_write_timeout(limit.or(Some(STILL))).map_err(wire::gone)?;
@@ -359,7 +370,7 @@ impl Share {
             }
             ended.store(true, Ordering::SeqCst);
         });
-        Ok(Reach { tx, stream: s, over, edges })
+        Ok(Reach { tx, stream: s, over, edges, desk:a.message.as_deref()==Some("desk1") })
     }
     /// Nobody uses this computer from elsewhere any more.
     pub fn let_go(&self) {
@@ -398,6 +409,7 @@ impl Share {
     }
     /// After sleep, or in another network, no old connection is worth waiting for.
     pub fn wake(&self) {
+        self.let_go();
         let links: Vec<_> = self.0.state().links.drain().map(|(_, l)| l).collect();
         for l in links {
             let _ = l.stream.shutdown(Shutdown::Both);
@@ -443,6 +455,7 @@ impl Drop for Share {
 
 pub struct Reach {
     pub edges: bool,
+    pub desk:bool,
     tx: Arc<Tx>,
     stream: TcpStream,
     over: Arc<AtomicBool>,
@@ -738,7 +751,7 @@ impl Inner {
             (&mut &*s).read_exact(&mut kind).map_err(wire::gone)?;
             Ok(match kind[0] {
                 b'P' if self.state().visible.is_some_and(|v| v.elapsed() < VISIBLE) => None,
-                k @ (b'C' | b'F' | b'G' | b'H') => {
+                k @ (b'C' | b'F' | b'G' | b'H' | b'D') => {
                     let mut h = wire::builder(wire::SESSION)?
                         .local_private_key(&self.me.private)
                         .and_then(snow::Builder::build_responder)
@@ -775,6 +788,11 @@ impl Inner {
                 let offer: Offer = rx.read()?;
                 self.take_in(&peer, &offer, &tx, &mut rx, s)
             }
+            b'D'=>{
+                let offset:Option<(i32,i32)>=rx.read()?;
+                if offset.is_some_and(|(x,y)|x.unsigned_abs()>500000 || y.unsigned_abs()>500000){return Err(wire::refused(()))}
+                tx.send(&self.home.desk(&peer, offset))
+            }
             b'H' => self.held(&peer, &tx, &mut rx, s),
             _ => {
                 let id = rx.read::<Fetch>()?.id;
@@ -808,7 +826,7 @@ impl Inner {
         let r = match self.home.hands(peer) {
             Err(e) => no(&e.message),
             Ok(mut hands) => (|| {
-                let ack = Answer { ok: true, message: pulse.then(|| "edges1".into()) };
+                let ack = Answer { ok: true, message: pulse.then(|| if self.home.desk(peer,None).pointer {"desk1"}else{"edges1"}.into()) };
                 tx.send(&ack)?;
                 let timeout = if pulse { Duration::from_secs(1) } else { STILL };
                 rx.source().set_read_timeout(Some(timeout)).map_err(wire::gone)?;

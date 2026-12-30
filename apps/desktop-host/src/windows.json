@@ -387,6 +387,7 @@
     "selection.run",
     "settings.get",
     "share.drive",
+    "share.let_go",
     "share.send",
     "share.status",
     "shot.apply",

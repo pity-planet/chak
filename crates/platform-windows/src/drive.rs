@@ -49,6 +49,7 @@ pub trait Far: Send {
 pub enum To {
     /// The chosen one, if there is one.
     Phone(Option<String>),
+    Tablet{only:String,side:u8,width:i32,height:i32,along:u16,live:Arc<dyn Fn()->bool+Send+Sync>},
     Paper,
     Far(Box<dyn Far>, Whose),
 }
@@ -287,10 +288,19 @@ fn run(
     caps: bool,
     told: &Arc<dyn Fn(Told) + Send + Sync>,
 ) -> Told {
+    let mut pad=None;
     let mut _phone = None;
     let (ear, whose) = match goal {
         To::Paper => (Ear::Paper, Whose::Phone),
         To::Far(f, whose) => (Ear::Far(f), whose),
+        To::Tablet{only,side,width,height,along,live}=>{
+         let Ok(Some((device,phone)))=crate::iphone::find(Some(&only))else{return Told::Refused};
+         if device.id!=only || !device.model.starts_with("iPad"){return Told::Refused}
+         let Ok(h)=Hid::new(&only,true) else{return Told::Refused};
+         _phone=Some(phone);
+         pad=Some((TabletMotion::new(side,width,height,along),live));
+         (Ear::Phone(h),Whose::Tablet)
+        }
         To::Phone(wanted) => {
             let Ok(Some((device, phone))) = crate::iphone::find(wanted.as_deref()) else { return Told::Refused };
             let Ok(h) = Hid::new(&device.id, true) else { return Told::Refused };
@@ -311,11 +321,17 @@ fn run(
             return Told::Ended;
         }
     }
+    if pad.is_some(){
+      let Ear::Phone(h)=&ear else{return Told::Refused};
+      if h.heard_by()!=(1,1) || crate::adapter::locked() || pad.as_ref().is_some_and(|(_,ok)|!ok()){return Told::Refused}
+    }
     let Some(hooks) = Hooks::new(to, by, caps, whose) else { return Told::Refused };
     told(Told::Began);
     let mut last = Instant::now();
     let end = 'on: loop {
-        let mut next = match from.recv_timeout(if matches!(ear, Ear::Far(_)) {
+        if matches!(ear,Ear::Far(_)) && !ear.there(){break Told::Lost}
+        if pad.as_ref().is_some_and(|(_,live)|!live() || !ear.there() || crate::adapter::locked()){break Told::Lost}
+        let mut next = match from.recv_timeout(if matches!(ear, Ear::Far(_)) || pad.is_some() {
             Duration::from_millis(100)
         } else {
             Duration::from_secs(1)
@@ -352,10 +368,16 @@ fn run(
             if matches!(now, Out::End) {
                 break 'on Told::Ended;
             }
-            if matches!(ear, Ear::Far(_)) && crate::adapter::locked() {
+            if matches!(ear, Ear::Far(_)) && (!ear.there() || crate::adapter::locked()) {
                 break 'on Told::Ended;
             }
-            if !ear.tell(&now) && (matches!(ear, Ear::Far(_)) || !ear.there()) {
+            if let Some((motion,live))=&mut pad{
+              if !live() || crate::adapter::locked(){break 'on Told::Ended}
+              if let Out::Mouse{buttons,dx,dy,..}=&now{
+               if motion.back(*buttons,*dx,*dy,began.elapsed()){break 'on Told::Ended}
+              }
+            }
+            if !ear.tell(&now) && (pad.is_some() || matches!(ear, Ear::Far(_)) || !ear.there()) {
                 break 'on Told::Lost;
             }
         }
@@ -368,9 +390,33 @@ fn run(
     end
 }
 
+struct TabletMotion{side:u8,x:i32,y:i32,width:i32,height:i32,first:Option<Duration>}
+impl TabletMotion{
+ fn new(side:u8,width:i32,height:i32,along:u16)->Self{
+ let at=|n:i32| (i64::from(n)*i64::from(along)/65536) as i32;
+ let (x,y)=match side{1=>(width,at(height)),2=>(at(width),height),3=>(0,at(height)),_=>(at(width),0)};
+ Self{side,x,y,width,height,first:None}
+ }
+ fn back(&mut self,buttons:u8,dx:i32,dy:i32,now:Duration)->bool{
+ self.x=self.x.saturating_add(dx).clamp(0,self.width);
+ self.y=self.y.saturating_add(dy).clamp(0,self.height);
+ let out=match self.side{1=>self.x==self.width&&dx>0,2=>self.y==self.height&&dy>0,3=>self.x==0&&dx<0,4=>self.y==0&&dy<0,_=>false};
+ if !out || buttons!=0{self.first=None;return false}
+ now.saturating_sub(*self.first.get_or_insert(now))>=Duration::from_millis(550)
+ }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tablet_returns_only_after_pushing_back(){
+      for (side,x,y) in [(1,10,0),(2,0,10),(3,-10,0),(4,0,-10)]{
+       let mut motion=TabletMotion::new(side,1200,800,32768);
+       assert!(!motion.back(1,x,y,Duration::ZERO));
+       assert!(!motion.back(0,x,y,Duration::from_millis(600)));
+       assert!(motion.back(0,x,y,Duration::from_millis(1200)));
+      }
+    }
     #[test]
     fn return_chords() {
         for (whose, scan, vk) in [

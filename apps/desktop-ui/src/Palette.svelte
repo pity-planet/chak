@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { call, CommandError, subscribe, type AirDrop, type AppInfo, type Found, type Iphone, type Link, type Preset, type SelectionContext, type SharePeer, type WindowInfo } from "./lib/api";
+  import { call, CommandError, subscribe, type AirDrop, type AppInfo, type Found, type Iphone, type Link, type Preset, type SelectionContext, type ShareState, type SharePeer, type WindowInfo } from "./lib/api";
   import AppIcon from "./lib/AppIcon.svelte";
   import { picOf, way, when } from "./lib/places";
   import Switch from "./lib/Switch.svelte";
@@ -82,6 +82,31 @@
   let look = $state<Look>(saved());
   let favourites = $state<string[]>([]);
   let peers = $state<SharePeer[]>([]);
+  let driving = $state<string|null>(null);
+  let choosing = $state(false);
+  let busyDrive = $state(false);
+  let sharing = $state(false);
+  let recentDevice = $state("");
+  const targets = $derived(peers.filter(p=>p.system==="Windows").sort((a,b)=>Number(b.id===recentDevice)-Number(a.id===recentDevice)));
+  function updateShare(s:ShareState|null){
+    peers=s?.peers.filter(p=>p.linked)??[];
+    driving=s?.driving??null;
+    if(driving)recentDevice=driving;
+  }
+  async function control(id?:string){
+    if(busyDrive)return;
+    notice="";
+    busyDrive=true;
+    try{
+      if(driving){await call("share.let_go",{});return}
+      if(!id && targets.length!==1){choosing=!choosing;return}
+      const chosen=id??targets[0]!.id;
+      choosing=false;
+      await call("share.drive",{id:chosen});
+      recentDevice=chosen;
+    }catch(e){notice=e instanceof Error?e.message:"상대 기기에서 조작 허용을 확인하세요."}
+    finally{busyDrive=false}
+  }
   let input = $state<HTMLInputElement>();
   let list = $state<HTMLElement>();
 
@@ -108,7 +133,9 @@
       phone = await call("iphone.get", {}).catch(() => null);
     }
     if (!phone && look === "phone") look = "list";
-    peers = modules.some((m) => m.id === "share" && m.enabled) ? (await call("share.status", {}).then((s) => s.peers.filter((p) => p.linked), () => [])) : [];
+    sharing=modules.some(m=>m.id==="share" && m.enabled);
+    updateShare(sharing?await call("share.status",{}).catch(()=>null):null);
+    choosing=false;
     canFloat = windowModule && (await call("over.list", {}).then(() => true, () => false));
     if (windowModule) {
       [windows, apps, favourites] = await Promise.all([quiet(call("window.list", {}), []), quiet(call("apps.list", {}), []), quiet(call("dock.get", {}), [])]);
@@ -117,6 +144,7 @@
   onMount(() => {
     void load();
     const stop = subscribe(({ type, payload }) => {
+      if(type==="share.changed" && sharing) updateShare(payload as ShareState);
       if (type === "find.changed") again++;
       if (type === "airdrop.changed") air = payload as AirDrop;
       if (type === "iphone.changed") phone = payload as Iphone;
@@ -230,7 +258,7 @@
         return (await call("control.set", { target: "mute", muted: !audio.muted })).audio?.muted ? "음소거했습니다." : "음소거를 해제했습니다.";
       } },
       ...peers.flatMap((p): Item[] => [
-        ...(navigator.userAgent.includes("Windows") ? [{ id: `share-drive-${p.id}`, group: "시스템", label: `${p.name} 조작 시작`, run: async () => { await call("share.drive", { id: p.id }); return ""; } } satisfies Item] : []),
+        ...(navigator.userAgent.includes("Windows") && p.system==="Windows" ? [{ id: `share-drive-${p.id}`, group: "시스템", label: `${p.name} 조작 시작`, run: async () => { await call("share.drive", { id: p.id }); return ""; } } satisfies Item] : []),
         { id: `share-pick-${p.id}`, group: "시스템", label: `${p.name}에 파일 보내기`, pic: "out", run: async () => { await call("share.send", { id: p.id, what: "pick" }); } },
         { id: `share-clip-${p.id}`, group: "시스템", label: `${p.name}에 복사한 내용 보내기`, pic: "copy", run: async () => { await call("share.send", { id: p.id, what: "clipboard" }); } },
       ]),
@@ -336,12 +364,27 @@
     role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={active.length ? `${round.length ? "orb" : "opt"}-${at}` : undefined} aria-label="검색" />
     <div class="seg" role="radiogroup" aria-label="보기 방식">{#each LOOKS as [id, name, pic] (id)}<button type="button" role="radio" aria-checked={look === id} aria-label={name} title={name} onclick={() => setLook(id)}><Pix name={pic} size={16} /></button>{/each}</div>
     {#if !MAC}
+      <div class="air" title="다른 기기 조작">
+        <Pix name="windows" size={16}/>
+        <Switch label="다른 기기 조작" checked={!!driving} disabled={busyDrive} onchange={()=>void control()}/>
+        {#if driving}<small>Ctrl+Alt+.</small>{/if}
+      </div>
       <div class="air" title="에어드롭" aria-busy={toggle.busy}>
         <Pix name="air" size={16} />
         <Switch label="에어드롭" checked={toggle.checked} disabled={toggle.busy} onchange={toggleAir} />
       </div>
     {/if}
     <button class="set" type="button" aria-label="설정" title="설정" onclick={() => void call("surface.show", {}).then(() => call("slide.hide", {})).catch(() => {})}><Pix name="settings" size={16} /></button></div>
+  {#if choosing}
+    <div class="targets" role="group" aria-label="조작할 기기">
+      {#each targets as peer (peer.id)}
+        <button type="button" onclick={()=>void control(peer.id)}>{peer.name}</button>
+      {:else}
+        <span>{!sharing?"기기 함께 쓰기가 꺼져 있습니다":peers.length?"상대 기기가 아직 조작을 지원하지 않습니다":"연결된 기기가 없습니다"}</span>
+        <button type="button" onclick={()=>void call("surface.show",{page:"share"}).then(()=>call("slide.hide",{})).catch(()=>notice="설정을 열 수 없습니다")}>기기 연결</button>
+      {/each}
+    </div>
+  {/if}
   {#if round.length}
     <div class="ring">
       <Ring list {slices} bind:aim={at} hue="sky" name="즐겨찾기와 최근 앱" onwander={() => {}} onpick={(i, e) => run(round[i], e?.altKey)}>{#snippet core()}<div><b>{round[at]?.label ?? ""}</b>{#if round[at]?.detail}<small>{round[at]?.detail}</small>{/if}{#if round[at]?.beside}{@render besideButton(round[at]!)}{/if}</div>{/snippet}</Ring>
@@ -391,6 +434,8 @@
   input { height: 44px; flex: 1; min-width: 0; padding: 0 20px; border: 0; border-radius: 22px; background: var(--surface); font-size: 17px; user-select: text; -webkit-user-select: text; }
   input:focus-visible { outline: none; }
   .list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 8px; }
+  .targets {display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 14px;font-size:13px}
+  .targets button {background:var(--hover);color:inherit;padding:6px 10px;border-radius:8px}
   .air { flex: none; display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 4px; border-radius: 16px; }
   @media (max-width: 560px) {
     .head.windows { gap: 4px; padding-inline: 6px; }

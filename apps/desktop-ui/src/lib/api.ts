@@ -126,7 +126,10 @@ export interface RecallState {
 }
 export interface SharePeer { id: string; name: string; system: "macOS" | "Windows"; clipboard: boolean; ask: boolean; hands: boolean; side?: number; pressure?: number; linked: boolean }
 export interface Transfer { id: number; way: "in" | "out"; peer: string; peerName: string; name: string; count: number; bytes: number; done: number; state: "waiting" | "moving" | "done" | "failed" | "stopped"; message: string | null; clip: boolean }
+export interface BoardScreen { x:number; y:number; w:number; h:number }
 export interface ShareState {
+ driving?:string|null;
+ board?: Record<string,{desk:{screens:BoardScreen[]; pointer:boolean; keyboard:boolean; clipboard:boolean; files:boolean}; x:number;y:number;known:boolean}>;
   running: boolean; name: string; peers: SharePeer[]; inbox: string;
   now: { visible: number; found: { place: string; name: string }[]; pairing: { name: string; system: string; code: string; answered: boolean } | null; trouble: string | null; linked: string[]; transfers: Transfer[]; blocked: boolean } | null;
 }
@@ -664,7 +667,7 @@ interface Commands {
   "share.look": [{ on: boolean }, ShareState];
   "share.pair": [{ place: string }, null];
   "share.answer": [{ code: string; yes: boolean }, null];
-  "share.set": [{ id: string; clipboard?: boolean; ask?: boolean; hands?: boolean; side?: number; pressure?: number; }, ShareState];
+  "share.set": [{ id: string; clipboard?: boolean; ask?: boolean; hands?: boolean; side?: number; pressure?: number; position?:[number,number] }, ShareState];
   "share.drive": [{ id: string }, null];
   "share.let_go": [Record<string, never>, null];
   "share.forget": [{ id: string }, ShareState];

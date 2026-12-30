@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Whose {
     Phone,
+    Tablet,
     Mac,
     Windows,
 }
@@ -28,7 +29,7 @@ pub fn at(scan: u32, extended: bool, vk: u16, caps_is_language: bool, whose: Who
     use Key::*;
     let apple = whose != Whose::Windows;
     // A computer has a key for the language.
-    let language = if whose == Whose::Phone { Language } else { Plain(0x90) };
+    let language = if matches!(whose,Whose::Phone|Whose::Tablet) { Language } else { Plain(0x90) };
     match vk {
         // Hangul, wherever the keyboard has it.
         0x15 => return Some(language),

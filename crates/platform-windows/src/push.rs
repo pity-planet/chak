@@ -208,15 +208,15 @@ fn watch(turn: u64) {
         if pressed || crate::drive::is_on() {
             edge = None;
         } else {
-            if let Some((side, at_edge, scale, force, callback)) = crossing(p, dx, dy) {
+            if let Some((seam, at_edge, scale, force, callback)) = crossing(p, dx, dy) {
                 inside = true;
-                if edge != Some(side) {
+                if edge != Some(seam) {
                     pressure = Pressure::default();
-                    edge = Some(side);
+                    edge = Some(seam);
                 }
                 if moved && pressure.cross(at, at_edge / scale, force) {
                     pressure = Pressure::default();
-                    callback(side, fraction(p, side));
+                    callback(seam.side, fraction(p, seam.side));
                 }
             } else {
                 edge = None;
@@ -282,12 +282,22 @@ fn watch(turn: u64) {
     }
 }
 
+#[derive(Clone,Copy,PartialEq,Eq)]
+pub struct Seam {
+ pub side:u8, pub origin:(i32,i32), pub start:u16,pub end:u16
+}
+impl Seam {
+ fn contains(self,p:POINT)->bool{
+ let Some((r,_))=monitor(p) else{return false};
+ (r.x as i32,r.y as i32)==self.origin && (self.start..=self.end).contains(&fraction(p,self.side))
+ }
+}
 pub type Cross = Arc<dyn Fn(u8, u16) + Send + Sync>;
-type Neighbour = (u8, f64, Cross);
+type Neighbour = (Seam, f64, Cross);
 static OTHER: Mutex<Vec<Neighbour>> = Mutex::new(Vec::new());
 
 /// Reuse the existing hook and message pump, including when ordinary edges are off.
-pub fn neighbours(peers: Vec<(u8, u8, Cross)>) {
+pub fn neighbours(peers: Vec<(Seam, u8, Cross)>) {
     let mut other = OTHER.lock().unwrap_or_else(PoisonError::into_inner);
     let same = peers.len() == other.len() && peers.iter().zip(other.iter()).all(|(a, b)| a.0 == b.0);
     *other = peers.into_iter().map(|(side, force, f)| (side, f64::from(force), f)).collect();
@@ -353,16 +363,16 @@ fn signed(side: u8, dx: f64, dy: f64) -> f64 {
         _ => 0.,
     }
 }
-fn crossing(p: POINT, dx: f64, dy: f64) -> Option<(u8, f64, f64, f64, Cross)> {
+fn crossing(p: POINT, dx: f64, dy: f64) -> Option<(Seam, f64, f64, f64, Cross)> {
     let other = OTHER.lock().unwrap_or_else(PoisonError::into_inner);
     if other.is_empty() || crate::adapter::locked() {
         return None;
     }
     let (side, strength, cb) = other
         .iter()
-        .filter(|(s, ..)| edge_of(p, *s).is_some())
-        .max_by(|a, b| signed(a.0, dx, dy).total_cmp(&signed(b.0, dx, dy)))?;
-    Some((*side, signed(*side, dx, dy), edge_of(p, *side)?, *strength, cb.clone()))
+        .filter(|(s, ..)| edge_of(p,s.side).is_some() && s.contains(p))
+        .max_by(|a, b| signed(a.0.side, dx, dy).total_cmp(&signed(b.0.side, dx, dy)))?;
+    Some((*side, signed(side.side, dx, dy), edge_of(p, side.side)?, *strength, cb.clone()))
 }
 
 #[derive(Default)]
@@ -375,6 +385,9 @@ impl ReturnEdge {
     pub fn arrive(&mut self, side: u8, along: u16) -> bool {
         let Some(p) = pointer() else { return false };
         let Some((r, _)) = monitor(p) else { return false };
+        self.arrive_on(r,side,along)
+    }
+    pub fn arrive_on(&mut self,r:Rect,side:u8,along:u16)->bool{
         let x = opposite(f64::from(along), 0., 65536., r.x, r.w) as i32;
         let y = opposite(f64::from(along), 0., 65536., r.y, r.h) as i32;
         let at = match side {

@@ -470,6 +470,36 @@ fn clock() -> u64 {
     static BEGAN: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
     BEGAN.elapsed().as_millis() as u64
 }
+/// Only the general pasteboard. No display, HID, app service or image installation.
+pub fn tablet_text(keys:&Keys,model:&str,mut running:impl FnMut()->bool,mut local:impl FnMut()->Option<String>,mut remote:impl FnMut(String))->Result<(),Fault>{
+ let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_|"runtime")?;
+ rt.block_on(async{
+ let at=crate::link::find(keys,Duration::from_secs(6)).await.ok_or("offline")?;
+ let mut way=Way::open(keys,at).await?;
+ if !model.starts_with("iPad") || way.model()!=model || way.version().split('.').next()!=Some("27"){return Err("tablet version".into())}
+ let mut board:PasteboardServiceClient<Stream>=way.service().await?;
+ let count=|s:PasteboardSnapshot|s.change_count;
+ let mut previous=board.get_with_policy(GENERAL_PASTEBOARD,DataInclusionPolicy::AllPromised).await.map(count).map_err(|_|"clipboard")?.ok_or("counter")?;
+ while running(){
+ tokio::time::sleep(Duration::from_millis(550)).await;
+ if !running(){break}
+ if let Some(t)=local(){
+ if !running(){break}
+ board.set_text(&t,GENERAL_PASTEBOARD).await.map_err(|_|"write")?;
+ previous=board.get_with_policy(GENERAL_PASTEBOARD,DataInclusionPolicy::AllPromised).await.map(count).map_err(|_|"clipboard")?.ok_or("counter")?;
+ }else{
+ let snapshot=board.get_with_policy(GENERAL_PASTEBOARD,DataInclusionPolicy::AllResolved).await.map_err(|_|"read")?;
+ if let Some(n)=snapshot.change_count{
+ if n!=previous && running(){
+ if let Some(t)=snapshot.text().filter(|s|!s.is_empty() && s.len()<=1024*1024){remote(t)}
+ }
+ previous=n;
+ }
+ }
+ }
+ Ok(())
+ })
+}
 async fn copies(
     mut board: PasteboardServiceClient<Stream>,
     mut from: UnboundedReceiver<Give>,

@@ -1,5 +1,6 @@
 <script lang="ts">
   /** The other computers of the user: connecting one, what is shared with it, and files on their way. */
+  import Board from "./Board.svelte";
   import { onMount } from "svelte";
   import { call, subscribe, type ShareState, type Transfer } from "../lib/api";
   import { josa } from "../lib/josa";
@@ -57,6 +58,9 @@
       {:else}<span class="line"><button class="btn" type="button" onclick={() => answer(false)}>아니요</button><button class="btn strong" type="button" onclick={() => answer(true)}>같습니다</button></span>{/if}
     </div>
   {/if}
+  {#if hands && s.board && s.peers.some(p=>p.linked)}
+    <Board data={s} move={(id,position)=>act(async()=>{s=await call("share.set",{id,position})})}/>
+  {/if}
   {#each s.peers as p (p.id)}
     <div class={["card", { over: over === p.id }]} data-peer={p.id} {@attach light(() => ({ hue: "sky", x: p.linked ? 0.84 : 0.08, y: 0.4, rx: 0.7, ry: 1.3, rest: over === p.id ? 0.72 : p.linked ? 0.48 : 0.2 }))}>
       <div class="line"><Pix name={p.system === "Windows" ? "windows" : "home"} size={22} /><b class="grow">{p.name}</b><State tone={p.linked ? "good" : "off"} text={p.linked ? "연결됨" : "꺼져 있음"} /></div>
@@ -66,7 +70,7 @@
         <label class="line"><span class="grow">기기 위치 (시험 중)<span class="note">기본값은 수동입니다. 상대 컴퓨터가 조작을 허용하면 그쪽으로 밀어 넘어갑니다. Ctrl+Alt+마침표(.)를 누르면 돌아옵니다</span></span>
           <select class="btn" value={p.side ?? 0} onchange={(e) => { const side = Number(e.currentTarget.value); void act(async () => { s = await call("share.set", { id: p.id, side }); }); }}>
             {#each ["수동", "왼쪽", "위", "오른쪽", "아래"] as name, side}
-              <option value={side} disabled={!!side && s?.peers.some(q => q.id !== p.id && q.side === side)}>{name}</option>
+              <option value={side}>{name}</option>
             {/each}
           </select>
         </label>
@@ -76,7 +80,7 @@
           </label>
         {/if}
       {/if}
-      {#if hands && p.linked}<div class="line"><span class="grow">마우스와 키보드로 조작<span class="note">Ctrl+Alt+마침표(.)를 누르면 돌아옵니다</span></span><button class="btn" type="button" aria-label={`${p.name} 조작 시작`} onclick={() => act(async () => { await call("share.drive", { id: p.id }); })}>시작</button></div>{/if}
+      {#if hands && p.linked && p.system === "Windows"}<div class="line"><span class="grow">마우스와 키보드로 조작<span class="note">Ctrl+Alt+마침표(.)를 누르면 돌아옵니다</span></span><button class="btn" type="button" aria-label={`${p.name} 조작 시작`} onclick={() => act(async () => { await call("share.drive", { id: p.id }); })}>시작</button></div>{/if}
       {#if hands}<div class="line"><span class="grow">이 컴퓨터를 조작하게 허용<span class="note">저쪽의 마우스와 키보드로 이 컴퓨터를 씁니다</span></span><Switch checked={p.hands} label={`${p.name}에서 이 컴퓨터를 조작하게 허용`} onchange={(v) => act(async () => { s = await call("share.set", { id: p.id, hands: v }); })} /></div>{/if}
       <button class="more" type="button" aria-expanded={open === p.id} onclick={() => (open = open === p.id ? null : p.id)}>{open === p.id ? "접기" : "더 보기"}</button>
       {#if open === p.id}

@@ -2,6 +2,7 @@
 //! other in the network they are both in, and talk directly and encrypted. A computer is its key; keys are exchanged
 //! once, while somebody compares a number on both screens.
 
+pub mod desk;
 pub mod call;
 pub mod files;
 pub mod link;
@@ -48,6 +49,7 @@ pub struct Peer {
 #[serde(tag = "t", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Hand {
     Pulse,
+    Land { screen:u16, side:u8, along:u16 },
     Enter {
         side: u8,
         along: u16,

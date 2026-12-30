@@ -15,6 +15,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
+#[cfg(windows)]
+#[path="share_board.rs"]
+mod board;
 const PEERS: &str = "share_peers";
 const INBOX: &str = "share_inbox";
 pub const ACCOUNT: &str = "share-key";
@@ -50,7 +53,12 @@ pub struct Shares {
     handle: AppHandle,
     app: Arc<App>,
     share: Mutex<Option<Arc<Share>>>,
+    active:Mutex<Option<String>>,
     peers: Mutex<Option<Vec<Peer>>>,
+    #[cfg(windows)]
+    desks:Mutex<std::collections::BTreeMap<String,ol_share::desk::Desk>>,
+    #[cfg(windows)]
+    monitors:Mutex<Vec<ol_share::desk::Screen>>,
     key: Mutex<Option<Identity>>,
     /// The number of the clipboard after something was put there from another computer. Held while that is done.
     own: Mutex<Option<i64>>,
@@ -70,7 +78,12 @@ impl Shares {
             handle: handle.clone(),
             app: app.clone(),
             share: Mutex::default(),
+            active:Mutex::default(),
             peers: Mutex::default(),
+            #[cfg(windows)]
+            desks:Mutex::default(),
+            #[cfg(windows)]
+            monitors:Mutex::default(),
             key: Mutex::default(),
             own: Mutex::default(),
             dropped: Mutex::default(),
@@ -162,6 +175,16 @@ impl Shares {
         let (me, of) = (self.clone(), of.clone());
         std::thread::spawn(move || {
             let count = || me.app.platform.clipboard_count();
+            #[cfg(windows)]
+            if !me.app.demo{
+                let (weak,owner)=(of.clone(),me.clone());
+                std::thread::spawn(move ||while let Some(service)=weak.upgrade(){
+                 if !lock(&owner.share).as_ref().is_some_and(|now|Arc::ptr_eq(now,&service)){break}
+                 owner.survey(&service);
+                 drop(service);
+                 std::thread::sleep(Duration::from_secs(8));
+                });
+            }
             let mut last = count();
             loop {
                 let Some(s) = of.upgrade() else { return };
@@ -254,16 +277,22 @@ impl Shares {
         use ol_platform_windows::{drive, push};
         let mut sides = Vec::new();
         if let Ok(s) = self.running() {
+            let layout=self.board();
             let linked = s.status().linked;
             for p in self.peers().into_iter().filter(|p| p.side != 0 && linked.contains(&p.id) && p.system == "Windows")
             {
+                let Some(group)=layout.get(&p.id) else{continue};
+                if !group.desk.pointer || !group.desk.keyboard {continue}
+                for (edge,screen,from,to) in board::seams(&layout[""].desk.screens,group){
                 let weak = self.me.clone();
-                let (edge, force) = (p.side, p.pressure.max(46));
+                let p=p.clone();
+                let force=p.pressure.max(46);
                 let go: push::Cross = Arc::new(move |side, along| {
                     let Some(me) = weak.upgrade() else { return };
                     let peer = p.clone();
+                    let (from,to)=(from.clone(),to.clone());
                     static CALLING: AtomicBool = AtomicBool::new(false);
-                    if drive::is_on() || CALLING.swap(true, Ordering::SeqCst) {
+                    if me.running().is_ok_and(|s|s.receiving_input()) || drive::is_on() || CALLING.swap(true, Ordering::SeqCst) {
                         return;
                     }
                     std::thread::spawn(move || {
@@ -275,15 +304,16 @@ impl Shares {
                             let line = share.reach(&peer.id)?;
                             if drive::is_on()
                                 || share.receiving_input()
-                                || !line.edges
+                                || !line.desk
                                 || !me.wanted()
                                 || me.app.platform.is_locked()
-                                || !me.peers().iter().any(|p| p.key == peer.key && p.side == side)
+                                || !me.peers().iter().any(|p| p.key == peer.key && p.side == peer.side)
                                 || !share.status().linked.contains(&peer.id)
                             {
                                 return Ok(());
                             }
-                            if !line.tell(&ol_share::Hand::Enter { side, along }) {
+                            let Some(along)=from.map(&to,side,along) else{return Ok(())};
+                            if !line.tell(&ol_share::Hand::Land {screen, side, along }) {
                                 return Err(gone());
                             }
                             if crate::slide::is_visible(&me.handle) {
@@ -312,6 +342,7 @@ impl Shares {
                     });
                 });
                 sides.push((edge, force, go));
+ }
             }
         }
         push::neighbours(sides);
@@ -328,7 +359,11 @@ impl Shares {
                 json!({ "id": p.id, "name": p.name, "system": p.system, "clipboard": p.clipboard, "ask": p.ask, "hands": p.hands, "side": p.side, "pressure": p.pressure.max(46), "linked": linked })
             })
             .collect();
-        json!({ "running": share.is_some(), "name": self.name(), "peers": peers, "inbox": self.inbox(), "now": status })
+        #[cfg(windows)]
+        let board=self.board();
+        #[cfg(not(windows))]
+        let board=Value::Null;
+        json!({ "driving":lock(&self.active).clone(),"board":board, "running": share.is_some(), "name": self.name(), "peers": peers, "inbox": self.inbox(), "now": status })
     }
     /// From the menu of the file manager. What goes wrong is said on the page, since nothing else is open.
     pub fn send_from_outside(&self, id: &str, paths: &[PathBuf]) {
@@ -368,6 +403,14 @@ impl Shares {
 }
 
 impl Home for Shares {
+    #[cfg(windows)]
+    fn desk(&self,peer:&Peer,offset:Option<(i32,i32)>)->ol_share::desk::Desk{
+     if self.app.demo{return Default::default()}
+     if let Some((x,y))=offset{
+       let _=self.position(peer,-x,-y);
+     }
+     ol_share::desk::Desk{screens:board::here(),pointer:peer.hands,keyboard:peer.hands,clipboard:peer.clipboard,files:true}
+    }
     fn name(&self) -> String {
         #[cfg(feature = "selftest")]
         if let Ok(n) = std::env::var("OL_SHARE_NAME") {
@@ -550,6 +593,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             hands: Option<bool>,
             side: Option<u8>,
             pressure: Option<u8>,
+            position:Option<(i32,i32)>,
         }
         let a: Args = parse_args(args)?;
         let mut p = x.peers().into_iter().find(|p| p.id == a.id).ok_or_else(gone)?;
@@ -557,13 +601,22 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         p.ask = a.ask.unwrap_or(p.ask);
         p.hands = a.hands.unwrap_or(p.hands);
         if let Some(side) = a.side {
-            if side > 4 || (side != 0 && x.peers().iter().any(|q| q.id != p.id && q.side == side)) {
+            if side>4 {
                 return Err(AppError::invalid("다른 컴퓨터가 쓰지 않는 방향을 고르세요."));
             }
             p.side = side;
         }
         if let Some(pressure) = a.pressure {
             p.pressure = pressure.clamp(46, 240);
+        }
+        #[cfg(windows)]
+        if let Some((x0,y0))=a.position{
+          let mut layout=x.board();
+          let group=layout.remove(&p.id).ok_or_else(gone)?;
+          let fixed:Vec<_>=layout.values().flat_map(|g|g.desk.screens.iter().map(|b|b.shift(g.x,g.y))).collect();
+          let (i,j)=ol_share::desk::snap(&fixed,&group.desk.screens,x0.clamp(-500000,500000),y0.clamp(-500000,500000)).ok_or_else(gone)?;
+          x.position(&p,i,j)?;
+          if group.known{x.running()?.desk(&p.id,Some((i,j)))?;}
         }
         let hands = p.hands;
         x.save(p)?;
@@ -669,12 +722,18 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             }
             let id = parse_args::<Args>(args)?.id;
             let p = x.peers().into_iter().find(|p| p.id == id).ok_or_else(gone)?;
-            far::begin(&h, &p, x.running()?.reach(&id)?)?;
+            if p.system!="Windows"{return Err(AppError::invalid("이 기기는 아직 조작을 지원하지 않습니다."))}
+            if x.app.demo || x.running()?.receiving_input() || !x.wanted(){return Err(gone())}
+            let service=x.running()?;
+            let line=service.reach(&id)?;
+            if !x.wanted() || service.receiving_input() || !x.peers().iter().any(|q|q.key==p.key){return Err(gone())}
+            far::begin(&h, &p, line)?;
             Ok(Value::Null)
         });
         let x = me.clone();
         r.register(on(write("share.let_go")), move |_, args| {
             parse_args::<NoArgs>(args)?;
+            if lock(&x.active).is_some(){ol_platform_windows::drive::stop();}
             x.running()?.let_go();
             Ok(Value::Null)
         });
@@ -693,20 +752,42 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
 }
 /// The mouse and the keyboard of one computer at another.
 #[cfg(windows)]
+fn available(locked:bool,paused:bool,enabled:bool)->bool{!locked && !paused && enabled}
+
+#[cfg(all(windows,test))]
+mod safety{
+ use super::available;
+ #[test] fn lock_returns_control(){assert!(!available(true,false,true))}
+ #[test] fn pause_returns_control(){assert!(!available(false,true,true))}
+ #[test] fn disabling_share_returns_control(){assert!(!available(false,false,false))}
+}
+#[cfg(windows)]
 mod far {
     use super::*;
     use crate::alarm::{self, About, Note};
     use ol_platform_windows::drive::{self, far::Hands, keys::Say, keys::Whose, Far, Out, To};
     use ol_share::{Hand, Reach};
 
-    struct Line(Reach);
+    struct Line{
+     input:Reach,
+     owner:std::sync::Weak<Shares>,
+     key:Vec<u8>,
+    }
+    impl Drop for Line{
+        fn drop(&mut self){
+         if let Some(owner)=self.owner.upgrade(){
+           lock(&owner.active).take();
+           owner.changed();
+         }
+        }
+    }
     impl Far for Line {
         /// Reach monitors replies independently of mouse and keyboard traffic.
         fn there(&self) -> bool {
-            self.0.connected()
+            self.input.connected() && self.owner.upgrade().is_some_and(|me|me.wanted() && !me.app.is_paused() && me.peers().iter().any(|p|p.key==self.key))
         }
         fn tell(&self, o: &Out) -> bool {
-            self.0.tell(&match o {
+            self.there() && self.input.tell(&match o {
                 Out::Mouse { buttons, dx, dy, wheel } => Hand::Mouse { b: *buttons, x: *dx, y: *dy, w: *wheel },
                 Out::Say(Say::Keys(k)) => Hand::Keys { k: *k },
                 Out::Say(Say::Media(m)) => Hand::Media { m: *m },
@@ -716,7 +797,14 @@ mod far {
     }
     pub fn begin(app: &AppHandle, p: &Peer, line: Reach) -> AppResult<()> {
         let whose = if p.system == "Windows" { Whose::Windows } else { Whose::Mac };
-        crate::iphone::drive(app, To::Far(Box::new(Line(line)), whose), Some(&p.name))
+        let me=app.state::<Arc<Shares>>();
+        {
+          let mut active=lock(&me.active);
+          if active.is_some() || drive::is_on() { return Err(gone()) }
+          *active=Some(p.id.clone());
+        }
+        me.changed();
+        crate::iphone::drive(app, To::Far(Box::new(Line{input:line,owner:app.state::<Arc<Shares>>().me.clone(),key:p.key.clone()}), whose), Some(&p.name))
     }
 
     /// Takes the sign away again when it is over.
@@ -729,7 +817,7 @@ mod far {
     pub fn take(app: &AppHandle, p: &Peer) -> AppResult<Box<dyn FnMut(Hand) + Send>> {
         let a = app.state::<Arc<App>>();
         // Two that use each other would go round in circles.
-        if drive::is_on() {
+        if drive::is_on() || a.is_paused() || !p.hands {
             return Err(AppError::new(ErrorCode::Conflict, "그 컴퓨터가 지금 다른 기기를 조작하고 있습니다."));
         }
         if a.platform.is_locked() {
@@ -758,7 +846,7 @@ mod far {
             if finished {
                 return;
             }
-            if state.app.platform.is_locked() || !state.wanted() {
+            if !available(state.app.platform.is_locked(),state.app.is_paused(),state.wanted()) {
                 finished = true;
                 if let Ok(s) = state.running() {
                     s.let_go();
@@ -768,6 +856,10 @@ mod far {
             match h {
                 Hand::Pulse => {}
                 _ if paper => {}
+                Hand::Land{screen,side,along}=>{
+                  let ok=board::here().get(usize::from(screen)).is_some_and(|r|edge.arrive_on(ol_core::window::Rect::new(r.px.into(),r.py.into(),r.width.into(),r.height.into()),side,along));
+                  if !ok{finished=true;if let Ok(s)=state.running(){s.let_go();}}
+                }
                 Hand::Enter { side, along } => {
                     if !edge.arrive(side, along) {
                         finished = true;

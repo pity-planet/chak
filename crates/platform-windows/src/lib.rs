@@ -3,7 +3,7 @@ mod adapter;
 #[cfg(windows)]
 mod apps;
 #[cfg(windows)]
-mod displays;
+pub mod displays;
 mod logic;
 #[cfg(windows)]
 mod vault;
