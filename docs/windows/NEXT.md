@@ -1,4 +1,7 @@
 # 0.7.0 이어서 볼 곳 (2026-12-31)
+
+- 128 · 0.6.6 TAP 드라이버 선택과 실패 장치 정리, 순서 시험 통과. 관리자 설치 실패 후 재시도 확인은 apps/air-helper/src/tap.rs:152, 209, 270과 apps/desktop-ui/src/settings/Iphone.svelte:28에서 이어 갑니다.
+- 129 · 0.6.6 검색 상단 단추와 에어드롭 단일 동작 적용, 검색 시험 통과. 좁은 창과 키보드 확인은 apps/desktop-ui/src/Palette.svelte:248, 414, 478에서 이어 갑니다.
 - 50·20 배치와 세 기기 이동 코드를 연결했습니다. 실제 화면과 복귀 조건을 확인하세요. apps/desktop-host/src/share_board.rs:84, share.rs:1078
 - 20 파일은 가장자리에서 복사 표시가 뜰 때 놓으면 기존 전송으로 보냅니다. 원격 폴더 지정은 지원하지 않습니다. crates/platform-windows/src/catch.rs:80
 - 49 검색의 조종 단추와 최근 기기 선택을 연결했습니다. 키보드로 시작과 복귀를 확인하세요. apps/desktop-ui/src/Palette.svelte:115

@@ -1,5 +1,9 @@
 # 맥에서 이어 받기
 
+## 0.6.6 · 검색 상단과 에어드롭 (128, 129)
+
+공통 파일은 Cargo.toml, Cargo.lock, apps/desktop-host/tauri.conf.json, apps/desktop-ui/src 아래 Palette.svelte, lib/airdrop.ts, lib/airdrop.test.ts, settings/Iphone.svelte입니다. 맥에서 보기와 설정 단추의 크기와 간격, 좁은 창의 검색 칸을 확인하세요. 두 스위치와 준비 재시도는 Windows 전용입니다.
+
 - 공용 화면은 ADR-041의 반지름을 `look/corner.json`에서 읽는다. Meter와 붙는 카드의 오목한 곡선, 떠 있는 카드의 네 모서리, 짧아진 단추 이름을 맥에서도 확인한다. 맥 글꼴은 시스템 글꼴을 따른다.
 
 윈도우에서 바뀐 것 가운데 맥에 필요한 것만 모았습니다. 이 문서만 읽어도 시작할 수 있습니다. 자세한 내용은 [REPORT.md](REPORT.md)에 있습니다.

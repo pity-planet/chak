@@ -139,6 +139,92 @@ fn configure(t: &Tap) -> Done {
 
 // A hardware-ID-wide driver update could also rebind another application's TAP.
 // Register a distinct root node and install the best staged driver on just that node.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Source {
+    Inf,
+    Store,
+}
+
+fn select<T>(mut attempt: impl FnMut(Source) -> Done<T>) -> Done<T> {
+    attempt(Source::Inf).or_else(|first| attempt(Source::Store).map_err(|last| format!("{last}; {first}")))
+}
+
+fn install(set: HDEVINFO, info: &mut SP_DEVINFO_DATA) -> Done {
+    // SAFETY: create owns the registered device and set until this call returns.
+    // Keep the compatible list alive through DiInstallDevice.
+    unsafe {
+        let mut params = SP_DEVINSTALL_PARAMS_W {
+            cbSize: size_of::<SP_DEVINSTALL_PARAMS_W>() as u32,
+            ..Default::default()
+        };
+        SetupDiGetDeviceInstallParamsW(set, Some(info), &mut params).map_err(at("TAP parameters"))?;
+        let driver = select(|source| {
+            let mut options = params;
+            options.Flags &= !DI_ENUMSINGLEINF;
+            options.DriverPath.fill(0);
+            if source == Source::Inf {
+                let inf = HSTRING::from(home().join(r"tap\OemVista.inf").as_path());
+                if inf.len() >= options.DriverPath.len() {
+                    return Err("TAP INF path".into());
+                }
+                options.DriverPath[..inf.len()].copy_from_slice(&inf);
+                options.Flags |= DI_ENUMSINGLEINF;
+            }
+            SetupDiSetDeviceInstallParamsW(set, Some(info), &options).map_err(at("TAP parameters"))?;
+            let selected = (|| {
+                SetupDiBuildDriverInfoList(set, Some(info), SPDIT_COMPATDRIVER).map_err(at("TAP list"))?;
+                SetupDiCallClassInstaller(DIF_SELECTBESTCOMPATDRV, set, Some(info)).map_err(at("TAP select"))?;
+                let mut driver = SP_DRVINFO_DATA_V2_W {
+                    cbSize: size_of::<SP_DRVINFO_DATA_V2_W>() as u32,
+                    ..Default::default()
+                };
+                SetupDiGetSelectedDriverW(set, Some(info), &mut driver).map_err(at("TAP selected"))?;
+                Ok(driver)
+            })();
+            if selected.is_err() {
+                let _ = SetupDiDestroyDriverInfoList(set, Some(info), SPDIT_COMPATDRIVER);
+            }
+            selected
+        })?;
+        let result = DiInstallDevice(None, set, info, Some(&driver), DIINSTALLDEVICE_FLAGS(0), None);
+        let _ = SetupDiDestroyDriverInfoList(set, Some(info), SPDIT_COMPATDRIVER);
+        result.map_err(at("TAP install"))
+    }
+}
+
+#[test]
+fn tap_selection_order() {
+    use Source::*;
+    for (success, expected) in [(Some(Inf), vec![Inf]), (Some(Store), vec![Inf, Store]), (None, vec![Inf, Store])] {
+        let mut seen = Vec::new();
+        let result = select(|source| {
+            seen.push(source);
+            if Some(source) == success { Ok(source) } else { Err("TAP select".into()) }
+        });
+        assert_eq!(seen, expected);
+        assert_eq!(result.ok(), success);
+    }
+}
+
+fn discard_pending(id: &str) -> Done {
+    let suffix = id.to_ascii_uppercase();
+    if suffix.strip_prefix("ROOT\\CHAKTAP\\").is_some_and(|n| n.len() == 4 && n.bytes().all(|b| b.is_ascii_hexdigit())) {
+        // SAFETY: only open the recorded Chak instance, even if it has no network interface.
+        unsafe {
+            let set = SetupDiCreateDeviceInfoList(Some(&GUID_DEVCLASS_NET), None).map_err(at("TAP set"))?;
+            let mut info = SP_DEVINFO_DATA { cbSize: size_of::<SP_DEVINFO_DATA>() as u32, ..Default::default() };
+            let result = match SetupDiOpenDeviceInfoW(set, &HSTRING::from(id), None, 0, Some(&mut info)) {
+                Ok(()) => SetupDiCallClassInstaller(DIF_REMOVE, set, Some(&info)).map_err(at("TAP cleanup")),
+                Err(e) if matches!(e.code().0 as u32, 0x800F020B | 0xE000020B) => Ok(()),
+                Err(e) => Err(at("TAP reopen")(e)),
+            };
+            let _ = SetupDiDestroyDeviceInfoList(set);
+            result?;
+        }
+    }
+    fs::remove_file(home().join("tap.pending")).map_err(at("TAP pending"))
+}
+
 fn create() -> Done<String> {
     // SAFETY: the set owns the device info until destroyed. All buffers live through
     // their calls, including the double-NUL-terminated REG_MULTI_SZ hardware ID.
@@ -164,10 +250,7 @@ fn create() -> Done<String> {
             let device = String::from_utf16_lossy(&id).trim_end_matches('\0').to_owned();
             fs::write(home().join("tap.pending"), &device).map_err(at("TAP pending"))?;
             SetupDiCallClassInstaller(DIF_REGISTERDEVICE, set, Some(&info)).map_err(at("TAP register"))?;
-            if let Err(e) = DiInstallDevice(None, set, &info, None, DIINSTALLDEVICE_FLAGS(0), None) {
-                let _ = SetupDiCallClassInstaller(DIF_REMOVE, set, Some(&info));
-                return Err(at("TAP install")(e));
-            }
+            install(set, &mut info)?;
             Ok(device)
         })();
         let _ = SetupDiDestroyDeviceInfoList(set);
@@ -186,13 +269,16 @@ fn finish(t: &Tap) -> Done {
 
 pub fn ensure() -> Done {
     let before = enumerate()?;
-    if let Some(t) = owned(&before)? {
-        return configure(t);
-    }
     if let Ok(id) = fs::read_to_string(home().join("tap.pending")) {
         if let Some(t) = before.iter().find(|t| t.device.eq_ignore_ascii_case(&id)) {
-            return finish(t);
+            if t.row.is_some() || t.protected() {
+                return finish(t);
+            }
         }
+        discard_pending(&id)?;
+    }
+    if let Some(t) = owned(&before)? {
+        return configure(t);
     }
     if before.is_empty() {
         let inf = home().join(r"tap\OemVista.inf");

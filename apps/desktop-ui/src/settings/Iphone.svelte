@@ -23,6 +23,20 @@
     finally { saving = false; }
   }
   let round = $state.raw<{ name: string; at: string }[] | null>(null), looks = $state(false);
+  let setupError = $state("");
+  let preparing = $state(false);
+  async function prepare() {
+    if (preparing) return;
+    preparing = true;
+    setupError = "";
+    try {
+      drop = await call("airdrop.setup", {});
+    } catch (e) {
+      setupError = e instanceof Error ? e.message : "에어드롭 준비에 실패했습니다.";
+    } finally {
+      preparing = false;
+    }
+  }
   const give = (at: string) => act(async () => { const r = await call("airdrop.send", { at }); return r.sent ? "보냈습니다" : undefined; });
   const AIR = { off: "", starting: "Wi-Fi를 넘겨받는 중", on: "켜짐", standby: "대기 중", ending: "Wi-Fi를 복원하는 중" } as const;
   const seek = () => act(async () => { looks = true; try { round = await call("airdrop.look", {}); } finally { looks = false; } });
@@ -115,9 +129,14 @@
     <div class="group">
       <div class="row"><span class="grow">아이폰과 아이패드<span class="note" id="why-air">{drop.air === "on" ? "아이폰의 공유 › AirDrop에서 Chak을 고르세요." : drop.air === "standby" ? "이 PC는 보이지 않습니다. 다시 켜면 바로 쓸 수 있습니다." : drop.ready ? "아이폰은 설정 › 일반 › AirDrop을 ‘모든 사람’으로 두세요." : drop.can ? "준비하려면 관리자 허용이 필요합니다." : "이 앱에 Wi-Fi 카드를 다루는 부품이 없습니다."}{#if drop.ready || drop.can} 처음 켤 때만 인터넷이 10~20초 동안 끊깁니다. 끄면 인터넷 연결을 유지한 채 대기합니다.{/if}</span></span>
         {#if drop.air !== "off"}<State tone={drop.air === "on" ? "good" : "wait"} text={AIR[drop.air]} />{/if}
-        {#if drop.ready}<Switch checked={drop.air === "on"} disabled={drop.air === "ending"} label="아이폰과 아이패드와 에어드롭" describedby="why-air" onchange={(on) => act(async () => { drop = await call("airdrop.air", { on }); })} />{:else if drop.can}<button class="btn strong" type="button" onclick={() => act(async () => { drop = await call("airdrop.setup", {}); })}>준비하기</button>{/if}</div>
+        {#if drop.ready}<Switch checked={drop.air === "on"} disabled={drop.air === "ending"} label="아이폰과 아이패드와 에어드롭" describedby="why-air" onchange={(on) => act(async () => { drop = await call("airdrop.air", { on }); })} />{:else if drop.can}<button class="btn strong" type="button" disabled={preparing} onclick={prepare}>{preparing ? "준비 중…" : setupError ? "다시 시도" : "준비하기"}</button>{/if}</div>
       {#if drop.ready}<div class="row"><span class="grow">항상 켜 두기<span class="note">Chak을 시작할 때 Wi-Fi 카드를 연결합니다. 이때 인터넷이 잠시 끊길 수 있습니다. 절전이나 Wi-Fi 변경 후에는 최대 세 번 다시 시도합니다.</span>{#if problem}<span class="note" role="alert">{problem}</span>{/if}</span><Switch checked={drop.always} disabled={saving || drop.air === "ending"} label="항상 켜 두기" onchange={always} /></div>{/if}
-      {#if drop.old && drop.air === "off"}<div class="row"><span class="grow">새 에어드롭 도우미가 있습니다</span><button class="btn" type="button" onclick={() => act(async () => { drop = await call("airdrop.setup", {}); })}>업데이트</button></div>{/if}
+      {#if drop.old && drop.air === "off"}<div class="row"><span class="grow">새 에어드롭 도우미가 있습니다</span><button class="btn" type="button" disabled={preparing} onclick={prepare}>{preparing ? "업데이트 중…" : setupError ? "다시 시도" : "업데이트"}</button></div>{/if}
+      {#if setupError}
+        <div class="row"><div class="grow" role="alert">{setupError.split("\n")[0]}
+          {#if setupError.includes("\n")}<details><summary>자세히</summary>{setupError.split("\n")[1]}</details>{/if}
+        </div></div>
+      {/if}
       {#if drop.net}<div class="row"><span class="grow">Windows에서 Wi-Fi 관리하기<span class="note">항상 켜 두기가 해제되고 인터넷이 잠시 끊깁니다.</span></span><button class="btn" type="button" onclick={() => act(async () => { drop = await call("airdrop.release", {}); })}>원래 Wi-Fi로 되돌리기</button></div>{/if}
       {#if drop.air === "on"}<div class="row"><span class="grow">보낼 곳{#if !drop.around.length}<span class="note">가까운 기기를 찾는 중입니다. 받는 기기의 화면이 켜져 있어야 합니다</span>{/if}</span>{#each drop.around as p (p.at)}<button class="btn" type="button" onclick={() => give(p.at)}>{p.name}</button>{/each}</div>{/if}
       <div class="row"><span class="grow">같은 Wi-Fi의 맥과 주고받기<span class="note" id="why-drop">맥의 터미널에서 defaults write com.apple.NetworkBrowser BrowseAllInterfaces 1 을 한 번 실행하고 다시 로그인하면 서로 보입니다</span></span><Switch checked={drop.on} label="같은 Wi-Fi의 맥과 주고받기" describedby="why-drop" onchange={(on) => act(async () => { drop = await call("airdrop.set", { on }); })} /></div>

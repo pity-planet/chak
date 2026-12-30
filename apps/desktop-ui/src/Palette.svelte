@@ -3,7 +3,6 @@
   import { call, canDrive, CommandError, subscribe, type AirDrop, type AppInfo, type Found, type Iphone, type Link, type Preset, type SelectionContext, type ShareState, type SharePeer, type WindowInfo } from "./lib/api";
   import AppIcon from "./lib/AppIcon.svelte";
   import { picOf, way, when } from "./lib/places";
-  import Switch from "./lib/Switch.svelte";
   import Give from "./Give.svelte";
   import { airActions, airScore, airSwitch } from "./lib/airdrop";
   import { score } from "./lib/search";
@@ -246,15 +245,15 @@
     } else if (selection.kind === "text") {
       out.push({ ...pick("count_text", "글자 수 세기"), detail: `${selection.characters}자 선택됨` }, pick("copy_plain_text", "줄바꿈 없이 복사"));
     }
-    if (!MAC) for (const { on, ...item } of airActions(air)) {
-      out.push({ ...item, group: "시스템", run: async () => {
+    if (!MAC && !toggle.busy) for (const { id, label, detail } of airActions(air)) {
+      out.push({ id, label, detail, group: "시스템", run: async () => {
         const state = air ?? await call("airdrop.get", {});
         if (!state.ready) {
           await call("surface.show", { page: "iphone" });
           return "아이폰 설정에서 에어드롭을 먼저 준비하세요.";
         }
-        if (state.air === "ending") return "Wi-Fi를 복원하고 있습니다.";
-        air = await call("airdrop.air", { on });
+        if (state.air === "ending" || state.air === "starting") return "에어드롭 전환 중입니다.";
+        air = await call("airdrop.air", { on: state.air !== "on" });
       } });
     }
     const byId = new Map(apps.map((a) => [a.id, a]));
@@ -412,14 +411,17 @@
     role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={active.length ? `${round.length ? "orb" : "opt"}-${at}` : undefined} aria-label="검색" />
     <div class="seg" role="radiogroup" aria-label="보기 방식">{#each LOOKS as [id, name, pic] (id)}<button type="button" role="radio" aria-checked={look === id} aria-label={name} title={name} onclick={() => setLook(id)}><Pix name={pic} size={16} /></button>{/each}</div>
     {#if !MAC}
-      <div class="air" title="다른 기기 조작">
-        <Pix name="windows" size={16}/>
-        <Switch label="다른 기기 조작" checked={!!driving} disabled={busyDrive} onchange={()=>void control()}/>
-        {#if driving}<small>Ctrl+Alt+마침표(.)</small>{/if}
-      </div>
-      <div class="air" title="에어드롭" aria-busy={toggle.busy}>
-        <Pix name="air" size={16} />
-        <Switch label="에어드롭" checked={toggle.checked} disabled={toggle.busy} onchange={toggleAir} />
+      <div class="seg" role="group" aria-label="기기 연결">
+        <button type="button" role="switch" aria-label="다른 기기 조작" aria-checked={!!driving} aria-busy={busyDrive}
+          title={driving ? "다른 기기 조작 끝내기 (Ctrl+Alt+마침표)" : !sharing && !targets.length ? "기기 함께 쓰기가 꺼져 있습니다." : "다른 기기 조작"}
+          disabled={busyDrive || (!driving && !sharing && !targets.length)} onclick={() => void control()}>
+          <Pix name="windows" size={16} />
+        </button>
+        <button type="button" role="switch" aria-label="에어드롭" aria-checked={toggle.checked} aria-busy={toggle.busy}
+          title={toggle.message || (air?.ready ? "에어드롭" : "에어드롭 준비하기")}
+          disabled={toggle.busy} onclick={() => void toggleAir(!toggle.checked)}>
+          <Pix name="air" size={16} />
+        </button>
       </div>
     {/if}
     <button class="set" type="button" aria-label="설정" title="설정" onclick={() => void call("surface.show", {}).then(() => call("slide.hide", {})).catch(() => {})}><Pix name="settings" size={16} /></button></div>
@@ -472,8 +474,21 @@
 
 <style>
   .palette { height: 100%; display: flex; flex-direction: column; } :global(:root[data-sheet="top"]) .palette { padding: 30px var(--end) 4px; }
-  .head { display: flex; flex: none; align-items: center; gap: 10px; padding: 14px 14px 10px; }
-  .seg { border-radius: 21px; } .seg button { display: grid; place-items: center; min-height: 36px; border-radius: 18px; } .seg button::before { border-radius: 18px; }
+  .head { display: flex; flex: none; align-items: center; gap: 8px; padding: 16px 16px 8px; }
+  .seg { padding: 4px; gap: 8px; border-radius: 22px; }
+  .seg [role="switch"] { transition: opacity 160ms, color 160ms; }
+  .seg button, .set { flex: none; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: none; }
+  .seg button::before { border-radius: 50%; }
+  .seg button[aria-checked="true"] { color: #15171b; }
+  .seg button[aria-checked="true"]::before { background: white; }
+  .seg [role="switch"][aria-checked="false"] { opacity: .65; }
+  .seg [role="switch"]:enabled:hover { opacity: 1; }
+  .seg button:disabled[aria-busy="false"] { opacity: .28; }
+  .seg button[aria-busy="true"] { animation: breathe 1.4s ease-in-out infinite; }
+  @keyframes breathe { 50% { opacity: .42; } }
+  @media (prefers-reduced-motion: reduce) {
+    .seg button[aria-busy="true"] { animation: none; opacity: .75; }
+  }
   .ring { flex: 1; display: grid; place-items: center; min-height: 0; animation: open 160ms cubic-bezier(0.2, 0.78, 0.2, 1); }
   @keyframes open { from { opacity: 0; scale: 0.94; } }
   .tiles { display: grid; grid-template-columns: repeat(var(--n), 1fr); flex: 1; align-content: start; gap: 2px; min-height: 0; overflow-y: auto; padding: 4px 14px 10px; animation: open 160ms cubic-bezier(0.2, 0.78, 0.2, 1); }
@@ -484,13 +499,12 @@
   .list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 8px; }
   .targets {display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 14px;font-size:13px}
   .targets button {background:var(--hover);color:inherit;padding:6px 10px;border-radius:8px}
-  .air { flex: none; display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 4px; border-radius: 16px; }
   @media (max-width: 560px) {
-    .head.windows { gap: 4px; padding-inline: 6px; }
-    .windows .seg button { padding-inline: 6px; }
-    .windows input { padding-inline: 10px; }
+    .head.windows { padding-inline: 8px; }
+    .windows input { padding-inline: 8px; }
   }
-  .set { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; } .air:hover, .set:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+  .set { color: inherit; }
+  .set:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
   .heading { padding: 12px 14px 5px; font-size: 14px; font-weight: 700; }
   .item { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 4px 14px; border-radius: 21px; }
   .beside { position: relative; flex: none; padding: 4px 8px; color: inherit; background: #8883; border-radius: 12px; font-size: 11px; }

@@ -11,14 +11,14 @@ test("visibility, transitions and rollback of the palette switch", () => {
   expect(airSwitch("ending", null)).toMatchObject({ checked: false, busy: true });
 });
 
-test("both commands before setup, before a reply and while visible", () => {
-  for (const state of [null, { ready: false, air: "off" }, { ready: true, air: "on" }] as const) {
-    const found = (q: string) => airActions(state).filter((a) => airScore(q, a.label) !== null).map((a) => a.label);
-    for (const q of ["에어드롭", "AirDrop", "에어드랍"]) expect(found(q)).toEqual(["에어드롭 켜기", "에어드롭 끄기"]);
-    expect(found("에어드롭 켜기")).toEqual(["에어드롭 켜기"]);
+test("only the available AirDrop action appears", () => {
+  for (const state of [null, { ready: false, air: "off" }, { ready: true, air: "standby" }, { ready: true, air: "on" }] as const) {
+    const label = state?.air === "on" ? "에어드롭 끄기" : "에어드롭 켜기";
+    const actions = airActions(state);
+    expect(actions.map(a => a.label)).toEqual([label]);
+    for (const query of ["에어드롭", "AirDrop", "에어드랍", label]) expect(airScore(query, label)).not.toBeNull();
   }
-  expect(airActions({ ready: true, air: "on" })[0]?.detail).toContain("이미");
-  expect(airActions({ ready: true, air: "standby" })[1]?.detail).toContain("이미");
+  for (const air of ["starting", "ending"] as const) expect(airActions({ ready: true, air })).toEqual([]);
   expect(airActions({ ready: false, air: "off" })[0]?.detail).toContain("준비");
 });
 

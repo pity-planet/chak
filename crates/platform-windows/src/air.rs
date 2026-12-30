@@ -138,7 +138,25 @@ pub fn setup(exe: &Path) -> AppResult<()> {
         Ok(())
     } else {
         let failure = state().to_ascii_lowercase();
-        let reason = if failure.contains("tap") {
+        let reason = if failure.starts_with("failed: tap ") {
+            let stage = failure.split(':').nth(1).unwrap_or("").trim();
+            let step = match stage {
+                "tap register" => "가상 어댑터 등록",
+                "tap parameters" => "드라이버 경로 설정",
+                "tap list" => "호환 드라이버 검색",
+                "tap select" | "tap selected" => "호환 드라이버 선택",
+                "tap install" => "가상 어댑터 드라이버 설치",
+                "tap cleanup" | "tap reopen" => "이전 가상 어댑터 정리",
+                "tap interface" | "tap interface unavailable" => "가상 어댑터 연결 확인",
+                _ => "가상 어댑터 준비",
+            };
+            let code = failure.split_once("0x").and_then(|(_, rest)| {
+                let digits = rest.split(|c: char| !c.is_ascii_hexdigit()).next()?;
+                (!digits.is_empty()).then(|| format!("0x{}", digits.to_ascii_uppercase()))
+            });
+            let detail = code.map_or_else(|| stage.to_owned(), |n| format!("{stage} · {n}"));
+            return Err(AppError::new(ErrorCode::Internal, format!("{step} 단계에서 실패했습니다.\n{detail}")));
+        } else if failure.contains("tap") {
             "가상 네트워크 어댑터를 준비하지 못했습니다."
         } else if failure.contains("cert") || failure.contains("print") {
             "드라이버 인증서를 확인하지 못했습니다."
