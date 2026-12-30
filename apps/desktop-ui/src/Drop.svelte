@@ -194,7 +194,7 @@
   /** The middle is one button; what it does is what it says. */
   const heart = $derived.by((): { big: string; small: string; hint: string; act: () => void } => {
     const pointed = wedges[aim];
-    if (over) return { big: "놓기", small: "원본은 그대로", hint: "여기에 놓으세요", act: () => {} };
+    if (over) return { big: "", small: "원본은 그대로", hint: "파일 놓기", act: () => {} };
     if (pointed && inputs.length) return { big: pointed.label, small: pointed.off ?? "", hint: pointed.label, act: pointed.off ? () => {} : pointed.act };
     if (folder !== null) return { big: `${inputs.length}개`, small: "추가하기", hint: "하위 폴더와 숨김 파일 제외", act: () => void act(async () => { if (folder !== null) receive(await call("files.confirm_folder", { folder })); }) };
     if (going) return { big: share === null ? "···" : `${Math.round(share * 100)}%`, small: "취소", hint: `${going.title}${share === null ? "" : ` ${Math.round(share * 100)}%`}. 취소`, act: () => void act(() => call("jobs.cancel", { job: going.id })) };

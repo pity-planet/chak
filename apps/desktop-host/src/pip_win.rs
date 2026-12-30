@@ -171,7 +171,9 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
     let spot =
         p.at.unwrap_or((main.frame.x + main.frame.w - size.0 * main.scale, main.work_area.y + 56.0 * main.scale));
     let near = display_for(&Rect::new(spot.0, spot.1, size.0, size.1), &displays).unwrap_or(main);
-    let up = settled(spot, size, near);
+    // A stored point can be an entire taskbar width away after auto-hide.
+    let side = talk().up.and_then(|u| u.side);
+    let up = settled(spot, size, near, side);
     // The page has to know the card and its side before it is seen.
     state.bus.publish("pip.changed", None, json!({ "card": p.card, "size": p.size, "side": up.side }));
     let old = talk().up.replace(up);
@@ -189,14 +191,14 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
     Ok(())
 }
 /// Close to a side of the screen the card hangs on it, without a gap. Elsewhere it stays where it was put.
-fn settled((x, y): (f64, f64), (w, h): (f64, f64), d: &Display) -> Up {
+fn settled((x, y): (f64, f64), (w, h): (f64, f64), d: &Display, side: Option<&str>) -> Up {
     let (k, a, f) = (d.scale, &d.work_area, &d.work_area);
     let (w, h, near, room) = (w * k, h * k, 30.0 * k, 34.0 * k);
     // Up and down it leaves room for its hollows.
     let y = y.clamp(a.y + room, (a.y + a.h - h - room).max(a.y + room));
-    let x = if x <= d.frame.x + near {
+    let x = if side == Some("left") || (side.is_none() && x <= d.frame.x + near) {
         f.x
-    } else if x + w >= d.frame.x + d.frame.w - near {
+    } else if side == Some("right") || x + w >= d.frame.x + d.frame.w - near {
         f.x + f.w - w
     } else {
         x
@@ -318,14 +320,18 @@ mod tests {
             (900.0, None, 900.0),
             (2470.0, Some("right"), 2488.0),
         ] {
-            let up = settled((x, 300.0), size, &d);
+            let up = settled((x, 300.0), size, &d, None);
             assert_eq!((up.side, up.at.x, up.at.w), (side, left, 392.0), "{x}");
             let w = up.window();
             assert!(w.y >= 0.0 && w.y + w.h <= 1800.0);
         }
+        for (side, x, expected) in [("left", 120., 0.), ("right", 2368., 2488.)] {
+            let up = settled((x, 300.), size, &d, Some(side));
+            assert_eq!((up.side, up.at.x), (Some(side), expected));
+        }
         // Never so high or low that a hollow would be cut.
         for y in [-500.0, 5000.0] {
-            let w = settled((0.0, y), size, &d).window();
+            let w = settled((0.0, y), size, &d, None).window();
             assert!(w.y >= 0.0 && w.y + w.h <= 1800.0, "{y}: {w:?}");
         }
     }

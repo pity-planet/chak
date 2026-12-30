@@ -125,20 +125,27 @@ fn choose(smooth: bool, active: &impl Fn() -> bool) -> AppResult<Pick> {
         }
 
         cursor.set(drag);
-        let key = (pick.window, drag, d.id.clone());
+        let key = (pick.window, drag, &d.id);
         if announced.as_ref() != Some(&key) {
             let title = if drag {
-                "영역"
-            } else if pick.window.is_some() {
-                "창"
+                "영역".to_owned()
+            } else if let Some(id) = pick.window {
+                let mut name = [0; 256];
+                // SAFETY: read the external caption only for this local accessibility event.
+                let len = unsafe { GetWindowTextW(HWND(id as _), &mut name) };
+                if len > 0 {
+                    String::from_utf16_lossy(&name[..len as usize])
+                } else {
+                    "창".to_owned()
+                }
             } else {
-                "전체 화면"
+                "전체 화면".to_owned()
             };
-            feedback::announce(shields[0].0, title);
+            feedback::announce(shields[0].0, &title);
             announced = Some(key);
         }
-        if last != Some((pick.frame, drag, d.id.clone())) {
-            last = Some((pick.frame, drag, d.id.clone()));
+        if last != Some((pick.frame, key)) {
+            last = Some((pick.frame, key));
             dim.clear();
             caption = None;
             tint = None;

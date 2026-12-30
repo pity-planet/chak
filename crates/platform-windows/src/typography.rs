@@ -3,7 +3,8 @@ use windows::{
     core::{w, PCWSTR},
     Win32::Graphics::{DirectWrite::*, Gdi::*},
 };
-pub const CORNER: i32 = 20;
+// ADR-041: the JSON number is also a Rust integer expression.
+pub const CORNER: i32 = include!("../../../apps/desktop-ui/src/look/corner.json");
 
 /// DirectWrite unpacks the same licensed asset as WebView. GDI copies the bytes;
 /// this private registration lasts only until the process exits.
@@ -39,6 +40,29 @@ pub fn round(h: windows::Win32::Foundation::HWND, w: i32, height: i32, k: f64) {
         let region = CreateRoundRectRgn(0, 0, w + 1, height + 1, diameter, diameter);
         if !region.is_invalid() && SetWindowRgn(h, Some(region), true) == 0 {
             let _ = DeleteObject(region.into());
+        }
+    }
+}
+
+pub fn outline(hwnd: windows::Win32::Foundation::HWND, w: i32, h: i32, k: f64, inset: i32) {
+    let diameter = ((2 * CORNER) as f64 * k).round() as i32;
+    // SAFETY: transfer the ring to the window on success, delete temporary regions locally.
+    unsafe {
+        let ring = CreateRoundRectRgn(0, 0, w + 1, h + 1, diameter, diameter);
+        if w > 2 * inset && h > 2 * inset {
+            let inner = CreateRoundRectRgn(
+                inset,
+                inset,
+                w + 1 - inset,
+                h + 1 - inset,
+                diameter - 2 * inset,
+                diameter - 2 * inset,
+            );
+            CombineRgn(Some(ring), Some(ring), Some(inner), RGN_DIFF);
+            let _ = DeleteObject(inner.into());
+        }
+        if SetWindowRgn(hwnd, Some(ring), true) == 0 {
+            let _ = DeleteObject(ring.into());
         }
     }
 }

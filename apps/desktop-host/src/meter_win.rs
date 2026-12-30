@@ -120,7 +120,7 @@ fn stand(app: &AppHandle) {
 }
 pub fn reanchor(app: &AppHandle, screens: &[ol_core::window::Display]) {
     let Some(h) = handle(app) else { return };
-    let (place, nub, scale_changed) = {
+    let (place, nub, redraw) = {
         let mut state = held(&UP);
         let Some(u) = state.as_mut() else { return };
         let Some(d) = screens.iter().find(|d| d.id == u.monitor).or_else(|| screens.iter().find(|d| d.primary)) else {
@@ -129,13 +129,15 @@ pub fn reanchor(app: &AppHandle, screens: &[ol_core::window::Display]) {
         if d.work_area == u.area && d.scale == u.k {
             return;
         }
-        let scale_changed = d.scale != u.k || u.area.y != d.work_area.y || u.area.h != d.work_area.h;
+        // The page rebuilds its shape only when the local dot or scale changes.
+        // An inset at the top can move the whole window without moving the dot inside it.
+        let old = (u.dot(), u.k);
         u.area = d.work_area;
         u.k = d.scale;
-        (u.place().1, u.nub(), scale_changed)
+        (u.place().1, u.nub(), old != (u.dot(), u.k))
     };
     let _ = overlay::put(h, place);
-    if scale_changed || held(&SPOTS).len() <= 1 {
+    if redraw {
         overlay::cut(h, &[nub]);
         *held(&SPOTS) = vec![nub];
     }

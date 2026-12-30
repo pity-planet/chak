@@ -104,27 +104,8 @@ pub(super) fn highlight(r: Rect, k: f64, window: bool) -> AppResult<Highlight> {
     let line = popup(r, 6, 0, true, "")?;
     let (w, h) = (r.w as i32, r.h as i32);
     let inset = (2. * k).round() as i32;
-    let diameter = (2. * k * f64::from(typography::CORNER)).round() as i32;
     typography::round(wash.0, w, h, k);
-    // SAFETY: transfer the ring to the window on success, delete temporary regions locally.
-    unsafe {
-        let ring = CreateRoundRectRgn(0, 0, w + 1, h + 1, diameter, diameter);
-        if w > 2 * inset && h > 2 * inset {
-            let inner = CreateRoundRectRgn(
-                inset,
-                inset,
-                w + 1 - inset,
-                h + 1 - inset,
-                diameter - 2 * inset,
-                diameter - 2 * inset,
-            );
-            CombineRgn(Some(ring), Some(ring), Some(inner), RGN_DIFF);
-            let _ = DeleteObject(inner.into());
-        }
-        if SetWindowRgn(line.0, Some(ring), true) == 0 {
-            let _ = DeleteObject(ring.into());
-        }
-    }
+    typography::outline(line.0, w, h, k, inset);
     Ok(Highlight { wash, line: Some(line) })
 }
 

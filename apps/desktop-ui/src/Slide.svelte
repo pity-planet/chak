@@ -442,7 +442,7 @@
               </button>
               {#if beside && !w.fullscreen}<button class="star" type="button" aria-label={`${w.appName} Slide Over로 열기`} title="Slide Over로 열기" onclick={() => floatWindow(w.id)}><Pix name="beside" size={13} /></button>{/if}
               {#if !w.minimized}<button class="star" type="button" aria-label={`${w.appName} 최소화`} title="최소화" onclick={() => act(async () => { await call("window.minimize", { id: w.id, minimized: true }); await load(); })}><Pix name="minus" size={13} /></button>{/if}
-              <button class="star" type="button" aria-label={closing === w.id ? `${w.appName} 창을 정말 닫을까요?` : `${w.appName} 창 닫기`} title={closing === w.id ? "한 번 더 누르면 닫습니다" : "닫기"} onblur={() => (closing = null)} onpointerleave={() => (closing = null)} onclick={() => { if (closing !== w.id) { closing = w.id; return; } closing = null; void act(async () => { await call("window.close", { id: w.id }); await load(); }); }}>{#if closing === w.id}<b class="sure">닫기</b>{:else}<Pix name="close" size={12} />{/if}</button>
+              <button class="star" type="button" aria-label={closing === w.id ? `${w.appName} 창을 정말 닫을까요?` : `${w.appName} 창 닫기`} title={closing === w.id ? "닫기 확인" : "닫기"} onblur={() => (closing = null)} onpointerleave={() => (closing = null)} onclick={() => { if (closing !== w.id) { closing = w.id; return; } closing = null; void act(async () => { await call("window.close", { id: w.id }); await load(); }); }}>{#if closing === w.id}<b class="sure">닫기</b>{:else}<Pix name="close" size={12} />{/if}</button>
             </div>
           {/each}
         </section>

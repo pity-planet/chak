@@ -4,6 +4,8 @@
  * `flow.rs` and `drip.rs` of `crates/platform-macos`, where they are explained; there the window server moves them, here
  * the page does. All lengths are points, counted from the upper left.
  */
+import radius from "./corner.json";
+
 export type P = readonly [number, number];
 type Curve = readonly [P, P, P];
 /** Where a piece of an outline begins, and its curves of two handles and an end each. */
@@ -14,7 +16,7 @@ type Step = { to: P; by?: readonly [P, P] };
 /** A quarter of a circle as one curve. */
 const ROUND = 0.5523;
 /** The one curve of the app: every corner and every hollow has this radius. */
-export const CORNER = 20;
+export const CORNER = radius;
 /** How much further than a circle a corner of the Mac reaches along both sides. */
 const SOFT = 0.528665;
 /** Room beside a form for the whole curve of its hollow, beside a quarter and beside a bulge. */

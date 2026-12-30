@@ -17,12 +17,18 @@ use windows::{
 fn fail() -> AppError {
     AppError::internal("화면 위에 표시할 창을 만들지 못했습니다.")
 }
-pub(crate) struct Popup(pub HWND);
+pub(crate) struct Popup(pub HWND, Option<HFONT>);
 impl Drop for Popup {
     fn drop(&mut self) {
         // SAFETY: only the creating thread owns the window.
         if unsafe { DestroyWindow(self.0) }.is_err() {
             eprintln!("표시 창을 닫지 못했습니다.");
+        }
+        if let Some(font) = self.1 {
+            // SAFETY: the static control no longer uses this private font.
+            unsafe {
+                let _ = DeleteObject(font.into());
+            }
         }
     }
 }
@@ -50,6 +56,7 @@ pub(crate) fn popup(r: Rect, style: u32, alpha: u8, pass: bool, text: &str) -> A
                 None,
             )
             .map_err(|_| fail())?,
+            None,
         );
         SetLayeredWindowAttributes(p.0, COLORREF(0), alpha, LWA_ALPHA).map_err(|_| fail())?;
         SetWindowPos(p.0, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW).map_err(|_| fail())?;
@@ -234,6 +241,35 @@ static SERIAL: AtomicU64 = AtomicU64::new(0);
 pub fn quiet() {
     SERIAL.fetch_add(1, Ordering::SeqCst);
 }
+fn alarm_label(r: Rect, k: f64, text: &str, button: bool) -> AppResult<Popup> {
+    let style = if button { 0x100 | 0x200 } else { 0 };
+    let mut control = popup(r, 1 | 0x80 | style, if button { 255 } else { 245 }, !button, text)?;
+    crate::typography::round(control.0, r.w.round() as i32, r.h.round() as i32, k);
+    // SAFETY: WM_SETFONT borrows the font until the control is destroyed.
+    unsafe {
+        let font = CreateFontW(
+            -(13. * k).round() as i32,
+            0,
+            0,
+            0,
+            500,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS,
+            CLEARTYPE_QUALITY,
+            0,
+            crate::typography::face(),
+        );
+        if !font.is_invalid() {
+            control.1 = Some(font);
+            SendMessageW(control.0, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+        }
+    }
+    Ok(control)
+}
 pub fn alarm(
     text: String,
     seconds: f64,
@@ -250,12 +286,12 @@ pub fn alarm(
     spawn(
         Duration::from_secs_f64(seconds.clamp(1., 3600.)),
         move || {
-            let mut windows = vec![popup(r, 1 | 0x80, 245, true, &text)?];
+            let mut windows = vec![alarm_label(r, d.scale, &text, false)?];
             let width = w / labels.len().max(1) as f64;
             for (i, label) in labels.iter().enumerate() {
                 let button = Rect::new(r.x + i as f64 * width, r.y + r.h, width - 1., 36. * d.scale);
                 // SS_NOTIFY permits mouse hit testing. WS_EX_NOACTIVATE keeps the keyboard in the previous app.
-                windows.push(popup(button, 1 | 0x100 | 0x200 | 0x80, 255, false, label)?);
+                windows.push(alarm_label(button, d.scale, label, true)?);
             }
             Ok(windows)
         },

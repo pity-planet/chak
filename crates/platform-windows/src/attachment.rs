@@ -163,6 +163,26 @@ mod tests {
         }
     }
     #[test]
+    fn moves_across_the_monitor_and_returns_after_explorer_restarts() {
+        let screen = Rect::new(1920., -240., 1440., 900.);
+        let left = Rect::new(1920., -240., 50., 900.);
+        let right = Rect::new(3310., -240., 50., 900.);
+        let top = Rect::new(1920., -240., 1440., 60.);
+        let mut area = room(screen, left, true);
+        let original = area;
+        for (bar, shown, x, y, far) in [
+            (left, false, 1920., -240., 3360.),
+            (right, true, 1920., -240., 3310.),
+            (top, true, 1920., -180., 3360.),
+            (top, false, 1920., -240., 3360.),
+            (left, true, 1970., -240., 3360.),
+        ] {
+            area = room(screen, bar, shown);
+            assert_eq!((area.x, area.y, area.x + area.w), (x, y, far));
+        }
+        assert_eq!(area, original);
+    }
+    #[test]
     fn follows_explorer_and_veil_in_physical_pixels() {
         for scale in [1., 1.25, 1.5, 2.] {
             let f = Rect::new(0., 0., 1920. * scale, 1080. * scale);
