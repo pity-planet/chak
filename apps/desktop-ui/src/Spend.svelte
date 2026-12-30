@@ -42,7 +42,7 @@
   const money = (v: number | null) => (v === null ? "알 수 없음" : v >= 100 ? `$${Math.round(v).toLocaleString("en-US")}` : `$${v.toFixed(2)}`);
   const sum = $derived({ tokens: s?.lines.reduce((a, l) => a + l.tokens, 0) ?? 0, cost: s?.lines.reduce((a, l) => a + (l.cost ?? 0), 0) ?? 0 });
   const budget = $derived(String(s?.budgets.filter((b) => b <= (s?.prefs.budget ?? 0)).pop() ?? 0));
-  type Plan = Spend["plans"][number] & { tokens?: number | null; action?: "install" | "retry" | "login" | "geminiinstall" | "claudeinstall" | "refresh" };
+  type Plan = Spend["plans"][number] & { agy_tokens?: number | null; tokens?: number | null; action?: "install" | "retry" | "login" | "geminiinstall" | "claudeinstall" | "refresh" };
   let hidden = $state<string[]>(["codex", "claude", "gemini"].filter(id => localStorage.getItem("spend.hide." + id)));
   let pendingLogin = false;
   function hide(id: string, yes: boolean) {
@@ -56,6 +56,7 @@
   const plans = $derived<Plan[]>(s?.plans ?? []);
   /** The one sentence of a card without numbers, or without new ones. */
   const win = navigator.userAgent.includes("Windows");
+  let geminiFeedback = $state("");
   let feedback = $state("");
   const probe = () => act(async () => { feedback = "확인 중…"; feedback = await call("spend.probe", {}); await load(); });
   const codexProbe = (codex: "install" | "retry" | "login" | "claudeinstall" | "geminiinstall") => act(async () => {
@@ -86,13 +87,15 @@
             <i role="meter" aria-label={`${p.name} ${w.name} 사용량`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(w.used)} aria-valuetext={`${Math.round(w.used)}% ${w.reset}`}><b style:width={`${w.used}%`}></b></i></div>
         {/each}
         {#if win}
-          {#if p.tokens != null}<strong>{p.tokens.toLocaleString("ko-KR")} 토큰</strong>{/if}
+          {#if p.agy_tokens != null}<strong>{p.agy_tokens.toLocaleString("ko-KR")} 토큰 <small>Antigravity CLI</small></strong>{/if}
+          {#if p.tokens != null}<strong>{p.tokens.toLocaleString("ko-KR")} 토큰{#if p.id === "gemini"} <small>Gemini CLI</small>{/if}</strong>{/if}
           {#if p.action === "claudeinstall" || p.action === "geminiinstall" || p.action === "install"}
-            <p role="status">{p.hint}</p>
+            <small role="status">{p.hint}</small>
             <button class="btn strong" onclick={() => codexProbe(p.action as "install" | "geminiinstall" | "claudeinstall")}>설치 안내</button>
           {:else if p.id === "gemini"}
-            {#if p.hint}<p role="status">{p.hint}</p>{/if}
-            <button class="btn strong" onclick={load}>새로 고침</button>
+            <small>{p.hint}</small>
+            <button class="btn strong" onclick={() => act(async () => { geminiFeedback = "확인 중…"; geminiFeedback = await call("spend.probe", { codex: "geminirefresh" }); await load(); })}>한도 확인</button>
+            {#if geminiFeedback}<small role="status">{geminiFeedback}</small>{/if}
           {:else if p.id === "codex"}
             {#if p.hint}<p role="status">{p.hint}</p>{/if}
             {#if p.action === "login"}<button class="btn strong" onclick={() => codexProbe("login")}>로그인</button>
@@ -102,8 +105,8 @@
             <button class="btn strong" onclick={probe}>{p.age ? "새로 고침" : "사용량 확인"}</button>
             <small>Claude Code 사용량을 조금 씁니다</small>
           {/if}
-          <p>{p.id === "gemini" ? "이 PC의 Gemini CLI 대화별 토큰 합계입니다. 웹·앱 사용은 제외합니다." : p.id === "codex" ? "이 PC의 Codex 기록과 CLI가 알려 준 한도입니다." : "이 PC의 Claude Code 상태 표시줄에서 받습니다."}</p>
-          {#if p.windows.some(Boolean) || p.tokens != null}<button class="btn" onclick={() => usage(p.id)}>{p.id === "gemini" ? "API 사용량 페이지" : "공식 사용량"}</button>{/if}
+          {#if p.id !== "gemini"}<p>{p.id === "codex" ? "이 PC의 Codex 기록과 CLI가 알려 준 한도입니다." : "이 PC의 Claude Code 상태 표시줄에서 받습니다."}</p>{/if}
+          {#if p.windows.some(Boolean) || p.tokens != null || p.agy_tokens != null}<button class="btn" onclick={() => usage(p.id)}>{p.id === "gemini" ? "한도 안내" : "공식 사용량"}</button>{/if}
         {:else if words(p)}<p role="status">{words(p)}</p>{/if}
         {#if !win}
         {#if p.state === "connect"}<button class="btn strong" type="button" aria-label="Claude 연결" onclick={connect}>연결</button>{/if}

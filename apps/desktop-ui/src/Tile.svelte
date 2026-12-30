@@ -70,10 +70,10 @@
   const turnTo = (to: typeof side) => { push(null, to === "alarm" ? 900 : -900, 0); side = to; localStorage.setItem("tile.clock", to); };
   let view = $state<TimerView | null>(null);
   let seen = $state(!document.hidden);
-  let heard = 0, ran = $state(0), minutes = $state(10), rest = $state(false);
+  let heard = 0, ran = $state(0), minutes = $state(10);
   const take = (v: TimerView) => { view = v; heard = performance.now(); ran = 0; };
   const goes = $derived(!!view && view.phase !== "idle" && view.phase !== "complete");
-  const total = $derived.by(() => { const p = view?.plan; return !p || p.kind === "stopwatch" ? 0 : p.kind === "pomodoro" ? (view?.resting ? p.restSeconds : p.workSeconds) : p.seconds; });
+  const total = $derived.by(() => { const p = view?.plan; return !p || p.kind === "stopwatch" ? 0 : p.seconds; });
   const left = $derived(!goes || !view ? minutes * 60 : view.remaining === null ? view.elapsed + ran : Math.max(0, view.remaining - ran));
   /** How far the light has risen in the face: the minutes that are chosen, then the time that has passed. */
   const share = $derived(goes ? filled(view, ran) : minutes / 60);
@@ -119,7 +119,7 @@
   }
   function dialKey(e: KeyboardEvent) { const by = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 5, PageDown: -5 }[e.key]; if (!by || goes) return; e.preventDefault(); choose(Math.min(60, Math.max(1, minutes + by))); }
   const home = $derived.by((): readonly [number, number] => (tile === "clock" && side === "timer" ? [box.w / 2, 146] : tile === "calc" ? [box.w * 0.72, 92] : [box.w * 0.5, tile === "memo" ? box.h * 0.5 : box.h * 0.2]));
-  const hue = $derived<Name>(tile === "memo" ? "sun" : tile === "calc" ? "sky" : tile === "media" ? "rose" : side === "alarm" ? "coral" : (goes ? hueOf(view) === "lime" : rest) ? "lime" : "ember");
+  const hue = $derived<Name>(tile === "memo" ? "sun" : tile === "calc" ? "sky" : tile === "media" ? "rose" : side === "alarm" ? "coral" : (goes && hueOf(view) === "lime") ? "lime" : "ember");
   const NAMES = { files: lists.files[0], shots: lists.shots[0], projects: lists.projects[0], runs: lists.runs[0], memo: "메모", calc: "계산기", clock: "시계", media: "음악" } as const;
 </script>
 
@@ -149,12 +149,12 @@
     <div class="face" role={goes ? "timer" : "slider"} tabindex={goes ? -1 : 0} aria-label={goes ? `${run(Math.ceil(left))} ${total ? "남음" : "지남"}` : "타이머"} aria-valuemin={goes ? undefined : 1} aria-valuemax={goes ? undefined : 60} aria-valuenow={goes ? undefined : minutes} aria-valuetext={goes ? undefined : `${minutes}분`} onpointerdown={dial} onkeydown={dialKey}>
       <div class="fill"><Level hue={hue} phase={view?.phase ?? "idle"} live={seen} /></div>
       <svg viewBox="0 0 188 188" aria-hidden="true">{#each { length: 60 } as _, i (i)}<line x1="94" x2="94" y1={i % 5 ? 8 : 5} y2={i % 5 ? 14 : 17} class={{ on: i / 60 < share - 1e-6 }} transform={`rotate(${i * 6} 94 94)`} />{/each}<circle cx={94 + Math.sin(share * 2 * Math.PI) * 66} cy={94 - Math.cos(share * 2 * Math.PI) * 66} r="5.5" /></svg>
-      <strong aria-hidden="true">{run(Math.ceil(left))}</strong><small>{goes ? (view?.phase === "paused" ? "일시 정지" : view?.resting ? "쉬는 시간" : view?.plan?.kind === "stopwatch" ? "스톱워치" : "집중") : rest ? "쉬기" : "집중"}</small></div>
+      <strong aria-hidden="true">{run(Math.ceil(left))}</strong><small>{goes ? (view?.phase === "paused" ? "일시 정지" : view?.resting ? "쉬는 시간" : view?.plan?.kind === "stopwatch" ? "스톱워치" : "집중") : "타이머"}</small></div>
     {#if goes}
       <div class="line"><button class="btn" type="button" onclick={() => go("timer.reset")}>종료</button><button class="btn strong" type="button" onclick={() => go(view?.phase === "paused" ? "timer.resume" : "timer.pause")}>{view?.phase === "paused" ? "계속" : "일시 정지"}</button></div>
     {:else}
       <div class="chips">{#each [5, 10, 15, 25, 50] as m (m)}<button type="button" aria-label={`${m}분`} aria-pressed={minutes === m} onclick={() => choose(m)}>{m}</button>{/each}</div>
-      <div class="line"><div class="seg" role="radiogroup" aria-label="타이머 종류">{#each [[false, "집중"], [true, "쉬기"]] as const as [r, name] (name)}<button type="button" role="radio" aria-checked={rest === r} onclick={() => (rest = r)}>{name}</button>{/each}</div><button class="btn strong" type="button" onclick={() => start(rest ? { kind: "break", seconds: minutes * 60 } : { kind: "countdown", seconds: minutes * 60 })}>시작</button></div>
+      <button class="btn strong" type="button" onclick={() => start({kind:"countdown",seconds:minutes*60})}>시작</button>
     {/if}
   {:else}<div class="scroll"><Gate id="focus" pic="alarm" name="알람" hue="coral" {act}><Alarms {act} onmove={(by) => push(null, 0, by * -260)} /></Gate></div>{/if}
 </div>

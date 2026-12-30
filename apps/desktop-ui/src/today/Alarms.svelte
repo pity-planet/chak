@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { alarmSentence } from "./alarms";
   /** Alarms: what rings now, what comes next, the list, and a new one. The same in the card and in the Dock's clock. */
   import { onMount } from "svelte";
   import { call, subscribe, type AlarmItem, type AlarmState } from "../lib/api";
@@ -62,10 +63,10 @@
   }
 </script>
 
-<p class="next" id="awake" role="status">{#if s?.silent}<strong>소리가 꺼져 있습니다 · </strong>{/if}컴퓨터가 잠자기 상태가 아닐 때만 울립니다</p>
+<p class="next" id="awake" role="status">{#if s?.silent}소리가 꺼져 있습니다.{:else}컴퓨터가 잠자기 상태가 아닐 때만 울립니다.{/if}</p>
 {#if s?.ringing}
-  <div class="ringing" role="alert"><p><b>{s.ringing.time}</b><span>{s.ringing.label}</span></p>
-    <button class="btn" type="button" onclick={() => act(async () => { await call("alarm.snooze", { token: s!.ringing!.token }); })}>5분 뒤</button><button class="btn strong" type="button" onclick={() => act(async () => { await call("alarm.stop", { token: s!.ringing!.token }); })}>끄기</button></div>
+  <div class="ringing" role="alert"><p><b>{s.ringing.time}</b><span>{alarmSentence(s.ringing)}</span></p>
+    <button class="btn" type="button" onclick={() => act(async () => { await call("alarm.snooze", { token: s!.ringing!.token }); })}>5분 더</button><button class="btn strong" type="button" onclick={() => act(async () => { await call("alarm.stop", { token: s!.ringing!.token }); })}>확인</button></div>
 {/if}
 {#if making}
   <div class="new">

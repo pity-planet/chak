@@ -75,6 +75,7 @@ mod pip;
 #[cfg(windows)]
 #[path = "pip_win.rs"]
 mod pip;
+mod pomodoro;
 mod progress;
 mod recall;
 mod remote;
@@ -351,9 +352,9 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
         });
     }
     let _ = progress::refresh(handle);
-    progress::take_up(handle);
-    agenda::watch(handle);
     alarm::watch(handle);
+    pomodoro::restore(handle);
+    agenda::watch(handle);
     {
         // The key vault may stop to ask the user, and the app must not wait for that.
         let remote = handle.state::<Arc<remote::Remote>>().inner().clone();

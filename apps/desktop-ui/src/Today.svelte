@@ -23,6 +23,7 @@
   import Notes from "./today/Notes.svelte";
   import Pager from "./today/Pager.svelte";
   import Schedule from "./today/Schedule.svelte";
+  import Pomodoro from "./Pomodoro.svelte";
   import Timer from "./today/Timer.svelte";
   import Usage from "./today/Usage.svelte";
   import Weather from "./today/Weather.svelte";
@@ -166,7 +167,7 @@
   /** Its light lies behind the head, where the value is. */
   const heart = (g: Glance) => { const at = seat(g); return { ...at, y: at.y === undefined ? 0.2 : 0.05 + at.y * 0.46, ry: 0.62, rest: 0.46 }; };
   const share = $derived.by(() => {
-    const p = timer?.plan, all = p?.kind === "countdown" || p?.kind === "break" ? p.seconds : p?.kind === "pomodoro" ? (timer?.resting ? p.restSeconds : p.workSeconds) : 0;
+    const p = timer?.plan, all = p?.kind === "countdown" || p?.kind === "break" ? p.seconds : 0;
     return all ? seconds / all : (seconds % 60) / 60;
   });
 </script>
@@ -183,7 +184,7 @@
       <section class="open" tabindex="-1" aria-label={say(g)} {@attach light(() => heart(large(g)))}><div class="scroll inner">
         <div class="tools">{#if SET.includes(open)}<button class="tool" type="button" title="설정" aria-label={`${g.name} 설정`} onclick={onset}><Pix name="settings" size={14} /></button>{/if}
         {#if FLOATS.includes(open)}<button class="tool" type="button" title={out === open ? "화면에서 닫기" : "화면에 띄우기"} aria-label={`${g.name} 카드, 화면에 띄우기`} aria-pressed={out === open} onclick={() => act(async () => { await call("pip.set", { card: out === open ? "" : (open ?? "") }); })}><Pix name="out" size={14} /></button>{/if}</div>
-        <Card g={large(g)} size={large(g).shape?.kind === "ring" ? 52 : 74} lead />
+        {#if open !== "pomodoro"}<Card g={large(g)} size={large(g).shape?.kind === "ring" ? 52 : 74} lead />{/if}
         {#if (open !== "battery" || s.battery) && (open !== "pager" || pages.length)}<div class="pane">
           {#if open === "clock"}<Zones />
           {:else if open === "alarm"}<Alarms {act} card />
@@ -193,6 +194,7 @@
           {:else if open === "checks"}<Checks {act} agenda={s.agenda} {reminders} />
           {:else if open === "habits"}<Habits {act} />
           {:else if open === "days"}<Days {act} />
+          {:else if open === "pomodoro"}<Pomodoro {act} />
           {:else if open === "timer"}<Timer {act} {timer} {take} />
           {:else if open === "usage"}<Usage {act} {s} {onset} />
           {:else if open === "notes"}<Notes {act} bind:fresh />

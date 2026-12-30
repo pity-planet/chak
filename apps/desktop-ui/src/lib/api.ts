@@ -261,12 +261,15 @@ export interface RemoteState {
   asking: { name: string; code: string } | null;
 }
 export interface AlarmItem { id: string; time: string; label: string; weekdays: boolean[]; on: boolean; updatedAt: string; /** Rings once, on this day only. */ date?: string }
+export interface Cycle {
+  settings: {work: number; short: number; long: number; repeat: boolean};
+  resting: boolean; completed: number; until: number | null; paused: boolean; seconds: number; total: number;
+}
 export interface AlarmState { ringing: { token: number; id: string; label: string; time: string; since: number } | null; next: { id: string; at: number; label: string } | null }
 export type TimerPlan =
   | { kind: "break"; seconds: number }
   | { kind: "countdown"; seconds: number }
-  | { kind: "stopwatch" }
-  | { kind: "pomodoro"; workSeconds: number; restSeconds: number; rounds: number };
+  | { kind: "stopwatch" };
 /** How much of their plans the coding assistants used, and their tokens by model. */
 export interface Spend {
   prefs: { on: boolean; edge: "left" | "right"; /** Share of the usable height, 0 at the top. */ height: number; period: number; show: number; budget: number };
@@ -281,7 +284,7 @@ export interface TimerView {
   elapsed: number;
   remaining: number | null;
   resting: boolean;
-  round: number;
+  round?: number;
   revision: number;
 }
 export interface AgentSession {
@@ -766,15 +769,14 @@ interface Commands {
   "alarm.state": [Record<string, never>, AlarmState];
   "alarm.stop": [{ token?: number }, AlarmState];
   "alarm.snooze": [{ token?: number; minutes?: number }, AlarmState];
-  "games.rule": [Record<string, never>, { breakOnly: boolean }];
-  "games.set": [{ breakOnly: boolean }, { breakOnly: boolean }];
   "tile.open": [{ tile: string; x: number; y: number; w: number; h: number }, { open: boolean; width?: number }];
+  "pomodoro.control": [{ action: "view" | "start" | "toggle" | "skip" | "save" | "reset"; settings?: Cycle["settings"] }, Cycle];
   "timer.view": [Record<string, never>, TimerView];
   "timer.start": [{ plan: TimerPlan }, TimerView];
   "timer.pause": [Record<string, never>, TimerView];
   "timer.resume": [Record<string, never>, TimerView];
   "timer.reset": [Record<string, never>, TimerView];
-  "spend.probe": [{ codex?: "install" | "retry" | "login" | "claudeinstall" | "geminiinstall" | "claudeusage" | "codexusage" | "geminiusage" }, string];
+  "spend.probe": [{ codex?: "install" | "retry" | "login" | "claudeinstall" | "geminiinstall" | "claudeusage" | "codexusage" | "geminiusage" | "geminirefresh" }, string];
   "spend.get": [Record<string, never>, Spend];
   "spend.set": [Spend["prefs"], Spend["prefs"]];
   "agent.status": [Record<string, never>, AgentState];

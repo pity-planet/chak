@@ -49,7 +49,8 @@ export const GROUPS = [
     { id: "keys", name: "Backspace로 삭제", pic: "left", line: `${FILES}에서 선택한 파일을 휴지통으로 옮깁니다`, module: "keys", words: "백스페이스 지우기 휴지통 딜리트 파일 삭제" },
   ]],
   ["도구", [
-    { id: "today", name: "오늘 설정", pic: "schedule", line: "일정, 할 일, 메모, 타이머, 알람을 한곳에서 봅니다", module: "focus", words: "캘린더 달력 알람 할일 습관 메모 디데이 계산기 뽀모도로 집중" },
+    { id: "today", name: "오늘 설정", pic: "schedule", line: "일정, 할 일, 메모, 타이머, 알람을 한곳에서 봅니다", module: "focus", words: "캘린더 달력 알람 할일 습관 메모 디데이 계산기 집중" },
+    { id: "pomodoro", name: "뽀모도로", pic: "timer", line: "", module: "focus", keys: ["pomodoro"], words: "집중 쉬기 휴식 포모도로 뽀모도로 pomodoro" },
     { id: "search", name: "검색", pic: "search", line: "앱, 창, 파일을 찾아 바로 엽니다", module: "system", keys: ["palette"], words: "찾기 런처 스포트라이트 실행 에브리싱 파일 이름" },
     { id: "files", name: "파일 변환", pic: "drop", line: "사진, 영상, PDF를 다른 형식으로 바꿉니다", module: "file", keys: ["drop"], words: "이미지 압축 용량 줄이기 형식 합치기 자막 동영상" },
     { id: "shot", name: "스크린샷", pic: "crop", line: "화면을 찍어 표시를 넣고 바로 붙여 넣습니다", module: "shot", keys: ["shot", "shot_screen"], words: "캡처 화면 찍기 캡쳐" },
@@ -60,7 +61,6 @@ export const GROUPS = [
     { id: "bureau", name: "문서 도구", pic: "notes", line: "문서 내용을 꺼내고 개인정보를 가립니다", module: "bureau", words: "한글 hwp pdf 엑셀 취합 보고서 개인정보 비교" },
     { id: "flow", name: "폴더 자동 정리", pic: "list", line: "새 파일을 정해 둔 폴더로 옮깁니다", module: "flow", words: "다운로드 규칙 분류 중복 파일 이름" },
     { id: "operator", name: "자동 실행", pic: "next", line: "여러 작업을 정해 둔 때에 차례로 실행합니다", module: "operator", words: "자동화 매크로 예약 워크플로 스크립트" },
-    { id: "games", name: "게임", pic: "games", line: "쉬는 시간에 간단한 게임을 합니다", module: "games", words: "체스 솔리테어 휴식" },
   ]],
   ["연결", [
     { id: "share", name: "기기 함께 쓰기", pic: "air", line: "내 컴퓨터끼리 클립보드와 파일을 주고받습니다", module: "share", words: "에어드롭 airdrop 클립보드 공유 유니버설 복사 붙여넣기 파일 보내기 받기 맥 윈도우 동기화" },
@@ -87,7 +87,7 @@ export const along = (page: Page, mac = true): string[] => PAGES.filter((p) => p
 export const TILES: readonly [module: string, name: string, page: PageId][] = [
   ["window", "창과 옆 패널", "panel"], ["system", "다이얼과 검색", "dial"], ["focus", "오늘과 타이머", "today"], ["media", "음악 배경화면", "music"], ["file", "파일 변환", "files"], ["shot", "스크린샷", "shot"],
   ["recall", "복사 기록", "recall"], ["context", "프로젝트", "projects"], ["atlas", "보관함", "atlas"], ["bureau", "문서 도구", "bureau"], ["flow", "폴더 자동 정리", "flow"], ["operator", "자동 실행", "operator"],
-  ["agent", "AI 사용량", "usage"], ["share", "기기 함께 쓰기", "share"], ["remote", "휴대폰", "remote"], ["keys", "Backspace로 삭제", "keys"], ["games", "게임", "games"],
+  ["agent", "AI 사용량", "usage"], ["share", "기기 함께 쓰기", "share"], ["remote", "휴대폰", "remote"], ["keys", "Backspace로 삭제", "keys"],
 ];
 
 /** Single settings: page, name as it stands there, and other words for it. */
@@ -107,7 +107,6 @@ export const SETTINGS: readonly (readonly [page: PageId, name: string, words?: s
   ["files", "도구 순서"], ["files", "내 도구", "프리셋 저장한 설정"],
   ["recall", "복사한 내용 저장", "클립보드"], ["recall", "복사한 파일의 위치도 저장"], ["recall", "보관 기간", "복사 기록"], ["recall", "최대 크기", "용량"], ["recall", "저장하지 않을 앱", "제외 비밀번호"], ["recall", "저장 위치 바꾸기"], ["recall", "검색 색인 다시 만들기"],
   ["projects", "창 자동 배치", "위치 따라가기"],
-  ["games", "쉬는 시간에만 게임하기", "제한"],
   ["usage", "사용량 보기", "한도 토큰"], ["usage", "화면에 표시할 위치", "점 가장자리"], ["usage", "높이"], ["usage", "하루 예산", "돈 요금 달러"], ["usage", "Claude Code 연결", "클로드"], ["usage", "답을 기다리면 알림 받기", "작업 알림"], ["usage", "폴더와 도구 이름 표시"], ["usage", "화면에 카드로 띄우기", "작업 상태"],
   ["ai", "이 컴퓨터의 AI", "로컬 올라마"], ["ai", "API 키"], ["ai", "하루 최대 횟수", "제한"],
   ["share", "새 기기 연결", "페어링 추가"], ["share", "받은 파일 저장 위치", "다운로드 폴더"],

@@ -27,7 +27,7 @@ modules! {
     Share, "share", "기기 함께 쓰기", 7;
     Agent, "agent", "AI 작업 알림", 7;
     Focus, "focus", "오늘", 8;
-    Games, "games", "게임", 9;
+    // Stage 9 is retired. Later modules retain their original numbers.
     Context, "context", "프로젝트", 10;
     Flow, "flow", "폴더 자동 정리", 11;
     Recall, "recall", "복사 기록", 12;
@@ -46,5 +46,7 @@ mod tests {
             assert_eq!(serde_json::to_value(m).unwrap(), m.as_str());
         }
         assert_eq!(ModuleId::from_id("nope"), None);
+        assert_eq!(ModuleId::from_id("games"), None);
+        assert_eq!(ModuleId::Context.stage(), 10);
     }
 }

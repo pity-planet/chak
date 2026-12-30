@@ -333,8 +333,15 @@ pub fn presence_changed(app: &AppHandle, p: Presence) {
     let f = me(app);
     if p == Presence::Awake {
         app.state::<Arc<crate::progress::Progress>>().timer.wake();
+        crate::pomodoro::wake(app);
+        crate::alarm::wake(app);
+    }
+    if matches!(p, Presence::Awake | Presence::Unlocked) {
+        let handle = app.clone();
+        std::thread::spawn(move || crate::alarm::present(&handle));
     }
     if p == Presence::ClockSet {
+        crate::pomodoro::wake(app);
         let now = unix();
         let mut s = f.state();
         if let Some((at, since)) = s.heard.filter(|_| s.usage.on) {

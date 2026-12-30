@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { alarmSentence } from "./today/alarms";
   import { onMount } from "svelte";
   import { call, subscribe, type TimerView, type AmbientState, type AlarmState, type TodayState } from "./lib/api";
   import { today,tomorrow } from "./today/items";
@@ -49,7 +50,7 @@
     <button aria-label="다음 곡" onclick={()=>control("next")}><Pix name="next" size={15}/></button></div>
   {/if}
   {#if alarm?.ringing}
-    <div><strong>{alarm.ringing.label||"알람"}</strong><button onclick={()=>void call("alarm.stop",{token:alarm!.ringing!.token}).then(v=>alarm=v,refresh)}>중지</button></div>
+    <div><strong>{alarmSentence(alarm.ringing)}</strong><button onclick={()=>void call("alarm.stop",{token:alarm!.ringing!.token}).then(v=>alarm=v,refresh)}>확인</button><button onclick={()=>void call("alarm.snooze",{token:alarm!.ringing!.token}).then(v=>alarm=v,refresh)}>5분 더</button></div>
   {:else if timer?.phase==="running"}
     <div><strong>타이머　{run(Math.ceil(timer.remaining??timer.elapsed))}</strong><button onclick={()=>void call("timer.reset",{}).then(v=>timer=v,refresh)}>중지</button></div>
   {/if}

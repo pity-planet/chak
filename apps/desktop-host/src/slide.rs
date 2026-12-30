@@ -654,7 +654,7 @@ fn hue_of(page: &str) -> &'static str {
         "layouts" | "drop" => "teal",
         "progress" => "ember",
         "recall" => "dusk",
-        "games" => "lime",
+        "pomodoro" => "lime",
         "confirm" => "steel",
         "challenge" => "clay",
         _ => "sky",
