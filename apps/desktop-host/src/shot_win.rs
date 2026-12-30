@@ -21,14 +21,28 @@ pub(super) fn text(s: &Shot) -> AppResult<String> {
     Ok(text)
 }
 
-pub(super) fn folder(h: &AppHandle) -> AppResult<PathBuf> {
+pub(crate) fn folder(h: &AppHandle) -> AppResult<PathBuf> {
     let fail = || AppError::internal("스크린샷을 저장하지 못했습니다. 사진 폴더를 확인하세요.");
-    let dir = h.path().picture_dir().map_err(|_| fail())?.join("Screenshots");
-    std::fs::create_dir_all(&dir).map_err(|_| fail())?;
+    let app = h.state::<Arc<App>>();
+    let dir = match crate::bar::folder(&app) {
+        Some(dir) => dir,
+        None if app.demo => return Err(fail()),
+        None => h.path().picture_dir().map_err(|_| fail())?.join("Screenshots"),
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| AppError::internal(format!("Screenshots 폴더를 만들지 못했습니다. ({e})")))?;
     Ok(dir)
 }
 
+pub(super) fn automatic(setting: Option<&str>) -> bool {
+    setting != Some("0")
+}
+
 pub(super) fn start(h: &AppHandle, whole: bool) -> AppResult<()> {
+    // Finish returning focus before starting a new round. The panel and
+    // editor are part of the requested screen, only the launcher goes away.
+    if slide::shows(h, "ring") || slide::shows(h, "palette") {
+        slide::hide(h)?;
+    }
     let round = shots(h).held().round;
     let h = h.clone();
     std::thread::Builder::new()
@@ -74,7 +88,10 @@ fn take(h: &AppHandle, whole: bool, round: u64) -> AppResult<()> {
         }
         held.last += 1;
         let id = held.last;
-        let picture = Shot { id, room, file, drawn: false, done: Arc::default(), size, scale, screen };
+        let mut picture = Shot { id, room, file, drawn: false, automatic: None, done: Arc::default(), size, scale, screen };
+        if automatic(app.store().setting("shot_auto").ok().flatten().as_deref()) {
+            picture.automatic = Some(super::save_path(h, &picture).map_err(|e| e.message.to_string()));
+        }
         canvas(&picture);
         held.page.push(picture);
         id

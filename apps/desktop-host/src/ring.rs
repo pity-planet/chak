@@ -294,7 +294,9 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         match parse_args(args)? {
             Args { slice: Some(a), deed: None, to: None } => {
                 now().take();
-                let _ = slide::hide(&h);
+                if a.capture_mode().is_none() {
+                    slide::hide(&h)?;
+                }
                 corners::run(&h, &a)?;
             }
             Args { slice: None, deed: Some(d), to } => act(&h, d, to.as_deref())?,

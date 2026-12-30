@@ -101,9 +101,9 @@
     try{
       do{
         const boxes=latest;
-        previous=JSON.stringify(boxes);
-        await call("meter.covers",{boxes:boxes as [number,number,number,number][]});
-      }while(previous!==JSON.stringify(latest));
+        previous=JSON.stringify([boxes,pinned]);
+        await call("meter.covers",{boxes:boxes as [number,number,number,number][], ...(/Windows/.test(navigator.userAgent) ? { pinned } : {})});
+      }while(previous!==JSON.stringify([latest,pinned]));
     }catch{previous=""}finally{pending=false}
   }
   function cover(b: ReturnType<typeof dotBody>) {
@@ -117,7 +117,7 @@
       if (b.reach > 0) { const long = b.depth + b.reach; boxes.push([x(0, long), b.at - b.thick / 2, long, b.thick]); }
     }
     latest=boxes;
-    if(!pending && JSON.stringify(boxes)!==previous)void regions();
+    if(!pending && JSON.stringify([boxes,pinned])!==previous)void regions();
   }
   function go(to: typeof open, i: number | null = null, pin = false) {
     if (toast) bubble(null);
@@ -141,7 +141,7 @@
     }
     const away = left ? e.clientX : SIZE[0] - e.clientX, along = e.clientY;
     if (open === "dot") {
-      if (away <= 12 && !calm && covers(dotBody(dot), along, away, 14)) { go("rings"); ask(); }
+      if (away <= 12 && !calm && covers(dotBody(dot), along, away, 14)) { go("rings", null, pinned); ask(); }
       return;
     }
     if (performance.now() - asked > OLD) ask();
@@ -201,7 +201,11 @@
   onMount(() => {
     const paint = follow(["motion", "contrast", "palette", "theme"]);
     const load = () => void call("meter.now", {}).then(take, () => {});
-    const end = subscribe(({ type, payload }) => { if (type === "spend.login") feedback = "터미널에서 로그인하면 이어서 보여 줍니다."; else if (type === "meter.changed") announce(payload as MeterView | Refill); }, load);
+    const end = subscribe(({ type, payload }) => {
+      if (type === "spend.login") feedback = "????? ????? ??? ?? ???.";
+      else if (type === "meter.fold" && pinned) go("dot", null, true);
+      else if (type === "meter.changed") announce(payload as MeterView | Refill);
+    }, load);
     void end.then(load);
     return () => { clearTimeout(expire); paint(); cancelAnimationFrame(frame); clearTimeout(leave); void end.then((f) => f()); };
   });

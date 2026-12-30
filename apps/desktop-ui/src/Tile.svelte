@@ -299,6 +299,11 @@
       <Pix name={tile === "calendar" ? "schedule" : tile === "weather" ? "weather" : tile === "clock" || tile === "calc" ? tile : tile === "media" ? "music" : lists[tile][1]} size={13} /><b>{NAMES[tile]}</b><span></span>
       {#if tile === "clock"}<div class="seg" role="radiogroup" aria-label="시계">{#each [["timer", "타이머"], ["alarm", "알람"]] as const as [k, name] (k)}<button type="button" role="radio" aria-checked={side === k} onclick={() => turnTo(k)}>{name}</button>{/each}</div>{/if}
     {/if}
+    {#if tile === "shots" || tile === "files"}
+      <button type="button" aria-label="폴더 열기" title="폴더 열기" onclick={() => act(async () => {
+        await call("tray.act", { shots:tile === "shots", path:"", what:"reveal" });
+      })}><Pix name="folder" size={13} /></button>
+    {/if}
     <button type="button" aria-label="접기" title="접기" onclick={close}><Pix name="down" size={11} /></button>
   </header>
 

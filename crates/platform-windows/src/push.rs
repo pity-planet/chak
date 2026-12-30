@@ -54,6 +54,7 @@ pub enum Owner {
     Top,
     Corner,
     Computer,
+    Taskbar,
 }
 /// What is to be done, and what the bulge shows: where along the edge, and how much of the push is done.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -146,7 +147,7 @@ fn away(area: &Rect, x: f64, y: f64) -> f64 {
 }
 
 type Set = (Vec<Zone>, Option<Listener>);
-static ZONES: Mutex<[Set; 4]> = Mutex::new([const { (Vec::new(), None) }; 4]);
+static ZONES: Mutex<[Set; 5]> = Mutex::new([const { (Vec::new(), None) }; 5]);
 static TURN: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
@@ -185,14 +186,56 @@ pub fn set(owner: Owner, zones: Vec<Zone>, tell: Listener) {
         let _ = std::thread::Builder::new().name("push".into()).spawn(move || watch(turn));
     }
 }
+/// A visible control takes its own stretch. Further motion starts a fresh push
+/// for the panel or a fresh pressure measurement for another computer.
+#[derive(Debug, PartialEq, Eq)]
+enum First {
+    Control,
+    Taskbar,
+    Further,
+    Other,
+}
+fn first(control: bool, hidden_bar: bool) -> First {
+    if control {
+        First::Control
+    } else if hidden_bar {
+        First::Taskbar
+    } else {
+        First::Further
+    }
+}
+
+fn cursor_visible() -> bool {
+    let mut info = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
+    // SAFETY: initialized output with its size.
+    unsafe { GetCursorInfo(&mut info).is_ok() && info.flags == CURSOR_SHOWING }
+}
+
+fn control_at(p: POINT) -> bool {
+    // Rim, Meter and attached tiles have their own hit regions. The Nub passes clicks through.
+    // SAFETY: query only the window hit by this point.
+    unsafe {
+        let h = GetAncestor(WindowFromPoint(p), GA_ROOT);
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        pid == std::process::id() && GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TRANSPARENT.0 as isize == 0
+    }
+}
+
 fn watch(turn: u64) {
     // Wait for the previous owner to remove its hook before installing another.
     static PUMP: Mutex<()> = Mutex::new(());
     let _pump = PUMP.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut all: Vec<(Zone, Listener, Push)> = {
+    let mut all: Vec<(Zone, Listener, Push, bool)> = {
         let zones = ZONES.lock().unwrap_or_else(PoisonError::into_inner);
-        let each = zones.iter().filter_map(|(z, l)| Some((z, l.as_ref()?)));
-        each.flat_map(|(z, l)| z.iter().map(|z| (*z, l.clone(), Push::default()))).collect()
+        let mut entries = Vec::new();
+        for (i, (zones, listener)) in zones.iter().enumerate() {
+            let Some(listener) = listener else { continue };
+            for zone in zones {
+                entries.push((*zone, listener.clone(), Push::default(), i == Owner::Taskbar as usize));
+            }
+        }
+        entries
     };
     let mut pressure = Pressure::default();
     let mut edge = None;
@@ -206,11 +249,18 @@ fn watch(turn: u64) {
         // The movements arrive while this thread takes its messages.
         crate::overlay::drain();
         let Some(p) = pointer().filter(|_| !crate::shot::busy()) else { continue };
+        if TURN.load(Ordering::SeqCst) != turn { break; }
         let pressed = crate::overlay::pressed();
         let (dx, dy, moved) = MOVED.replace((0.0, 0.0, false));
         let (x, y, at) = (f64::from(p.x), f64::from(p.y), began.elapsed());
         let mut inside = false;
-        if pressed || crate::drive::is_on() {
+        let bar = all.iter().find(|(z, _, _, bar)| *bar && away(&z.area, x, y) == 0.);
+        let route = if let Some((z, _, _, _)) = bar {
+            first(!cursor_visible() || control_at(p), !crate::veil::shown(z.screen))
+        } else {
+            First::Other
+        };
+        if pressed || crate::drive::is_on() || matches!(route, First::Control | First::Taskbar) {
             edge = None;
         } else {
             if let Some((seam, at_edge, scale, force, callback)) = crossing(p, dx, dy) {
@@ -227,13 +277,20 @@ fn watch(turn: u64) {
                 edge = None;
             }
         }
-        for (z, tell, push) in &mut all {
+        for (z, tell, push, taskbar) in &mut all {
             let near = away(&z.area, x, y) / z.scale;
+            if near == 0. && (route == First::Control || *taskbar != (route == First::Taskbar)) {
+                if push.inside && !push.open {
+                    tell(*z, Said::Gone);
+                }
+                *push = Push::default();
+                continue;
+            }
             if near > 0.0 && !push.inside {
                 push.feed(at, near, 0.0, true);
                 continue;
             }
-            if z.click && push.inside && near == 0.0 {
+            if z.click && route != First::Further && push.inside && near == 0.0 {
                 inside = true;
                 if pressed && !std::mem::replace(&mut push.open, true) {
                     tell(*z, Said::Open);
@@ -249,11 +306,11 @@ fn watch(turn: u64) {
             if !push.inside && pressed {
                 continue;
             }
-            let full = !push.inside && crate::dock::full();
+            let full = !*taskbar && !push.inside && crate::dock::full();
             if full && !z.in_full {
                 continue;
             }
-            let told = push.feed(at, near, z.place.into(dx, dy) / z.scale, z.second || z.click || full);
+            let told = push.feed(at, near, z.place.into(dx, dy) / z.scale, z.second || z.click || full || route == First::Further);
             inside |= push.inside;
             match told {
                 Told::Nothing => {}
@@ -462,6 +519,24 @@ fn opposite(point: f64, start: f64, length: f64, remote: f64, pixels: f64) -> f6
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn taskbar_priority() {
+        assert_eq!(first(true, true), First::Control);
+        assert_eq!(first(true, false), First::Control);
+        assert_eq!(first(false, true), First::Taskbar);
+        assert_eq!(first(false, false), First::Further);
+    }
+    #[test]
+    fn a_panel_needs_fresh_motion_after_the_bar_opens() {
+        let mut bar = Push::default();
+        let mut panel = Push::default();
+        assert_eq!(bar.feed(at(0), 0., 0., true), Told::Near(0.));
+        assert_eq!(bar.feed(at(200), 0., 23., true), Told::Near(0.5));
+        assert_eq!(bar.feed(at(220), 0., 23., true), Told::Open);
+        assert_eq!(panel.feed(at(300), 0., 50., true), Told::Near(0.));
+        assert_eq!(panel.feed(at(500), 0., 23., true), Told::Near(0.5));
+        assert_eq!(panel.feed(at(520), 0., 23., true), Told::Open);
+    }
     fn at(n: u64) -> Duration {
         ms(n)
     }

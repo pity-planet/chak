@@ -827,7 +827,7 @@ fn recent(dir: &Path) -> Vec<PathBuf> {
     list.into_iter().take(6).map(|(_, p)| p).collect()
 }
 /// A demo never looks into the folders of the person.
-fn folder(app: &App) -> Option<PathBuf> {
+pub(crate) fn folder(app: &App) -> Option<PathBuf> {
     if app.demo {
         return std::env::var_os("OL_FIND_HOME").map(|h| Path::new(&h).join("Pictures").join("Screenshots"));
     }
@@ -892,11 +892,23 @@ fn register_tray(r: &mut Router, handle: &AppHandle, on: impl Fn(ol_core::Comman
             what: String,
         }
         let Args { path, shots, what } = parse_args(args)?;
+        if what == "reveal" && path.as_os_str().is_empty() && shots {
+            let folder = crate::shot::native::folder(&h)?;
+            h.state::<Arc<App>>().platform.open_path(&folder)?;
+            return Ok(json!(null));
+        }
         let bar = h.state::<Bar>();
         let count = {
             let mut tray = held(&bar.tray);
             let list = if shots { &tray.shots } else { &tray.files };
-            if !list.contains(&path) {
+            if what == "reveal" && path.as_os_str().is_empty() {
+                let parent = list.iter().find_map(|p| p.parent()).map(std::path::Path::to_owned)
+                    .ok_or_else(|| AppError::invalid("목록에 파일이 없습니다."))?;
+                drop(tray);
+                h.state::<Arc<App>>().platform.open_path(&parent)?;
+                return Ok(json!(null));
+            }
+            if !list.iter().any(|p| p.as_os_str() == path.as_os_str()) {
                 return Err(AppError::invalid("목록에 없습니다."));
             }
             if !shots && what == "remove" {
@@ -910,6 +922,7 @@ fn register_tray(r: &mut Router, handle: &AppHandle, on: impl Fn(ol_core::Comman
             "remove" if !shots => {
                 app.bus.publish("tray.changed", None, json!(count));
             }
+            "reveal" => return crate::shot::reveal_item(&app, &path),
             "open" => app.platform.open_path(&path)?,
             "copy" if shots => clipboard::set_picture(&picture(&path, false)?).ok_or_else(copied)?,
             "copy" => clipboard::set_files(&[path]).ok_or_else(copied)?,

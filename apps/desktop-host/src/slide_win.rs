@@ -500,9 +500,13 @@ pub fn corner(app: &AppHandle, areas: Vec<(Rect, Rect, Edge)>, p: &Prefs) -> App
     Ok(())
 }
 pub fn edge_strip(app: &AppHandle, top: Vec<Rect>, areas: Vec<(Rect, Rect, Edge)>, p: &Prefs) -> AppResult<()> {
-    if !top.is_empty() || !areas.is_empty() {
-        crate::edges::prepare(app);
-    }
+    crate::edges::prepare(app);
+    let handle = app.clone();
+    ol_platform_windows::veil::configure(
+        p.edge_calls == Calls::Push,
+        p.edge_calls == Calls::Click,
+        Arc::new(move |z, said| crate::edges::show(&handle, &z, said)),
+    );
     let sides = zones(app, p, areas.into_iter().map(|(s, r, e)| (s, Place_::Side(e), r)).collect());
     let open = |app: &AppHandle, place| {
         let Place_::Side(edge) = place else { return };

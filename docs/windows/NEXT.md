@@ -9,3 +9,17 @@
 - 배경 전환과 음악 분류를 연결했습니다. 곡 순서와 영상 재생 중 보관함을 확인하세요. apps/desktop-host/src/ambient_commands.rs:781, crates/platform-windows/src/player.rs:34
 - 아이폰 알림 재연결과 안내 문장을 고쳤습니다. 실제 해제 알림이 한 번만 오는지 확인하세요. apps/desktop-host/src/iphone_win.rs:707
 - 후속 Rust 시험 48개 통과, 입력 장치 시험 2개 제외. 전체 검증은 외부 스크립트에서 진행하세요. 앞선 294개와 UI 274개는 이전 작업 기록입니다.
+- 111 저장 단추·폴더 열기·오류 설명·기본 꺼짐 ‘찍으면 바로 저장’ 추가. shot::tests 12개 통과(시험용 빈 웹 자산 목록). 실제 창·구역·전체 선택과 그린 뒤 저장은 Windows에서 확인 필요. apps/desktop-ui/src/Shot.svelte:258, apps/desktop-host/src/shot_win.rs:78, shot.rs:673.
+- 112 최대화 즉시 표시·전체 화면 300ms 대기·숨은 포인터 제외·맨 위 표시 구현. veil::tests 6개 통과. 영상·게임·다중 모니터와 다른 가장자리 기능을 함께 켠 동작은 실기 확인 필요. crates/platform-windows/src/veil.rs:371,384,593.
+- 111·93 링과 검색을 단축키와 같은 촬영 경로에 연결하고 패널·카드 노출 유지. 실제 포커스 복귀와 연속 촬영 확인 필요. apps/desktop-host/src/shot_win.rs:40, ring.rs:295.
+- 111 자동 저장 기본 켜기, 편집 교체·완료·삭제·다시 저장 적용. 임시 PNG 시험 통과. 실제 사진 폴더 권한 오류와 휴지통 확인 필요. apps/desktop-host/src/shot.rs:448, apps/desktop-ui/src/Shot.svelte:254.
+- 113 Dock 두 목록과 저장 카드에 폴더에서 보기 적용. 파일 타일은 첫 파일의 상위 폴더 사용. 탐색기와 Finder에서 선택·누락 안내 확인 필요. apps/desktop-host/src/bar_win.rs:860, bar.rs:837, shot.rs:421.
+- 118 사용량 단추와 Slide Over 손잡이에 작업 표시줄의 전체 화면 판정 적용. veil 시험 7개 통과. 다중 화면에서 고정·포인터 숨김·복귀 확인 필요. crates/platform-windows/src/veil.rs:398, apps/desktop-host/src/meter_win.rs:119, rim_win.rs:178.
+- 120 Chak 자동 숨김 작업 표시줄에 공용 Push·Nub와 여는 방법 설정 연결, 관련 단위 시험 13개 통과. 남음 Windows 실기에서 Rim·Meter·붙인 타일 우선, 연속 밀기, 전체 화면·메뉴·다중 화면과 설정 동기화 확인. crates/platform-windows/src/push.rs:245, veil.rs:439, apps/desktop-host/src/slide_win.rs:502, apps/desktop-ui/src/settings/Taskbar.svelte:28.
+- Meter ?? ?? ??? ?? ?? ??? ?????. ?? ? ??? ??. apps/desktop-host/src/meter_win.rs:145
+- ?? ? ?? ??? ?? ???? ??????. ?? ?? ??. apps/desktop-host/src/shot_win.rs:70
+- share.tablet? shot.auto? ??????. ?? ?? ??. apps/desktop-host/src/windows.json:214
+- ??? ??? ?? ??? ?????. ?? ?? ?? ??. apps/desktop-ui/src/Meter.svelte:99
+- ? ?? ???? ?? ??? ??? ?????. ?? ?? ??. crates/platform-windows/src/push.rs:226
+- ??? ?? ?? ??? ?? ?? ?? ? ?? ??? ??????. ?? ?? ??. crates/platform-windows/src/veil.rs:406
+- ?? ?? ??? ?????. ?? ??? ?? ?????? ??. docs/windows/NEXT.md:1

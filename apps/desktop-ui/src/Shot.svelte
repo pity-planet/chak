@@ -29,7 +29,8 @@
   /** The picture as the host knows it: its number and what was drawn on it then. */
   let mine = 0, handed: Frame | null = null;
   let turn: Promise<unknown> = Promise.resolve();
-  let stuck = false;
+  let copied = false;
+  let saved = $state(false), retry = $state(false);
   let said = $state(""), quiet: ReturnType<typeof setTimeout> | undefined;
   let size = $derived(sizes[weight]! * scale * (tool === "marker" ? 5 : tool === "letter" ? 6 : 1));
 
@@ -41,8 +42,10 @@
       out.width = now.crop.w; out.height = now.crop.h;
       paint(out.getContext("2d")!,image,now.marks,now.crop);
       const png = out.toDataURL("image/png").split(",")[1];
-      if (!png) throw new Error();
-      mine = (await call("shot.apply",{ id:mine, png })).id;
+      if (!png) throw new Error("그림을 PNG로 변환하지 못했습니다.");
+      const result = await call("shot.apply",{ id:mine, png });
+      mine = result.id;
+      copied = result.copied;
       handed = now;
     });
     turn = next;
@@ -61,6 +64,7 @@
     await leave();
     if (version !== id) return;
     ready = busy = back = ahead = false;
+    saved = retry = false;
     error = said = "";
     try {
       const data = await call("shot.image",{});
@@ -73,6 +77,9 @@
       history = new History({ marks:[], crop:{ x:0,y:0,w:data.width,h:data.height } });
       mine = data.id;
       handed = history.now;
+      saved = data.saved;
+      retry = !!data.failure;
+      error = data.failure ?? "";
       ready = true;
       sync();
     } catch { if (version === id) error = "스크린샷을 불러오지 못했습니다"; }
@@ -244,28 +251,45 @@
     catch (e) { error = e instanceof Error ? e.message : "글자를 읽지 못했습니다."; }
     finally { busy = false; }
   }
-  async function run(action: "done" | "copy" | "save") {
+  async function run(action: "done" | "copy" | "save" | "reveal" | "delete") {
     if (start) cancel();
-    if (busy || (!ready && action !== "done")) return;
+    if (busy || !ready) return;
     const id = version;
     busy = true;
     error = said = "";
     try {
       const drawn = frame !== handed;
-      // Asked a second time after it failed, the page goes anyway.
-      if (action === "done" && stuck) handed = frame;
-      stuck = true;
+      if (action === "delete") {
+        await turn.catch(() => {});
+        await call("shot.delete", { id: mine });
+        handed = frame;
+        mine = 0;
+        if (id !== version) return;
+        return void await call("slide.hide", {});
+      }
+      if (action === "reveal") {
+        await turn.catch(() => {});
+        if (id === version) await call("shot.reveal", { id: mine });
+        return;
+      }
       await hand();
-      stuck = false;
+      if (id !== version) return;
+      if (!mac && (action === "done" || action === "save")) {
+        await call("shot.save", { id: mine });
+        if (id !== version) return;
+        saved = true;
+        retry = false;
+      }
       if (action === "done") return void await call("slide.hide",{});
-      if (action === "save") await call("shot.save",{ id:mine });
-      // Handing it over has put it on the clipboard already.
-      else if (!drawn) await call("shot.copy",{ id:mine });
+      if (action === "copy" && (!drawn || !copied)) await call("shot.copy",{ id:mine });
       if (id !== version) return;
       said = action === "save" ? "저장했습니다" : "복사했습니다";
       clearTimeout(quiet);
       quiet = setTimeout(() => said = "",1600);
-    } catch (e) { if (id === version) error = e instanceof CommandError ? e.message : "완료하지 못했습니다. 다시 시도하세요"; }
+    } catch (e) {
+      if (id === version && !mac && (action === "done" || action === "save" || frame !== handed)) retry = true;
+      if (id === version) error = e instanceof CommandError || e instanceof Error ? e.message : "스크린샷 처리를 마치지 못했습니다. 다시 시도하세요.";
+    }
     finally { if (id === version) busy = false; }
   }
 
@@ -329,7 +353,16 @@
     <button aria-label="다시 실행" title="다시 실행" disabled={!ahead} onclick={() => step(true)}><Pix name="redo" size={15}/></button>
     <!-- On the Mac this is on the card that comes first. -->
     {#if !mac}<button aria-label="글자 복사" title="그림에 있는 글자 복사" onclick={letters}><Pix name="copy" size={15}/></button>{/if}
-    <button class="btn strong" title={mac ? "완료" : "스크린샷 편집 끝내기"} onclick={() => run("done")}>완료</button>
+  </div>
+  <div class="actions" inert={busy || !ready}>
+    {#if !mac}
+      {#if saved}
+        <button class="btn" onclick={() => run("reveal")}>폴더에서 보기</button>
+        <button class="btn" title="휴지통으로 이동" onclick={() => run("delete")}>삭제</button>
+      {/if}
+      {#if !saved || retry}<button class="btn" title="저장 (Ctrl+S)" onclick={() => run("save")}>{retry ? "다시 저장" : "저장"}</button>{/if}
+    {/if}
+    <button class="btn strong" title={mac ? "완료" : "저장하고 닫기"} onclick={() => run("done")}>완료</button>
   </div>
   <div class="stage" bind:clientWidth={width} bind:clientHeight={height}>
     <div class="paper" role="application" aria-label="스크린샷 편집" style:width={crop.w*zoom+"px"} style:height={crop.h*zoom+"px"} style:visibility={ready ? "visible" : "hidden"}>
@@ -347,7 +380,7 @@
       {/if}
     </div>
   </div>
-  <div class="said" role="status">{error || said}</div>
+  <div class="said" role="status">{#if error}{error}{:else if said === "저장했습니다" && saved}<button class="btn" title="폴더에서 보기" onclick={() => run("reveal")}>저장했습니다</button>{:else}{said}{/if}</div>
   <p class="spoken" role="status">{heard}</p>
 </div>
 
@@ -357,7 +390,9 @@
   .seg { display:flex; align-items:center; background:color-mix(in srgb,var(--text),transparent 87%); padding:4px; }
   .seg button { display:grid; place-items:center; flex:1; min-width:0; max-width:36px; padding:0; }
   .seg button[aria-pressed=true], .seg .strong { background:var(--selected); color:var(--on-selected); }
-  .seg .strong { flex:none; max-width:none; margin-left:auto; padding:0 10px; }
+  .actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; flex:none; }
+  .actions button { white-space:nowrap; }
+  .actions .strong { margin-left:auto; }
   button:disabled { opacity:.4; }
   :focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
   span { width:13px; aspect-ratio:1; border-radius:50%; background:currentColor; box-shadow:0 0 0 1px color-mix(in srgb,currentColor,transparent 55%); }

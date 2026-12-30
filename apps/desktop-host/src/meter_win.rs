@@ -7,6 +7,7 @@ use ol_core::window::{Edge, Rect};
 use ol_core::{parse_args, AppError, Router};
 use ol_platform_windows::meter::{self, Do, Listener, MeterEvent, Ring, Sheet};
 use ol_platform_windows::overlay::{self, Spot};
+use ol_platform_windows::veil::{accompany, Companion};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -82,6 +83,7 @@ fn follow() {
     }
 }
 static UP: Mutex<Option<Up>> = Mutex::new(None);
+static WATCH: Mutex<Option<Companion>> = Mutex::new(None);
 static FIGURES: Mutex<(Vec<Ring>, Option<Sheet>)> = Mutex::new((Vec::new(), None));
 /// What of the window takes the pointer now, in its pixels.
 static SPOTS: Mutex<Vec<Spot>> = Mutex::new(Vec::new());
@@ -141,7 +143,12 @@ fn stand(app: &AppHandle) {
     *held(&FOLLOW) = Some((h, at));
     overlay::cut(h, &[nub]);
     *held(&SPOTS) = vec![nub];
+    held(&WATCH).take();
     let _ = overlay::show(h);
+    let owner = app.clone();
+    *held(&WATCH) = accompany(h, move || {
+        owner.state::<Arc<App>>().bus.publish("meter.fold", None, Value::Null);
+    });
     tell(app);
 }
 pub fn reanchor(app: &AppHandle, screens: &[ol_core::window::Display]) {
@@ -200,6 +207,7 @@ fn act(app: &AppHandle, what: Do) {
         }
         Do::Hide => {
             held(&FOLLOW).take();
+            held(&WATCH).take();
             if held(&UP).take().is_some() {
                 tell(app);
             }
@@ -277,8 +285,10 @@ pub fn register(r: &mut Router, handle_: &AppHandle) {
         #[serde(deny_unknown_fields)]
         struct Args {
             boxes: Vec<[f64; 4]>,
+            #[serde(default)]
+            pinned: bool,
         }
-        let boxes = parse_args::<Args>(args)?.boxes;
+        let Args { boxes, pinned } = parse_args(args)?;
         if boxes.len() > 8 || !boxes.iter().flatten().all(|v| v.is_finite() && v.abs() <= 1000.0) {
             return Err(AppError::invalid("표시의 크기가 올바르지 않습니다."));
         }
@@ -292,6 +302,9 @@ pub fn register(r: &mut Router, handle_: &AppHandle) {
             }
         });
         if let (Some(spots), Some(w)) = (spots, handle(&h)) {
+            if let Some(watch) = held(&WATCH).as_ref() {
+                watch.pin(pinned);
+            }
             overlay::cut(w, &spots);
             *held(&SPOTS) = spots;
         }
