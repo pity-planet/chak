@@ -358,6 +358,27 @@ fn came(app: &AppHandle, said: mirror::Said) {
             };
             return say(app, About::Phone, title, text, 4.0);
         }
+        mirror::Said::Locked => {
+            return say(app, About::Phone, "아이폰이 잠겨 있습니다", "아이폰의 잠금을 푸세요.", 12.0)
+        }
+        mirror::Said::DeveloperOff => {
+            return say(
+                app,
+                About::Phone,
+                "개발자 모드가 꺼져 있습니다",
+                "아이폰 설정 › 개인정보 보호 및 보안에서 개발자 모드를 켜세요.",
+                12.0,
+            )
+        }
+        mirror::Said::NotFound => {
+            return say(
+                app,
+                About::Phone,
+                "아이폰을 찾지 못했습니다",
+                "아이폰과 PC가 같은 Wi-Fi에 연결됐는지 확인하세요.",
+                12.0,
+            )
+        }
         mirror::Said::VideoFailed => {
             return say(
                 app,
@@ -372,17 +393,17 @@ fn came(app: &AppHandle, said: mirror::Said) {
                 app,
                 About::Phone,
                 "아이폰 개발용 이미지 설치 실패",
-                "인터넷 연결과 아이폰 개발자 모드를 확인한 뒤 다시 여세요.",
+                "설정 › 아이폰에서 개발용 이미지를 다시 받으세요.",
                 12.0,
             );
         }
-        mirror::Said::PairFailed => return pair_prompt(app, "아이폰에서 페어링이 해제됐습니다"),
+        mirror::Said::PairFailed => return pair_prompt(app, "아이폰이 페어링 확인을 거절했습니다"),
         mirror::Said::Reached(there) => {
             if !there {
                 let note = Note {
                     about: About::Phone,
                     title: "연결하지 못했습니다".into(),
-                    text: "아이폰과 이 PC를 같은 Wi-Fi에 연결하세요".into(),
+                    text: "아이폰 화면을 켜세요.".into(),
                     buttons: vec![("다시", "iphone.open", json!({}))],
                     hold: Some(12.0),
                     page: "today",
@@ -574,7 +595,7 @@ fn open(app: &AppHandle) -> AppResult<()> {
     }
     refresh_screen(app, &a);
     if near {
-        say(app, About::Phone, "연결하는 중", "아이폰 화면을 켜고 가까이 두세요", 6.0);
+        say(app, About::Phone, "연결하는 중", "아이폰 화면을 켜세요", 6.0);
         mirror::open();
         return Ok(());
     }

@@ -81,12 +81,9 @@ const KEYS: &str = "near";
 fn vault() -> impl SecretVault {
     crate::CredentialVault::new("Operating Layer")
 }
-pub fn keys() -> ol_core::AppResult<Option<Keys>> {
-    Ok(vault().get(KEYS)?.and_then(|b| Keys::from_bytes(&b)))
-}
-pub fn keep(k: &Keys) -> ol_core::AppResult<()> {
-    vault().set(KEYS, &k.to_bytes())
-}
+#[path = "phones.rs"]
+mod phones;
+pub use phones::{choose_phone, keep, keys, known, phones, remember};
 pub fn image() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     base.join("local.operatinglayer.desktop").join("iphone-image")
@@ -154,9 +151,10 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
         WANTED.store(true, SeqCst);
         let mut tries = 0;
         let mut failure = None;
+        let selected = keys().ok().flatten().filter(Keys::paired);
         while WANTED.load(SeqCst) && tries < 3 {
             tries += 1;
-            let Some(keys) = keys().ok().flatten().filter(Keys::paired) else { break };
+            let Some(keys) = selected.as_ref() else { break };
             let (to, from) = tokio::sync::mpsc::unbounded_channel();
             {
                 let mut line = LINE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -167,7 +165,7 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
             }
             let (began, mut screen, mut seen) = (Instant::now(), None::<Screen>, false);
             failure = None;
-            let end = live(&keys, &image(), from, |got| {
+            let end = live(keys, &image(), from, |got| {
                 match got {
                     Got::Open(model, at, glass) => {
                         if let Some(g) = glass {
@@ -178,7 +176,7 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
                         tell(News::Model(model));
                         tell(News::There(true));
                     }
-                    Got::Picture(p) => {
+                    Got::Picture(p, last) => {
                         if screen.is_none() {
                             screen = Screen::new(side).map_err(|e| eprintln!("phone: screen: {e}")).ok();
                         }
@@ -186,7 +184,7 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
                             failure = Some(News::VideoFailed);
                             return false;
                         };
-                        match s.bare(p, began.elapsed().as_secs_f64()) {
+                        match s.bare(p, began.elapsed().as_secs_f64(), last && (!seen || super::glass::visible())) {
                             Ok(n) if n > 0 && !seen => {
                                 seen = true;
                                 eprintln!("phone: seen after {} ms", began.elapsed().as_millis());
@@ -219,6 +217,14 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
             std::thread::sleep(Duration::from_millis(60));
             drop(screen);
             if let Err(e) = end {
+                if matches!(e.as_str(), "locked" | "developer-off" | "not-discovered") {
+                    failure = Some(match e.as_str() {
+                        "locked" => News::Locked,
+                        "developer-off" => News::DeveloperOff,
+                        _ => News::NotFound,
+                    });
+                    break;
+                }
                 if e == "pair-refused" {
                     failure = Some(News::PairFailed);
                     break;
@@ -227,7 +233,7 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
                     failure = Some(News::ImageFailed);
                     break;
                 }
-                eprintln!("phone: {e}");
+                eprintln!("phone: stream interrupted");
             }
             if seen {
                 // It was there, and may come again at once.
@@ -237,7 +243,9 @@ pub fn pictures(asked: &Receiver<()>, side: u32, shown: impl Fn(Option<isize>), 
         if WANTED.swap(false, SeqCst) {
             tell(failure.unwrap_or(News::Reached(false)));
         }
-        settle(3);
+        if let Some(k) = selected {
+            ol_near::live::settle(&k, &image(), 3);
+        }
     }
 }
 fn settle(tries: u32) {

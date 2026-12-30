@@ -11,7 +11,8 @@
   let s = $state<Iphone | null>(null);
   let pad = $state.raw<PadState | null>(null);
   let direct = $state.raw<DirectState | null>(null);
-  let near = $state.raw<NearState | null>(null);
+  type PhoneList = NearState & { phones?: [string, string][] };
+  let near = $state.raw<PhoneList | null>(null);
   let drop = $state.raw<AirDrop | null>(null);
   let saving = $state(false), problem = $state("");
   async function always(on: boolean) {
@@ -52,11 +53,31 @@
 
 {#if s}
   {#if near}
+    {#if near.phones && near.phones.length > 1}
+      <label class="row">
+        <span class="grow">화면을 열 아이폰</span>
+        <select class="btn" disabled={near.waits} value={near.phones[0]?.[0]}
+          onchange={(event) => {
+            const select = event.currentTarget;
+            const slot = select.value;
+            select.value = near?.phones?.[0]?.[0] ?? "";
+            act(async () => {
+              // @ts-expect-error Windows adds a device selector to the shared setup command.
+              await call("near.setup", { action: { select: slot } });
+              near = await call("near.get", {});
+            });
+          }}>
+          {#each near.phones as [slot, label], index (slot)}
+            <option value={slot}>{label} · {slot.slice(0, 4)}{index === 0 ? " (선택됨)" : ""}</option>
+          {/each}
+        </select>
+      </label>
+    {/if}
     <PhoneSetup paired={near.paired} refresh={() => { void call("iphone.get", {}).then((v) => (s = v), () => {}); }} />
     <h2>무선으로 바로 연결 (iOS 27 이상)</h2>
     <div class="group">
       {#if near.issue}<div class="row" role="alert">{near.issue}</div>{/if}
-      <div class="row"><span class="grow">{near.pin ? "아이폰에 이 숫자를 넣으세요" : near.paired ? "아이폰을 페어링했습니다" : "이 PC는 아직 페어링하지 않았습니다"}<span class="note">{near.pin ? "아이폰에 나온 칸에 넣으면 끝납니다" : near.waits ? "Apple 기기 앱을 연 채 아이폰을 케이블로 한 번만 꽂고, 아이폰에서 ‘신뢰’를 누르세요. 페어링이 끝날 때까지 케이블을 꽂아 두세요" : near.paired ? "같은 네트워크에서 아이폰 잠금을 풀고 아래 ‘열기’를 누르세요" : "아이폰 화면을 켜고 가까이 두세요"}</span></span>
+      <div class="row"><span class="grow">{near.pin ? "아이폰에 이 숫자를 넣으세요" : near.paired ? "아이폰을 페어링했습니다" : "이 PC는 아직 페어링하지 않았습니다"}<span class="note">{near.pin ? "아이폰에 나온 칸에 넣으면 끝납니다" : near.issue ? "" : near.waits ? "케이블을 그대로 두세요" : near.paired ? "아래 ‘열기’를 누르세요" : "아이폰을 케이블로 연결하세요"}</span></span>
         {#if near.pin}<b class="pin">{near.pin}</b>{:else if near.waits}<State tone="wait" text="아이폰을 기다리는 중" />{:else}<button class={["btn", { strong: !near.paired }]} type="button" onclick={() => act(async () => { near = await call("near.pair", {}); })}>{near.paired ? "다시 페어링 시작" : "시작"}</button>{/if}</div>
     </div>
   {/if}

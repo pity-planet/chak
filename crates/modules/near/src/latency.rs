@@ -11,6 +11,7 @@ fn percentile(values: &mut [u64], p: usize) -> u64 {
 struct Trace {
     first: Option<Instant>,
     packet: Option<Instant>,
+    arrivals: std::collections::VecDeque<Instant>,
     frames: std::collections::VecDeque<(i64, Instant, Instant)>,
     samples: Vec<[u64; 3]>,
 }
@@ -33,6 +34,7 @@ pub fn reset() {
     record(|t, _, _| {
         t.packet = None;
         t.frames.clear();
+        t.arrivals.clear();
         t.samples.clear();
     });
 }
@@ -54,12 +56,20 @@ pub fn sent(started: Option<Instant>) {
         record(|_, now, us| eprintln!("timing sent_us={us} touch_send_us={}", now.duration_since(start).as_micros()));
     }
 }
+pub(crate) fn assembled() {
+    record(|t, now, _| {
+        if t.arrivals.len() == 4 {
+            t.arrivals.pop_front();
+        }
+        t.arrivals.push_back(t.packet.take().unwrap_or(now));
+    });
+}
 pub fn submit(pts: i64) {
     record(|t, now, us| {
         if t.frames.len() == 64 {
             t.frames.pop_front();
         }
-        let arrived = t.packet.take().unwrap_or(now);
+        let arrived = t.arrivals.pop_front().unwrap_or(now);
         eprintln!("timing arrival_us={} submit_us={us}", us - now.duration_since(arrived).as_micros() as u64);
         t.frames.push_back((pts, arrived, now));
     });

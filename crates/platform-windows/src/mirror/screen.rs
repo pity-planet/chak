@@ -21,6 +21,26 @@ unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
     // SAFETY: handed on as it came.
     unsafe { DefWindowProcW(h, m, w, l) }
 }
+struct FrameSlot(HANDLE);
+impl FrameSlot {
+    fn wait(slot: Option<&Self>) {
+        if let Some(slot) = slot {
+            // SAFETY: only wait before painting. A decoder with no output must never consume a slot.
+            unsafe {
+                let _ = windows::Win32::System::Threading::WaitForSingleObject(slot.0, 16);
+            }
+        }
+    }
+}
+impl Drop for FrameSlot {
+    fn drop(&mut self) {
+        // SAFETY: DXGI transfers this handle to the caller.
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
 struct Window(HWND);
 impl Drop for Window {
     fn drop(&mut self) {
@@ -35,6 +55,9 @@ pub struct Screen {
     video: ID3D11VideoDevice,
     paint: ID3D11VideoContext1,
     chain: IDXGISwapChain1,
+    ready: Option<FrameSlot>,
+    pending: Option<IMFSample>,
+    batch_end: bool,
     manager: IMFDXGIDeviceManager,
     decoder: Option<Decoder>,
     software: Option<super::software::Software>,
@@ -204,8 +227,7 @@ pub fn video_status() -> &'static str {
             let (_device, _context, manager) = graphics()?;
             Decoder::new(true, &[], (width as u32, height as u32), &manager).map(drop)
         })();
-        CoUninitialize();
-        match result {
+        let status = match result {
             Ok(()) => "ready",
             Err(e) if e.code() == MF_E_TOPO_CODEC_NOT_FOUND => {
                 if super::software::Software::open().is_some() {
@@ -215,10 +237,31 @@ pub fn video_status() -> &'static str {
                 }
             }
             Err(_) => "failed",
-        }
+        };
+        CoUninitialize();
+        status
     }
 }
 
+struct Playback(Option<HANDLE>);
+impl Playback {
+    fn enter() -> Self {
+        // SAFETY: synchronous decoder work on the current thread only.
+        Self(unsafe {
+            windows::Win32::System::Threading::AvSetMmThreadCharacteristicsA(windows::core::s!("Playback"), &mut 0).ok()
+        })
+    }
+}
+impl Drop for Playback {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0 {
+            // SAFETY: paired with enter on this thread even on decoder error.
+            unsafe {
+                let _ = windows::Win32::System::Threading::AvRevertMmThreadCharacteristics(handle);
+            }
+        }
+    }
+}
 impl Screen {
     /// Its thread has to look after its messages from time to time: `breathe`.
     pub fn new(side: u32) -> Result<Self> {
@@ -255,7 +298,7 @@ impl Screen {
             )?);
             let (device, context, manager) = graphics()?;
             let factory: IDXGIFactory2 = device.cast::<IDXGIDevice>()?.GetAdapter()?.GetParent()?;
-            let form = DXGI_SWAP_CHAIN_DESC1 {
+            let mut form = DXGI_SWAP_CHAIN_DESC1 {
                 Width: side,
                 Height: side,
                 Format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -265,7 +308,25 @@ impl Screen {
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 ..Default::default()
             };
-            let chain = factory.CreateSwapChainForHwnd(&device, window.0, &form, None, None)?;
+            form.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32;
+            let chain = factory.CreateSwapChainForHwnd(&device, window.0, &form, None, None).or_else(|_| {
+                form.Flags = 0;
+                factory.CreateSwapChainForHwnd(&device, window.0, &form, None, None)
+            })?;
+            let ready = if form.Flags != 0 {
+                chain.cast::<IDXGISwapChain2>().ok().and_then(|c| {
+                    c.SetMaximumFrameLatency(1).ok()?;
+                    let h = c.GetFrameLatencyWaitableObject();
+                    (!h.is_invalid()).then_some(h).map(FrameSlot)
+                })
+            } else {
+                None
+            };
+            if ready.is_none() {
+                if let Ok(d) = device.cast::<IDXGIDevice1>() {
+                    let _ = d.SetMaximumFrameLatency(1);
+                }
+            }
             let (video, paint) = (device.cast()?, context.cast()?);
             Ok(Self {
                 device,
@@ -273,6 +334,9 @@ impl Screen {
                 video,
                 paint,
                 chain,
+                ready,
+                pending: None,
+                batch_end: true,
                 manager,
                 decoder: None,
                 software: None,
@@ -290,7 +354,9 @@ impl Screen {
         Ok(())
     }
     /// One that has its marks and everything it needs in it already, as HEVC.
-    pub fn bare(&mut self, data: &[u8], at: f64) -> Result<u32> {
+    pub fn bare(&mut self, data: &[u8], at: f64, display: bool) -> Result<u32> {
+        let _priority = display.then(Playback::enter);
+        self.batch_end = display;
         if self.decoder.is_none() && self.software.is_none() {
             let (w, h) = super::kind::now().pixels;
             // The decoder finds out by itself how large it really is.
@@ -303,7 +369,8 @@ impl Screen {
             }
         }
         if let Some(sw) = &mut self.software {
-            let Some(pixels) = sw.frame(data, self.side)? else { return Ok(0) };
+            let Some(pixels) = sw.frame(data, self.side, display)? else { return Ok(0) };
+            FrameSlot::wait(self.ready.as_ref());
             // SAFETY: complete square BGRA surface, retained until the upload returns.
             unsafe {
                 let page: ID3D11Texture2D = self.chain.GetBuffer(0)?;
@@ -352,7 +419,10 @@ impl Screen {
             if e.code() != MF_E_NOTACCEPTING {
                 return Err(e);
             }
-            shown += self.empty()?;
+            let display = std::mem::replace(&mut self.batch_end, false);
+            let drained = self.empty();
+            self.batch_end = display;
+            shown += drained?;
             return Ok(shown + self.again(&sample)?);
         }
         Ok(shown + self.empty()?)
@@ -390,10 +460,18 @@ impl Screen {
                 }
             }
         }
-        if let Some(s) = last {
+        if last.is_some() {
+            self.pending = last;
+        }
+        if !self.batch_end {
+            return Ok(0);
+        }
+        if let Some(s) = self.pending.take() {
+            n = n.max(1);
             // SAFETY: the returned sample is held through presentation.
             let decoded = std::time::Instant::now();
             let timing = unsafe { s.GetSampleTime() }.ok().and_then(ol_near::latency::output);
+            FrameSlot::wait(self.ready.as_ref());
             self.draw(&s)?;
             ol_near::latency::present(timing, decoded);
         }

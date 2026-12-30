@@ -50,6 +50,15 @@ fn failed(_what: &str) -> impl FnOnce(String) -> AppError + '_ {
 }
 /// Waits so long for a phone whose person chooses this computer. `show` hears the six digits.
 pub fn wait(keys: &mut Keys, name: &str, time: Duration, show: impl Fn(String) + Send + Sync) -> AppResult<Phone> {
+    wait_until(keys, name, time, show, &std::sync::atomic::AtomicBool::new(false))
+}
+pub fn wait_until(
+    keys: &mut Keys,
+    name: &str,
+    time: Duration,
+    show: impl Fn(String) + Send + Sync,
+    finished: &std::sync::atomic::AtomicBool,
+) -> AppResult<Phone> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -94,12 +103,21 @@ pub fn wait(keys: &mut Keys, name: &str, time: Duration, show: impl Fn(String) +
                 // A failed attempt can be retried within the same waiting period.
             }
         };
-        let r = tokio::time::timeout(time, one).await.unwrap_or_else(|_| {
-            Err(AppError::new(ErrorCode::NotFound, "아이폰에서 이 PC를 고르지 않았습니다. 다시 하세요."))
-        });
+        let r = tokio::select! {
+            result = tokio::time::timeout(time, one) => result.unwrap_or_else(|_| {
+                Err(AppError::new(ErrorCode::NotFound, "아이폰에서 이 PC를 선택하세요."))
+            }),
+            _ = cancelled(finished) => Err(AppError::internal("케이블 페어링이 끝났습니다.")),
+        };
         let _ = mdns.shutdown();
         r
     })
+}
+
+pub(crate) async fn cancelled(finished: &std::sync::atomic::AtomicBool) {
+    while !finished.load(std::sync::atomic::Ordering::Acquire) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
 }
 
 #[cfg(test)]

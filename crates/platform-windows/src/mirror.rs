@@ -32,7 +32,8 @@ const HELPER: &str = "--phone-window";
 pub const NEAR: &str = "near";
 pub use hands::downloads;
 pub use screen::video_status;
-pub use touch::{image, keep, keys};
+pub use software::{install as install_video, offered as video_offered};
+pub use touch::{choose_phone, image, keep, keys, known, phones, remember};
 pub mod setup;
 /// Whether there is a phone that has agreed to that.
 pub fn near() -> bool {
@@ -67,6 +68,9 @@ pub enum Said {
     Reached(bool),
     VideoFailed,
     ImageFailed,
+    Locked,
+    DeveloperOff,
+    NotFound,
     PairFailed,
     Carried(Load),
     /// Somebody has pulled at a corner: how large it is now, for how large it is in the hand.
@@ -160,6 +164,9 @@ pub fn start(device: Option<&str>, model: &str, pace: f64, caps: bool, heard: Ar
                 }),
                 ["video-failed"] => Said::VideoFailed,
                 ["fading"] => Said::Fading,
+                ["locked"] => Said::Locked,
+                ["developer-off"] => Said::DeveloperOff,
+                ["not-found"] => Said::NotFound,
                 ["pair-failed"] => Said::PairFailed,
                 ["image-failed"] => Said::ImageFailed,
                 ["reached", there] => Said::Reached(there == "1"),
