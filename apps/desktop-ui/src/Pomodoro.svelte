@@ -64,7 +64,7 @@
   {/if}
 {/if}
 <style>
-  .cycle { --tone: #ee6354; display:grid; justify-items:center; gap:10px; font-family:Pretendard,system-ui,sans-serif; }
+  .cycle { --tone: #ee6354; display:grid; justify-items:center; gap:10px; font-family:var(--ui-font); }
   .rest { --tone:#36ad83; }
   .dial { position:relative; display:grid; place-content:center; text-align:center; width:162px; aspect-ratio:1; }
   .dial::before { content:""; position:absolute; inset:0; border-radius:50%; background:conic-gradient(var(--tone) var(--arc), #85858930 0); mask:radial-gradient(closest-side, transparent 92%, black 93%); }

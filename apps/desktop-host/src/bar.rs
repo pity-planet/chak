@@ -39,8 +39,9 @@ pub enum Kind {
 
 /// Every tile there is. The page draws them; the host only keeps which and in what order.
 const WIDGETS: &[&str] = &[
-    "over", "gauges", "calendar", "battery", "clock", "week", "weather", "photo", "today", "focus", "pomodoro", "sound", "media",
-    "cpu", "memory", "network", "heat", "busy", "dock", "line", "memo", "calc", "files", "shots", "projects", "runs",
+    "over", "gauges", "calendar", "battery", "clock", "week", "weather", "photo", "today", "focus", "pomodoro",
+    "sound", "media", "cpu", "memory", "network", "heat", "busy", "dock", "line", "memo", "calc", "files", "shots",
+    "projects", "runs",
 ];
 /// Tiles that unfold into a card, and how large the card is.
 const CARDS: &[(&str, (f64, f64))] = &[
@@ -84,7 +85,9 @@ impl Default for Prefs {
         Self {
             on: false,
             keep: false,
-            other: ["files", "shots", "projects", "line", "media", "memo", "calc", "clock", "calendar"].map(String::from).into(),
+            other: ["files", "shots", "projects", "line", "media", "memo", "calc", "clock", "calendar"]
+                .map(String::from)
+                .into(),
             other_kind: Kind::Widgets,
             top: Top::Search,
             kind: Kind::Plain,
@@ -882,7 +885,10 @@ fn tray_only_keeps_unique_paths_inside_tile() {
     assert!(t.put(&paths, 20., 5.));
     assert!(!t.put(&paths, 21., 6.));
     assert_eq!(t.files.len(), 2);
-    assert_eq!(load_prefs(None).widgets, ["files", "shots", "projects", "line", "media", "memo", "calc", "clock", "calendar"]);
+    assert_eq!(
+        load_prefs(None).widgets,
+        ["files", "shots", "projects", "line", "media", "memo", "calc", "clock", "calendar"]
+    );
 }
 
 #[test]

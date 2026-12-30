@@ -129,6 +129,12 @@ export interface RecallState {
 export interface SharePeer { id: string; name: string; system: "macOS" | "Windows"; clipboard: boolean; ask: boolean; hands: boolean; side?: number; pressure?: number; linked: boolean }
 export interface Transfer { id: number; way: "in" | "out"; peer: string; peerName: string; name: string; count: number; bytes: number; done: number; state: "waiting" | "moving" | "done" | "failed" | "stopped"; message: string | null; clip: boolean }
 export interface BoardScreen { x:number; y:number; w:number; h:number }
+export function canDrive(state: ShareState, peer: SharePeer): boolean {
+  if (!peer.linked) return false;
+  const group = state.board?.[peer.id];
+  return group?.known ? group.desk.pointer && group.desk.keyboard : peer.system === "Windows";
+}
+
 export interface ShareState {
  driving?:string|null;
  board?: Record<string,{desk:{screens:BoardScreen[]; pointer:boolean; keyboard:boolean; clipboard:boolean; files:boolean}; x:number;y:number;known:boolean}>;

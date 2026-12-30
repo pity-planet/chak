@@ -129,17 +129,24 @@ pub fn read_forecast(p: &Place, body: &[u8], at_unix: i64) -> AppResult<Weather>
         sunset: clock("/daily/sunset/0"),
         wind: number("/current/wind_speed_10m"),
         wind_from: number("/current/wind_direction_10m"),
-        forecast: (0..5).filter_map(|i| {
-            Some(Forecast {
-                day: v.pointer(&format!("/daily/time/{i}"))?.as_str()?.to_owned(),
-                sky: sky(v.pointer(&format!("/daily/weather_code/{i}")).and_then(Value::as_i64)).into(),
-                low: number(&format!("/daily/temperature_2m_min/{i}"))?,
-                high: number(&format!("/daily/temperature_2m_max/{i}"))?,
+        forecast: (0..5)
+            .filter_map(|i| {
+                Some(Forecast {
+                    day: v.pointer(&format!("/daily/time/{i}"))?.as_str()?.to_owned(),
+                    sky: sky(v.pointer(&format!("/daily/weather_code/{i}")).and_then(Value::as_i64)).into(),
+                    low: number(&format!("/daily/temperature_2m_min/{i}"))?,
+                    high: number(&format!("/daily/temperature_2m_max/{i}"))?,
+                })
             })
-        }).collect(),
-        hourly: (0..120).filter_map(|i| {
-            Some((v.pointer(&format!("/hourly/time/{i}"))?.as_str()?.into(), number(&format!("/hourly/temperature_2m/{i}"))?))
-        }).collect(),
+            .collect(),
+        hourly: (0..120)
+            .filter_map(|i| {
+                Some((
+                    v.pointer(&format!("/hourly/time/{i}"))?.as_str()?.into(),
+                    number(&format!("/hourly/temperature_2m/{i}"))?,
+                ))
+            })
+            .collect(),
         hours: v
             .pointer("/hourly/temperature_2m")
             .and_then(Value::as_array)

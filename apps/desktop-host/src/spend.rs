@@ -170,8 +170,8 @@ fn plan(id: &'static str, s: [Option<Standing>; 2], need: Need, now: i64, offset
         let reset = match (s.over, s.resets_at) {
             (true, _) => "사용량이 초기화되었습니다.".into(),
             (false, None) => String::new(),
-            (false, Some(t)) if i == 0 =>format!("{}됩니다.",until(t-now)),
-            (false, Some(t)) =>format!("{}됩니다.",on_day(t,offset)),
+            (false, Some(t)) if i == 0 => until(t - now),
+            (false, Some(t)) => on_day(t, offset),
         };
         Some(Window { name: ["5시간", "주간"][i], used: s.used, reset })
     };
@@ -199,7 +199,11 @@ fn claude_needs(line: StatusLine) -> Need {
     match line {
         StatusLine::None => Need {
             state: "connect",
-            hint: if cfg!(windows) { "사용량을 확인하면 한도가 조금 줄어듭니다." } else { "설정에서 연결하세요." },
+            hint: if cfg!(windows) {
+                "사용량을 확인하면 한도가 조금 줄어듭니다."
+            } else {
+                "설정에서 연결하세요."
+            },
         },
         StatusLine::Ours => Need {
             state: "wait",
@@ -246,13 +250,14 @@ fn codex_plan(app: &AppHandle, records: Limits, now: i64, offset: i32, retry: bo
     let alerts = load(&app.state::<Arc<App>>()).alerts;
     let mut cache = spend.codex.lock().unwrap_or_else(PoisonError::into_inner);
     let limits = records.newest(cache.limits);
-    let expired = [limits.five, limits.week].into_iter().flatten()
+    let expired = [limits.five, limits.week]
+        .into_iter()
+        .flatten()
         .filter_map(|w| w.resets_at.filter(|&end| w.used > 60. && w.at < end && end <= now))
         .max();
     let due = cache.attempted.is_none_or(|t| t.elapsed().as_secs() >= 600);
-    let check = alerts && expired.is_some_and(|end| {
-        cache.attempted.is_none_or(|t| t.elapsed().as_secs() > (now - end) as u64)
-    });
+    let check =
+        alerts && expired.is_some_and(|end| cache.attempted.is_none_or(|t| t.elapsed().as_secs() > (now - end) as u64));
     let stale = check || stale_codex(limits, now);
     if shown && !cache.busy && stale && (due || retry || check) {
         cache.busy = true;
@@ -550,7 +555,12 @@ mod shape {
             .collect();
         if out.is_empty() {
             out.push(Ring {
-                name: ["오늘은 사용 기록이 없습니다.", "지난 7일간 사용 기록이 없습니다.", "지난 30일간 사용 기록이 없습니다."][p.period.min(2)].into(),
+                name: [
+                    "오늘은 사용 기록이 없습니다.",
+                    "지난 7일간 사용 기록이 없습니다.",
+                    "지난 30일간 사용 기록이 없습니다.",
+                ][p.period.min(2)]
+                .into(),
                 share: 0.0,
                 label: "0".into(),
                 second: None,
@@ -694,9 +704,7 @@ fn reset_seen(old: ol_spend::limits::Window, new: ol_spend::limits::Window, now:
     if !old.used.is_finite() || !new.used.is_finite() || old.used <= 60.0 || old.at > new.at || now < new.at {
         return false;
     }
-    let crossed = old.resets_at.is_some_and(|end| {
-        old.at < end && end <= now && (claude || new.at >= end)
-    });
+    let crossed = old.resets_at.is_some_and(|end| old.at < end && end <= now && (claude || new.at >= end));
     let early = new.at > old.at && new.used <= 20.0 && old.used - new.used >= 50.0;
     crossed || early
 }
@@ -726,7 +734,11 @@ fn observe(app: &AppHandle, index: usize, limits: Limits, now: i64) {
     history[index] = Some(next);
     drop(history);
     if prefs.alerts && !names.is_empty() && crate::meter::can_notify(app) {
-        state.bus.publish("meter.changed", None, json!({ "reset": names, "assistant": (if index == 0 { "Codex" } else { "Claude" }) }));
+        state.bus.publish(
+            "meter.changed",
+            None,
+            json!({ "reset": names, "assistant": (if index == 0 { "Codex" } else { "Claude" }) }),
+        );
     }
 }
 
@@ -1029,7 +1041,10 @@ mod tests {
         // As version 0.2.0 wrote it: percent was the first choice, and there was no height.
         let old = r#"{"on":true,"edge":"left","period":1,"show":0,"budget":20.0}"#;
         let p: Prefs = serde_json::from_str(old).unwrap();
-        assert_eq!(p, Prefs { alerts: true, on: true, edge: Edge::Left, height: 0.5, period: 1, show: 0, budget: 20.0 });
+        assert_eq!(
+            p,
+            Prefs { alerts: true, on: true, edge: Edge::Left, height: 0.5, period: 1, show: 0, budget: 20.0 }
+        );
         let new = serde_json::to_string(&Prefs { height: 0.12, ..p }).unwrap();
         assert_eq!(serde_json::from_str::<Prefs>(&new).unwrap().height, 0.12);
     }
@@ -1050,7 +1065,10 @@ mod tests {
         assert_eq!((p.age.as_deref(), p.hint, p.state), (Some("25분 전 기준"), None, None));
         // Over: nothing used, and no age for a figure that is no longer shown.
         let p = plan("codex", [s(0.0, None, true, None), None], CODEX_NEEDS, now, 540);
-        assert_eq!(p.windows[0].as_ref().map(|w| (w.used, w.reset.as_str())), Some((0.0, "사용량이 초기화되었습니다.")));
+        assert_eq!(
+            p.windows[0].as_ref().map(|w| (w.used, w.reset.as_str())),
+            Some((0.0, "사용량이 초기화되었습니다."))
+        );
         assert_eq!((p.windows[1].is_none(), p.age, p.hint), (true, None, None));
         // Without a figure there is only the way to get one.
         let claude = |figures, line| plan("claude", figures, claude_needs(line), now, 540);

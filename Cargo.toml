@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/core", "crates/platform-macos", "crates/platform-windows", "crates/storage", "crates/jobs", "crates/modules/agent", "crates/modules/atlas", "crates/modules/bureau", "crates/modules/context", "crates/modules/drop", "crates/modules/file", "crates/modules/find", "crates/modules/flow", "crates/modules/focus", "crates/modules/near", "crates/modules/operator", "crates/modules/recall", "crates/modules/remote", "crates/modules/share", "crates/modules/spend", "crates/modules/timer", "crates/modules/window", "apps/desktop-host", "apps/remote-mobile", "apps/air-helper"]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.6.5"
 edition = "2021"
 rust-version = "1.92"
 publish = false

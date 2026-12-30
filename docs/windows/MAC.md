@@ -184,7 +184,33 @@ Windows 전용 설정에 PhoneSetup.svelte와 near.check, near.setup 계약을 �
 - Windows 오프라인 검사. fmt 및 재검사, clippy --workspace --exclude ol-platform-macos --all-targets -- -D warnings 통과. Rust 입력 7개, 한도 6개, 사용량 9개, 명령 필터 18개 통과. 실제 입력을 보내는 기존 시험 2개는 무시됐다. UI test 38파일 274개 통과, check 오류·경고 0개.
 - 시험 범위는 모의 키 이벤트, 한도 JSON과 표시 데이터, 화면 코드와 창 권한이다. 앱을 실행하거나 교체하지 않았다. 실제 두 컴퓨터의 한글·숫자판·키 해제, 아이폰, 투명 창의 위치·클릭 통과·동작 줄이기, Slide Over 그림과 Claude 실측값은 실기 확인 전이다.
 
-## 바뀐 기록 0.7.0 (2026-12-30)
+## 0.6.5 통합 전달 (2026-12-31)
+
+- 공용 검색과 설정은 canDrive로 연결 여부와 상대의 마우스·키보드 지원을 확인한다. 화면 배치 검색은 Windows에서만 노출한다. 기기 배치와 iPad 입력의 Mac 상호 운용은 실기 확인 전이다.
+- 사용량 한도 문구는 until과 on_day에서 완성한다. 표시할 때 어미를 다시 붙이지 않는다. Meter, Pomodoro, Face는 --ui-font를 따른다. Mac에서 날짜와 사용량 단추의 줄바꿈을 확인한다.
+- 공용 모듈에서 음악 상태, 에어드롭 대기, 날씨, 아이폰 연결 정리, 화면 배치와 공유, 사용량, 타이머를 변경했다. 게임 화면과 설정은 삭제했다. 윈도우 시험 결과는 REPORT.md를 따른다. macOS 빌드와 기기 시험은 미검증이다.
+
+### 공통 변경 파일 (windows-next 합치기 전 기준, 삭제 포함)
+
+- apps/desktop-ui — ambient-black.mjs
+- apps/desktop-ui/remote/src — link.ts
+- apps/desktop-ui/src — Ambient.svelte, App.svelte, Challenge.svelte, Confirm.svelte, DockLook.svelte, Drop.svelte, Greeting.svelte, MenuBar.svelte, Meter.svelte, Music.svelte, Note.svelte, Now.svelte, Palette.svelte, Pip.svelte, Pomodoro.svelte, Progress.svelte, Quick.svelte, Recall.svelte, Shelf.svelte, Slide.svelte, Spend.svelte, Tile.svelte, Today.svelte, app.css, main.ts
+- apps/desktop-ui/src/fonts — windows.css
+- apps/desktop-ui/src/games — Chess.svelte, Drift.svelte, Games.svelte, Shower.svelte, Sketch.svelte, Solitaire.svelte, Trail.svelte, arcade.test.ts, chess.ts, drift.ts, games.test.ts, shared.ts, shower.ts, solitaire.ts, trail.ts
+- apps/desktop-ui/src/lib — api.ts, deeds.ts, welcome.test.ts, share.test.ts
+- apps/desktop-ui/src/look — Bar.svelte, Frame.svelte, Ground.svelte, Menu.svelte, Pill.svelte, Pix.svelte, Tune.svelte, cards.ts, corner.json, covers.test.ts, covers.ts, design.test.mjs, drop.ts, hues.ts, light.css, meter.test.ts, meter.ts
+- apps/desktop-ui/src/settings — Board.svelte, Games.svelte, Hotkeys.svelte, Iphone.svelte, PhoneSetup.svelte, Remap.svelte, Share.svelte, index.ts
+- apps/desktop-ui/src/shelf — Face.svelte, Forecast.svelte, ListCard.svelte, MediaCard.svelte, level.test.ts, level.ts, media.test.ts, tiles.ts
+- apps/desktop-ui/src/today — Alarms.svelte, Cards.svelte, Gate.svelte, Line.svelte, NoteList.svelte, Notes.svelte, Timer.svelte, alarms.ts, day.ts, noteModel.test.ts, noteModel.ts, understand.test.ts, understand.ts, words.ts
+- crates/core/src — module.rs, player.rs
+- crates/modules/drop/src — idle.rs, lib.rs
+- crates/modules/focus/src — weather.rs
+- crates/modules/near/src — cable.rs, image.rs, latency.rs, link.rs, live.rs, pair.rs
+- crates/modules/share/src — desk.rs, lib.rs, link.rs, tests.rs
+- crates/modules/spend/src — gemini.rs, limits.rs
+- crates/modules/timer/src — lib.rs
+
+## 바뀐 기록 0.6.5 (2026-12-30)
 
 - 106. 일반 창은 크기 변경을 따라 테두리를 옮기고 앱별로 크기를 저장합니다. 제목 표시줄에서 끌기 시작해 48 논리 픽셀을 넘겨 옮겼을 때만 분리합니다. 사용자 지정 제목 표시줄과 앱 최소 크기는 실제 창에서 확인해야 합니다.
 - AI 사용량 단추와 Nub, Rim, Dock은 veil이 알려 주는 변을 따릅니다. 단추에서 벗어나면 포인터가 아직 위에 있는지 다시 확인합니다. 고정하거나 키보드로 단추에 초점을 둔 동안에는 접지 않습니다. 60Hz와 고주사율에서 프레임 시간과 틈은 측정하지 못했습니다.

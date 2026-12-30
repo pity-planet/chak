@@ -305,7 +305,10 @@ mod tests {
     #[test]
     fn times_people_can_read() {
         assert_eq!(until(7800), "2시간 10분 뒤에 초기화됩니다.");
-        assert_eq!([until(7200), until(30), until(0)], ["2시간 뒤에 초기화됩니다.", "1분 뒤에 초기화됩니다.", "1분 뒤에 초기화됩니다."]);
+        assert_eq!(
+            [until(7200), until(30), until(0)],
+            ["2시간 뒤에 초기화됩니다.", "1분 뒤에 초기화됩니다.", "1분 뒤에 초기화됩니다."]
+        );
         // The 25th of December 2026, a Friday, ten in the morning in Seoul.
         assert_eq!(on_day(NOW, 540), "금요일 오전 10시에 초기화됩니다.");
         assert_eq!(on_day(NOW - 1, 540), "금요일 오전 10시에 초기화됩니다.");

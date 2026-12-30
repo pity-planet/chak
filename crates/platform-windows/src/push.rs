@@ -176,17 +176,19 @@ extern "system" fn on_move(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 
 /// Replaces what an owner offers. An empty list ends it, and with the last one nothing is watched any more.
 pub fn set(owner: Owner, zones: Vec<Zone>, tell: Listener) {
-    let any = {
+    let (any, turn) = {
         let mut all = ZONES.lock().unwrap_or_else(PoisonError::into_inner);
         all[owner as usize] = (zones, Some(tell));
-        all.iter().any(|z| !z.0.is_empty())
+        (all.iter().any(|z| !z.0.is_empty()), TURN.fetch_add(1, Ordering::SeqCst) + 1)
     };
-    let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
     if any {
         let _ = std::thread::Builder::new().name("push".into()).spawn(move || watch(turn));
     }
 }
 fn watch(turn: u64) {
+    // Wait for the previous owner to remove its hook before installing another.
+    static PUMP: Mutex<()> = Mutex::new(());
+    let _pump = PUMP.lock().unwrap_or_else(PoisonError::into_inner);
     let mut all: Vec<(Zone, Listener, Push)> = {
         let zones = ZONES.lock().unwrap_or_else(PoisonError::into_inner);
         let each = zones.iter().filter_map(|(z, l)| Some((z, l.as_ref()?)));
@@ -198,6 +200,9 @@ fn watch(turn: u64) {
     let mut hook: Option<HHOOK> = None;
     while TURN.load(Ordering::SeqCst) == turn {
         std::thread::sleep(if hook.is_some() { ms(3) } else { ms(40) });
+        if TURN.load(Ordering::SeqCst) != turn {
+            break;
+        }
         // The movements arrive while this thread takes its messages.
         crate::overlay::drain();
         let Some(p) = pointer().filter(|_| !crate::shot::busy()) else { continue };

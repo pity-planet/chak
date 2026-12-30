@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { call, CommandError, subscribe, type AirDrop, type AppInfo, type Found, type Iphone, type Link, type Preset, type SelectionContext, type ShareState, type SharePeer, type WindowInfo } from "./lib/api";
+  import { call, canDrive, CommandError, subscribe, type AirDrop, type AppInfo, type Found, type Iphone, type Link, type Preset, type SelectionContext, type ShareState, type SharePeer, type WindowInfo } from "./lib/api";
   import AppIcon from "./lib/AppIcon.svelte";
   import { picOf, way, when } from "./lib/places";
   import Switch from "./lib/Switch.svelte";
@@ -95,11 +95,8 @@
   const targets = $derived([...peers.filter(p=>allowed.includes(p.id)),...(pad?[{id:"tablet",name:"iPad"}]:[])].sort((a,b)=>Number(b.id===recentDevice)-Number(a.id===recentDevice)));
   function updateShare(s:ShareState|null){
     pad=!!s?.board?.["tablet"];
-    allowed=(s?.peers??[]).filter(p=>{
-      const g=s?.board?.[p.id];
-      return g?.known?g.desk.pointer && g.desk.keyboard:p.system==="Windows";
-    }).map(p=>p.id);
-    peers=s?.peers.filter(p=>p.linked)??[];
+    peers = s?.peers.filter(p => p.linked) ?? [];
+    allowed = s ? peers.filter(p => canDrive(s, p)).map(p => p.id) : [];
     driving=s?.driving??null;
     if(driving)recentDevice=driving;
     if(!driving && !sharing)choosing=false;

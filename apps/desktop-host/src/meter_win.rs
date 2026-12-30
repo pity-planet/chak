@@ -180,7 +180,16 @@ fn act(app: &AppHandle, what: Do) {
                 return;
             };
             let d = ol_platform_windows::attachment::attached(d.clone());
-            *held(&UP) = Some(Up { monitor: d.id, screen: d.frame, area: d.work_area, k: d.scale, edge, height, reduce, listener });
+            *held(&UP) = Some(Up {
+                monitor: d.id,
+                screen: d.frame,
+                area: d.work_area,
+                k: d.scale,
+                edge,
+                height,
+                reduce,
+                listener,
+            });
             stand(app);
         }
         Do::Style { reduce } => {

@@ -122,10 +122,7 @@ impl Hands {
         let held = |scan| self.down.contains(&(scan, false)) || self.down.contains(&(scan, true));
         let chord = held(0x1d) && held(0x38);
         // Consume before HID translation. Extended 53 is Delete.
-        if chord
-            && !up
-            && ((!extended && matches!(e.scanCode, 0x34 | 0x53)) || matches!(e.vkCode, 0xbe | 0x6e))
-        {
+        if chord && !up && ((!extended && matches!(e.scanCode, 0x34 | 0x53)) || matches!(e.vkCode, 0xbe | 0x6e)) {
             self.leaving = true;
             return true;
         }
@@ -486,7 +483,8 @@ mod tests {
     }
     #[test]
     fn local_escape_waits_for_release_even_with_an_unmapped_key() {
-        for (whose, dot) in [(Whose::Windows, 0x34), (Whose::Windows, 0x53), (Whose::Phone, 0x34), (Whose::Phone, 0x53)] {
+        for (whose, dot) in [(Whose::Windows, 0x34), (Whose::Windows, 0x53), (Whose::Phone, 0x34), (Whose::Phone, 0x53)]
+        {
             let (to, from) = channel();
             let mut hands = Hands::new(to, 1., false, whose);
             let key = |scan, flags| KBDLLHOOKSTRUCT { scanCode: scan, flags, ..Default::default() };

@@ -2,7 +2,7 @@
   /** The other computers of the user: connecting one, what is shared with it, and files on their way. */
   import Board from "./Board.svelte";
   import { onMount } from "svelte";
-  import { call, subscribe, type ShareState, type Transfer } from "../lib/api";
+  import { call, canDrive, subscribe, type ShareState, type Transfer } from "../lib/api";
   import { josa } from "../lib/josa";
   import { folderName } from "../lib/places";
   import State from "../lib/State.svelte";
@@ -87,7 +87,7 @@
       {#if p.linked}<div class="line"><span class="grow dim">{over === p.id ? "놓으면 보냅니다" : "파일을 여기로 끌어 놓으세요"}</span><button class="btn" type="button" onclick={() => send(p.id, "pick")}>파일…</button><button class="btn" type="button" onclick={() => send(p.id, "pick_folder")}>폴더…</button></div>{/if}
       <div class="line"><span class="grow">클립보드 함께 쓰기<span class="note">글, 그림, 500MB까지의 파일을 복사하면 저쪽에서 바로 붙여 넣습니다</span></span><Switch checked={p.clipboard} label={`${josa(p.name, "과")} 클립보드 함께 쓰기`} onchange={(clipboard) => act(async () => { s = await call("share.set", { id: p.id, clipboard }); })} /></div>
       {#if hands && (p.system === "Windows" || s.board?.[p.id]?.desk.pointer)}
-        <label class="line"><span class="grow">가장자리로 이동 (시험 중)<span class="note">기본값은 수동입니다. 맞닿은 화면 쪽으로 밀면 넘어갑니다. 파일은 가장자리에서 복사 표시가 뜨면 놓으세요. Ctrl+Alt+마침표(숫자판 점 포함)를 누르면 이 PC로 돌아옵니다.</span></span>
+        <label class="line"><span class="grow">가장자리로 이동 (시험 중)<span class="note">기본값은 수동입니다. 맞닿은 화면 쪽으로 밀면 넘어갑니다. 파일은 가장자리에서 복사 표시가 뜨면 놓으세요.</span></span>
           <select class="btn" value={p.side ?? 0} onchange={(e) => { const side = Number(e.currentTarget.value); void act(async () => { s = await call("share.set", { id: p.id, side }); }); }}>
             {#each ["수동", "왼쪽", "위", "오른쪽", "아래"] as name, side}
               <option value={side}>{name}</option>
@@ -100,7 +100,7 @@
           </label>
         {/if}
       {/if}
-      {#if hands && p.linked && (s.board?.[p.id]?.known ? s.board[p.id]?.desk.pointer && s.board[p.id]?.desk.keyboard : p.system === "Windows")}<div class="line"><span class="grow">마우스와 키보드로 조작<span class="note">Ctrl+Alt+마침표(숫자판 점 포함)를 누르면 돌아옵니다.</span></span><button class="btn" type="button" aria-label={`${p.name} 조작 시작`} onclick={() => act(async () => { await call("share.drive", { id: p.id }); })}>시작</button></div>{/if}
+      {#if hands && canDrive(s, p)}<div class="line"><span class="grow">마우스와 키보드로 조작<span class="note">Ctrl+Alt+마침표(숫자판 점 포함)를 누르면 이 PC로 돌아옵니다.</span></span><button class="btn" type="button" aria-label={`${p.name} 조작 시작`} onclick={() => act(async () => { await call("share.drive", { id: p.id }); })}>시작</button></div>{/if}
       {#if hands}<div class="line"><span class="grow">이 컴퓨터를 조작하게 허용<span class="note">상대 기기의 마우스와 키보드로 이 컴퓨터를 조작할 수 있습니다.</span></span><Switch checked={p.hands} label={`${p.name}에서 이 컴퓨터를 조작하게 허용`} onchange={(v) => act(async () => { s = await call("share.set", { id: p.id, hands: v }); })} /></div>{/if}
       <button class="more" type="button" aria-expanded={open === p.id} onclick={() => (open = open === p.id ? null : p.id)}>{open === p.id ? "접기" : "더 보기"}</button>
       {#if open === p.id}

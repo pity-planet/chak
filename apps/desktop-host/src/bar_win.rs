@@ -32,8 +32,9 @@ const MOST: usize = 24;
 
 /// Every tile there is. The page draws them; the host only keeps which and in what order.
 const WIDGETS: &[&str] = &[
-    "over", "gauges", "calendar", "battery", "clock", "week", "weather", "photo", "today", "focus", "pomodoro", "sound", "media",
-    "cpu", "memory", "network", "heat", "busy", "dock", "line", "memo", "calc", "files", "shots", "projects", "runs",
+    "over", "gauges", "calendar", "battery", "clock", "week", "weather", "photo", "today", "focus", "pomodoro",
+    "sound", "media", "cpu", "memory", "network", "heat", "busy", "dock", "line", "memo", "calc", "files", "shots",
+    "projects", "runs",
 ];
 /// Tiles that unfold into a card, and how large the card is.
 const CARDS: &[(&str, (f64, f64))] = &[
@@ -102,7 +103,9 @@ impl Default for Prefs {
             kind: Kind::Widgets,
             look: LookName::Marks,
             color: "#f2f2f5".into(),
-            widgets: ["files", "shots", "projects", "line", "media", "memo", "calc", "clock", "calendar"].map(String::from).into(),
+            widgets: ["files", "shots", "projects", "line", "media", "memo", "calc", "clock", "calendar"]
+                .map(String::from)
+                .into(),
             clock: "led".into(),
             auto_hide: true,
             over_full: true,

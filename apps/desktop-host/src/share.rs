@@ -62,7 +62,7 @@ pub struct Shares {
     pad_at: Mutex<(i32, i32)>,
     active: Mutex<Option<String>>,
     #[cfg(windows)]
-    cancel_turn:std::sync::atomic::AtomicU64,
+    cancel_turn: std::sync::atomic::AtomicU64,
     peers: Mutex<Option<Vec<Peer>>>,
     #[cfg(windows)]
     desks: Mutex<std::collections::BTreeMap<String, ol_share::desk::Desk>>,
@@ -89,7 +89,7 @@ impl Shares {
             share: Mutex::default(),
             active: Mutex::default(),
             #[cfg(windows)]
-            cancel_turn:Default::default(),
+            cancel_turn: Default::default(),
             #[cfg(windows)]
             pad: Mutex::default(),
             #[cfg(windows)]
@@ -456,6 +456,8 @@ impl Shares {
         if old.as_ref() != Some(&new) {
             self.offer();
         }
+        // Side and pressure changes do not change the Explorer menu or the remote desk.
+        self.changed();
         Ok(())
     }
     #[cfg(feature = "selftest")]
@@ -479,7 +481,7 @@ impl Home for Shares {
         }
     }
     fn desk(&self, peer: &Peer, offset: Option<(i32, i32)>) -> ol_share::desk::Desk {
-        if self.app.demo || self.app.is_paused() || !self.wanted() || self.app.platform.is_locked(){
+        if self.app.demo || self.app.is_paused() || !self.wanted() || self.app.platform.is_locked() {
             return Default::default();
         }
         if let Some((x, y)) = offset.filter(|(x, y)| x.unsigned_abs() <= 500000 && y.unsigned_abs() <= 500000) {
@@ -720,20 +722,30 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
                 return Err(AppError::invalid("다른 컴퓨터가 쓰지 않는 방향을 고르세요."));
             }
             #[cfg(windows)]
-            if side!=0 && side!=p.side{
-                let mut layout=x.board();
-                if let Some(g)=layout.remove(&p.id){
-                    let fixed:Vec<_>=layout.values().flat_map(|q|q.desk.screens.iter().map(|b|b.shift(q.x,q.y))).collect();
-                    let (dx,dy)=match side{1=>(-30000,0),2=>(0,-30000),4=>(0,30000),_=>(30000,0)};
-                    let (i,j)=ol_share::desk::snap(&fixed,&g.desk.screens,dx,dy).ok_or_else(gone)?;
-                    if g.known{x.running()?.desk(&p.id,Some((i,j)))?;}
-                    x.position(&p,i,j)?;
+            if side != 0 && side != p.side {
+                let mut layout = x.board();
+                if let Some(g) = layout.remove(&p.id) {
+                    let fixed: Vec<_> =
+                        layout.values().flat_map(|q| q.desk.screens.iter().map(|b| b.shift(q.x, q.y))).collect();
+                    let (dx, dy) = match side {
+                        1 => (-30000, 0),
+                        2 => (0, -30000),
+                        4 => (0, 30000),
+                        _ => (30000, 0),
+                    };
+                    let (i, j) = ol_share::desk::snap(&fixed, &g.desk.screens, dx, dy).ok_or_else(gone)?;
+                    if g.known {
+                        x.running()?.desk(&p.id, Some((i, j)))?;
+                    }
+                    x.position(&p, i, j)?;
                 }
             }
             #[cfg(windows)]
-            if side==0{
-                x.cancel_turn.fetch_add(1,Ordering::SeqCst);
-                if lock(&x.active).as_deref()==Some(&p.id){ol_platform_windows::drive::stop()}
+            if side == 0 {
+                x.cancel_turn.fetch_add(1, Ordering::SeqCst);
+                if lock(&x.active).as_deref() == Some(&p.id) {
+                    ol_platform_windows::drive::stop()
+                }
             }
             p.side = side;
         }
@@ -902,7 +914,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             }
             let service = x.running()?;
             let line = service.reach(&id)?;
-            if line.desk && !line.tell(&ol_share::Hand::Land { screen: 0, side: 3, along: 32768 }){
+            if line.desk && !line.tell(&ol_share::Hand::Land { screen: 0, side: 3, along: 32768 }) {
                 return Err(gone());
             }
             if !x.wanted() || service.receiving_input() || !x.peers().iter().any(|q| q.key == p.key) {
@@ -914,7 +926,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         let x = me.clone();
         r.register(on(write("share.let_go")), move |_, args| {
             parse_args::<NoArgs>(args)?;
-            x.cancel_turn.fetch_add(1,Ordering::SeqCst);
+            x.cancel_turn.fetch_add(1, Ordering::SeqCst);
             if lock(&x.active).is_some() {
                 ol_platform_windows::drive::stop();
             }
@@ -971,8 +983,8 @@ mod far {
     impl Drop for Line {
         fn drop(&mut self) {
             if let Some(owner) = self.owner.upgrade() {
-                let turn=owner.cancel_turn.load(Ordering::SeqCst);
-                let last=lock(&owner.active).take();
+                let turn = owner.cancel_turn.load(Ordering::SeqCst);
+                let last = lock(&owner.active).take();
                 owner.changed();
                 if let (Some(from), Some((index, side, along))) = (last, self.input.exit()) {
                     std::thread::spawn(move || {
@@ -983,7 +995,7 @@ mod far {
                             std::thread::sleep(Duration::from_millis(2));
                         }
                         if drive::is_on()
-                            || owner.cancel_turn.load(Ordering::SeqCst)!=turn
+                            || owner.cancel_turn.load(Ordering::SeqCst) != turn
                             || !owner.wanted()
                             || owner.app.is_paused()
                             || owner.app.platform.is_locked()
@@ -993,9 +1005,16 @@ mod far {
                         }
                         let layout = owner.board();
                         // Losing the peer or disabling its edge cancels a queued handoff.
-                        if !owner.peers().iter().any(|p| p.id==from && p.side!=0){return}
+                        if !owner.peers().iter().any(|p| p.id == from && p.side != 0) {
+                            return;
+                        }
                         let Some((id, screen, entry)) = board::next(&layout, &from, index, side, along) else { return };
-                        if !id.is_empty() && id!=tablet::ID && !owner.peers().iter().any(|p|p.id==id && p.side!=0){return}
+                        if !id.is_empty()
+                            && id != tablet::ID
+                            && !owner.peers().iter().any(|p| p.id == id && p.side != 0)
+                        {
+                            return;
+                        }
                         if id.is_empty() {
                             let _ = land(&mut ol_platform_windows::push::ReturnEdge::default(), screen, side, entry);
                         } else if id == tablet::ID {
@@ -1003,8 +1022,13 @@ mod far {
                         } else if let Some(peer) = owner.peers().into_iter().find(|p| p.id == id) {
                             let Ok(s) = owner.running() else { return };
                             let Ok(line) = s.reach(&id) else { return };
-                            if !s.status().linked.contains(&id){return}
-                            if line.desk && owner.cancel_turn.load(Ordering::SeqCst)==turn && line.tell(&Hand::Land { screen, side, along: entry }) {
+                            if !s.status().linked.contains(&id) {
+                                return;
+                            }
+                            if line.desk
+                                && owner.cancel_turn.load(Ordering::SeqCst) == turn
+                                && line.tell(&Hand::Land { screen, side, along: entry })
+                            {
                                 let _ = begin(&owner.handle, &peer, line);
                             }
                         }
@@ -1041,7 +1065,9 @@ mod far {
             if me.app.platform.is_locked() || !me.wanted() || me.running()?.receiving_input() {
                 return Err(gone());
             }
-            if me.app.is_paused() || !me.peers().iter().any(|q|q.key==p.key && q.id==p.id){return Err(gone())}
+            if me.app.is_paused() || !me.peers().iter().any(|q| q.key == p.key && q.id == p.id) {
+                return Err(gone());
+            }
             let mut active = lock(&me.active);
             if active.is_some() || drive::is_on() {
                 return Err(gone());
@@ -1082,7 +1108,7 @@ mod far {
     ) -> AppResult<Box<dyn FnMut(Hand) + Send>> {
         let a = app.state::<Arc<App>>();
         // Two that use each other would go round in circles.
-        if drive::is_on() || a.is_paused() || !p.hands || lock(&app.state::<Arc<Shares>>().active).is_some(){
+        if drive::is_on() || a.is_paused() || !p.hands || lock(&app.state::<Arc<Shares>>().active).is_some() {
             return Err(AppError::new(ErrorCode::Conflict, "그 컴퓨터가 지금 다른 기기를 조작하고 있습니다."));
         }
         if a.platform.is_locked() {
@@ -1105,9 +1131,9 @@ mod far {
         let paper = a.demo;
         let state = app.state::<Arc<Shares>>().inner().clone();
         let mut edge = ol_platform_windows::push::ReturnEdge::default();
-        let mut mapped=false;
-        let local=board::here();
-        let mut last_display=std::time::Instant::now();
+        let mut mapped = false;
+        let local = board::here();
+        let mut last_display = std::time::Instant::now();
         let mut finished = false;
         Ok(Box::new(move |h| {
             let _ = &sign;
@@ -1122,11 +1148,13 @@ mod far {
                 return;
             }
             match h {
-                Hand::Pulse if mapped && last_display.elapsed()>=Duration::from_millis(500)=>{
-                    last_display=std::time::Instant::now();
-                    if board::here()!=local {
-                        finished=true;
-                        if let Ok(s)=state.running(){s.let_go();}
+                Hand::Pulse if mapped && last_display.elapsed() >= Duration::from_millis(500) => {
+                    last_display = std::time::Instant::now();
+                    if board::here() != local {
+                        finished = true;
+                        if let Ok(s) = state.running() {
+                            s.let_go();
+                        }
                     }
                 }
                 Hand::Pulse => {}

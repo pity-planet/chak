@@ -521,7 +521,13 @@ fn notice(app: &AppHandle, r: &Ringing) {
         format!("{} 알람이 울렸습니다.", r.label.trim_end_matches("알람").trim()).trim().into()
     };
     let note = Note {
-        about: if r.id.starts_with(REST) { About::Rest } else if timer { About::Timer } else { About::Alarm },
+        about: if r.id.starts_with(REST) {
+            About::Rest
+        } else if timer {
+            About::Timer
+        } else {
+            About::Alarm
+        },
         title,
         text,
         buttons: vec![

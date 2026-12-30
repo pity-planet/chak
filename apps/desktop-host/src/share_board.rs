@@ -82,7 +82,7 @@ pub fn seams(local: &[Screen], g: &Group) -> Vec<(Seam, u16, Screen, Screen)> {
 }
 /// The controller chooses the next peer only from its own paired layout.
 pub fn next(layout: &Board, id: &str, index: usize, side: u8, along: u16) -> Option<(String, u16, u16)> {
-    let current=layout.get(id)?;
+    let current = layout.get(id)?;
     let from = current.desk.screens.get(index)?.shift(current.x, current.y);
     for (other, g) in layout {
         if other == id || !g.known || !g.desk.pointer || !g.desk.keyboard {
@@ -119,13 +119,13 @@ fn across_three() {
     assert_eq!(next(&map, "b", 0, 1, 23000), Some(("".into(), 0, 23000)));
     assert_eq!(next(&map, "b", 0, 2, 23000), None);
     assert_eq!(next(&map, "b", 1, 3, 23000), None);
-    map.get_mut("c").unwrap().desk.keyboard=false;
-    assert_eq!(next(&map,"b",0,3,23000),None);
-    map.get_mut("c").unwrap().desk.keyboard=true;
-    map.get_mut("c").unwrap().y=50;
-    assert_eq!(next(&map,"b",0,3,23000),None);
-    assert_eq!(next(&map,"b",0,3,40000),Some(("c".into(),0,7232)));
-    assert_eq!(next(&map,"c",0,1,7232),Some(("b".into(),0,40000)));
+    map.get_mut("c").unwrap().desk.keyboard = false;
+    assert_eq!(next(&map, "b", 0, 3, 23000), None);
+    map.get_mut("c").unwrap().desk.keyboard = true;
+    map.get_mut("c").unwrap().y = 50;
+    assert_eq!(next(&map, "b", 0, 3, 23000), None);
+    assert_eq!(next(&map, "b", 0, 3, 40000), Some(("c".into(), 0, 7232)));
+    assert_eq!(next(&map, "c", 0, 1, 7232), Some(("b".into(), 0, 40000)));
 }
 impl Shares {
     pub fn position(&self, p: &Peer, x: i32, y: i32) -> AppResult<()> {
@@ -133,7 +133,6 @@ impl Shares {
             return Err(AppError::invalid("화면 위치를 확인하세요."));
         }
         self.app.store().set_setting(&format!("desk.{}", p.id), &format!("{x},{y}"))?;
-        self.changed();
         Ok(())
     }
     pub fn board(&self) -> Board {
@@ -150,12 +149,12 @@ impl Shares {
             },
         );
         let Ok(s) = self.running() else { return board };
-        let linked=s.status().linked;
+        let linked = s.status().linked;
         let cache = lock(&self.desks);
         let mut peers = self.peers();
         peers.sort_by_key(|p| self.app.store().setting(&format!("desk.{}", p.id)).ok().flatten().is_none());
         for p in peers.into_iter().filter(|p| linked.contains(&p.id)) {
-            let known=cache.contains_key(&p.id);
+            let known = cache.contains_key(&p.id);
             let desk = cache.get(&p.id).cloned().unwrap_or_else(|| Desk {
                 screens: vec![Screen { w: 5080, h: 2858, width: 1920, height: 1080, dpi: 96, ..Default::default() }],
                 files: true,
@@ -194,7 +193,7 @@ impl Shares {
         }
         board
     }
-    pub fn survey(&self,s:&Share){
+    pub fn survey(&self, s: &Share) {
         let mut next = BTreeMap::new();
         for id in s.status().linked {
             if let Ok(d) = s.desk(&id, None) {

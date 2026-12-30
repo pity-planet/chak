@@ -297,7 +297,7 @@
 <style>
   .stage:has(.refill) { background: transparent; }
   .stage:has(.refill) :global(canvas) { visibility: hidden; }
-  .refill { box-sizing: border-box; cursor: pointer; position: absolute; display: grid; align-content: center; text-align: left; gap: 4px; height: 64px; width: 255px; padding: 0 16px; border-radius: 18px; color: white; background: #5940a6; font: 14px Pretendard, sans-serif; }
+  .refill { box-sizing: border-box; cursor: pointer; position: absolute; display: grid; align-content: center; text-align: left; gap: 4px; height: 64px; width: 255px; padding: 0 16px; border-radius: 18px; color: white; background: #5940a6; font: 14px var(--ui-font); }
   .refill.warm { background: #a34331; }
   .refill::after { content: ""; position: absolute; right: -14px; top: var(--tip); border-block: 9px solid transparent; border-left: 16px solid #5940a6; }
   .warm::after { border-left-color: #a34331; }

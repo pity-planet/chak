@@ -91,15 +91,7 @@ mod native {
         let mut hit = 0;
         // SAFETY: WM_NCHITTEST takes packed coordinates and the result stays live until the call returns.
         unsafe {
-            SendMessageTimeoutW(
-                HWND(key.0 as _),
-                WM_NCHITTEST,
-                WPARAM(0),
-                point,
-                SMTO_ABORTIFHUNG,
-                40,
-                Some(&mut hit),
-            );
+            SendMessageTimeoutW(HWND(key.0 as _), WM_NCHITTEST, WPARAM(0), point, SMTO_ABORTIFHUNG, 40, Some(&mut hit));
         }
         hit as u32 == HTCAPTION
     }

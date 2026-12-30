@@ -43,7 +43,7 @@ impl Shares {
             drive::stop()
         }
         lock(&self.pad).take();
-        self.cancel_turn.fetch_add(1,Ordering::SeqCst);
+        self.cancel_turn.fetch_add(1, Ordering::SeqCst);
         self.changed();
         if !opt.on {
             return Ok(());
@@ -82,7 +82,7 @@ impl Shares {
             clipboard: pad.keys.is_some(),
             files: false,
         };
-        let goal=*lock(&self.pad_at);
+        let goal = *lock(&self.pad_at);
         let (x, y) = ol_share::desk::snap(fixed, &desk.screens, goal.0, goal.1)?;
         Some(board::Group { desk, x, y, known: true })
     }
@@ -104,16 +104,24 @@ impl Shares {
         }
     }
     pub fn drive_tablet(self: &Arc<Self>, side: u8, along: u16) -> AppResult<()> {
-        if self.app.demo || self.app.is_paused() || !self.wanted() || self.app.platform.is_locked() || self.running()?.receiving_input() {
+        if self.app.demo
+            || self.app.is_paused()
+            || !self.wanted()
+            || self.app.platform.is_locked()
+            || self.running()?.receiving_input()
+        {
             return Err(gone());
         }
         let pad = lock(&self.pad).clone().ok_or_else(gone)?;
         let weak = self.me.clone();
         let only = pad.only.clone();
-        let generation=self.cancel_turn.load(Ordering::SeqCst);
+        let generation = self.cancel_turn.load(Ordering::SeqCst);
         let live = Arc::new(move || {
             weak.upgrade().is_some_and(|me| {
-                me.cancel_turn.load(Ordering::SeqCst)==generation && !me.app.is_paused() && me.wanted() && lock(&me.pad).as_ref().is_some_and(|p| p.only == only)
+                me.cancel_turn.load(Ordering::SeqCst) == generation
+                    && !me.app.is_paused()
+                    && me.wanted()
+                    && lock(&me.pad).as_ref().is_some_and(|p| p.only == only)
             })
         });
         let goal = To::Tablet {

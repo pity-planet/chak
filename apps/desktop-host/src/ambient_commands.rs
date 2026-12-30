@@ -465,9 +465,10 @@ impl Ambient {
         let changed = {
             let mut n = self.now();
             // A background player's pause or metadata update is not a new play.
-            if track.state != PlayState::Playing && Self::current_in(&n).is_some_and(|(source, playing)| {
-                source != id && playing.state == PlayState::Playing
-            }) {
+            if track.state != PlayState::Playing
+                && Self::current_in(&n)
+                    .is_some_and(|(source, playing)| source != id && playing.state == PlayState::Playing)
+            {
                 n.tracks.insert(slot(id), Known { id, track, at: Instant::now() });
                 return;
             }
@@ -580,7 +581,9 @@ impl Ambient {
             let tell = |change: &mut dyn FnMut(&mut Now)| {
                 if still(&me) {
                     let mut n = me.now();
-                    if n.play_id != play { return; }
+                    if n.play_id != play {
+                        return;
+                    }
                     change(&mut n);
                     drop(n);
                     me.announce();
@@ -850,7 +853,9 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
                 let _ = refresh(&h);
             });
         }
-        p.on && (playing || (paused && !p.only_playing) || since.is_some_and(|start| start.elapsed() < Duration::from_secs(3)))
+        p.on && (playing
+            || (paused && !p.only_playing)
+            || since.is_some_and(|start| start.elapsed() < Duration::from_secs(3)))
     };
     #[cfg(not(windows))]
     let scene = p.on && (!p.only_playing || playing);
@@ -1012,7 +1017,7 @@ mod layer {
         let cycle = CYCLE.fetch_add(1, Ordering::SeqCst) + 1;
         let from = f64::from(LEVEL.load(Ordering::SeqCst)) / 255.;
         let goal = if on { 1. } else { 0. };
-        let duration = if on {0.60} else {0.40};
+        let duration = if on { 0.60 } else { 0.40 };
         std::thread::spawn(move || {
             let start = std::time::Instant::now();
             loop {
