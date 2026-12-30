@@ -90,6 +90,14 @@ mod tests {
         assert_eq!(mode(false, false, false, sec(600), false), Mode::Hidden);
     }
     #[test]
+    fn share_or_scanner_loss_ends_rest() {
+        for saving in [false, true] {
+            assert_eq!(mode(true, true, false, sec(120), saving), Mode::Listen);
+            assert_eq!(mode(true, true, false, sec(0), saving), Mode::Ready);
+            assert_eq!(mode(true, false, false, sec(120), saving), Mode::NoScanner);
+        }
+    }
+    #[test]
     fn link_failure_batch() {
         let mut r = Recovery::default();
         assert!(r.fail_many(sec(30), 3));

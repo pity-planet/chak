@@ -372,14 +372,9 @@ enum Action {
 
 impl LinkPolicy {
     fn step(&mut self, now: Duration, rest: bool, running: bool) -> Action {
-        if rest {
-            self.pending = false;
-            self.retry = Duration::ZERO;
-            return Action::Rest;
-        }
         if running {
-            self.pending = true;
-            return Action::Wait;
+            self.pending = !rest;
+            return if rest { Action::Rest } else { Action::Wait };
         }
         if self.pending {
             self.pending = false;
@@ -389,6 +384,9 @@ impl LinkPolicy {
                 return Action::Restore;
             }
             self.retry = now + Duration::from_secs(5 << self.failures.len());
+        }
+        if rest {
+            return Action::Rest;
         }
         if now < self.retry {
             return Action::Wait;
@@ -407,6 +405,8 @@ fn link_retries_and_planned_rest() {
     assert_eq!(p.step(s(1), true, true), Rest);
     assert_eq!(p.step(s(2), false, false), Start);
     assert_eq!(p.step(s(3), false, false), Wait);
+    assert_eq!(p.step(s(4), true, false), Rest);
+    assert_eq!(p.step(s(5), false, false), Wait);
     assert_eq!(p.step(s(13), false, false), Start);
     assert_eq!(p.step(s(14), false, false), Wait);
     assert_eq!(p.step(s(34), false, false), Start);
@@ -444,14 +444,19 @@ fn speak(card: &Card, stop: &Flag, alive: &Flag) -> Done {
     let mut end = Ok(());
     let mut offline = None;
     let mut last_tick = Duration::ZERO;
+    let mut wall = std::time::SystemTime::now();
 
     while !stop.is_up() {
         let now = begun.elapsed();
-        let resumed = now - last_tick > Duration::from_secs(15);
+        let current = std::time::SystemTime::now();
+        let gap = (now - last_tick).max(current.duration_since(wall).unwrap_or_default());
+        wall = current;
+        let resumed = gap >= Duration::from_secs(15);
         last_tick = now;
         if resumed {
             heard = Instant::now();
             offline = None;
+            resting = None;
         }
         let (connected, disconnected, expired) = {
             let mut s = station.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

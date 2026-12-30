@@ -873,3 +873,10 @@ Windows 설치 파일은 `./scripts/release-win.ps1 -Parts DIR -Target BUILD_DIR
 - 이 작업 환경에서는 터미널 명령을 실행하지 않았다. 따라서 Rust 빌드·`cargo test`·`cargo clippy`·`cargo fmt`, 화면 `npm test`·`npm run check`·`npm run build` 및 실제 앱 실행·클릭·키보드·스와이프 동작은 아직 확인하지 않았다.
 - 다른 쪽에서 돌릴 검사: `cargo test -p ol-storage -p operating-layer`, `cargo clippy --workspace --exclude ol-platform-macos --all-targets -- -D warnings`, `apps/desktop-ui`의 `npm test`, `npm run check`, `npm run build`.
 - 클라우드 연동 방식(2027년 1월 결정 예정)은 정하지 않았으며, 연동에 쓰기 쉽도록 바뀌지 않는 `id`와 `createdAt`·`updatedAt`·`deletedAt`을 유지·반환하는 범위까지만 구현했다.
+
+## 2026-12-31 · Windows 에어드롭 상시 대기 후속 점검 (AX200)
+
+- 이전 커밋의 주기표, BLE 감시, 대기, 복원과 하루 측정을 이어서 점검했다. 주기와 측정 범위는 AIRDROP.md에 있다.
+- 앱과 도우미가 절전 시간을 감지하도록 보완했다. 복귀 때 검색 재시도 지연과 인터넷 단절 판단을 초기화한다. 시작 시 도우미 생존 신호를 확인한다. 대기 직전 AWDL 프로세스가 종료돼도 실패 횟수와 재시도 간격을 유지한다.
+- 오프라인 개발 모드에서 호스트·도우미·전송 모듈 cargo check --tests, Clippy 경고 검사 통과. UI dist가 없어 검사 프로세스에만 Tauri devUrl을 지정했다. 전송 모듈 idle 시험 5개, 도우미 소스에서 분리한 LinkPolicy 단독 시험 1개 통과.
+- 설정용 reason은 호스트가 보낸다. 설정 행은 허용 경로 밖이라 표시 작업은 보류했다. AX200 인터넷 유지, 아이폰 공유 감지, 복원, 배터리 소모와 하루 기록은 실기 미확인이다. 앱·도우미·라디오를 실행하지 않았다.

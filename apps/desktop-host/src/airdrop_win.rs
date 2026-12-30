@@ -296,6 +296,7 @@ fn fly(app: &AppHandle, automatic: bool) -> AppResult<()> {
         }
         *air = Some(Air { now: "starting", visible: VISIBLE.load(Ordering::SeqCst), ends: false, around: Vec::new() });
     }
+    *held(&REASON) = "시작 중 · 공유기 연결 확인";
     told(app);
     let app = app.clone();
     std::thread::spawn(move || {
@@ -350,14 +351,14 @@ fn stay(app: &AppHandle, previous: Option<std::time::SystemTime>) -> Result<(), 
     let t = Instant::now();
     let mut began = false;
     loop {
-        helper::keep();
+        let alive = helper::keep();
         began |= helper::changed() != previous;
         let s = helper::state();
         began |= s == "taking" || s == "returning";
-        if began && held(&AIR).as_ref().is_none_or(|a| a.ends) {
+        if (began || alive) && held(&AIR).as_ref().is_none_or(|a| a.ends) {
             return Ok(());
         }
-        if matches!(s.as_str(), "on net" | "rejoining") {
+        if alive && matches!(s.as_str(), "on net" | "rejoining") {
             break;
         }
         if began && (s.starts_with("failed") || matches!(s.as_str(), "returning" | "off"))
@@ -369,8 +370,9 @@ fn stay(app: &AppHandle, previous: Option<std::time::SystemTime>) -> Result<(), 
     }
     let mut scanner = helper::Sharing::listen();
     let mut uncertain = false;
-    let mut scan_retry = Instant::now() + Duration::from_secs(if scanner.is_some() { 3 } else { 60 });
+    let mut scan_retry = Instant::now() + Duration::from_secs(if scanner.is_some() { 3 } else { 90 });
     let mut last = Instant::now();
+    let mut wall = std::time::SystemTime::now();
     let mut last_net = last;
     let mut down = None;
     let mut sleeping = false;
@@ -402,7 +404,10 @@ fn stay(app: &AppHandle, previous: Option<std::time::SystemTime>) -> Result<(), 
             return Err("station ended".into());
         }
         let tick = Instant::now();
-        let gap = tick - last;
+        // Windows' monotonic clock can exclude time spent suspended.
+        let current = std::time::SystemTime::now();
+        let gap = (tick - last).max(current.duration_since(wall).unwrap_or_default());
+        wall = current;
         last = tick;
         if gap >= Duration::from_secs(15) {
             scanner = None;
@@ -412,6 +417,10 @@ fn stay(app: &AppHandle, previous: Option<std::time::SystemTime>) -> Result<(), 
             saving = helper::saving();
             discovery = None;
             beacon = None;
+            retry = tick;
+            bt_retry = 1;
+            asked.clear();
+            since = tick;
             down = None;
             *held(&LAST) = Some(tick);
             uncertain = false;
@@ -458,8 +467,8 @@ fn stay(app: &AppHandle, previous: Option<std::time::SystemTime>) -> Result<(), 
         if scan == Some(true) {
             *held(&LAST) = Some(tick);
         }
-        let busy = TRANSFERS.load(Ordering::SeqCst) > 0;
         let quiet = held(&LAST).map_or(Duration::ZERO, |at| tick.saturating_duration_since(at));
+        let busy = TRANSFERS.load(Ordering::SeqCst) > 0;
         let mode = idle::mode(visible, scan.is_some(), busy, quiet, saving);
         let rest = matches!(mode, Mode::Listen | Mode::Hidden) && !busy && helper::rest();
         if sleeping && !rest {
@@ -616,18 +625,18 @@ fn changed_demand() {
 
 fn maintain(app: &AppHandle) {
     let _ = MAINTAINER.set(std::thread::current());
-    let mut last = Instant::now();
+    let mut last = std::time::SystemTime::now();
     let mut connected = false;
     loop {
         if !AUTO.load(Ordering::SeqCst) || held(&AIR).is_some() {
             connected = false;
             std::thread::park();
-            last = Instant::now();
+            last = std::time::SystemTime::now();
             continue;
         }
         std::thread::sleep(Duration::from_secs(if helper::saving() { 10 } else { 5 }));
-        let resumed = last.elapsed().as_secs() >= 18;
-        last = Instant::now();
+        let resumed = last.elapsed().unwrap_or_default().as_secs() >= 18;
+        last = std::time::SystemTime::now();
         if !AUTO.load(Ordering::SeqCst) || RADIO.try_read().is_err() || held(&AIR).is_some() {
             connected = false;
             continue;
