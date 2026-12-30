@@ -66,8 +66,15 @@
     memo = localStorage.getItem("tile.memo.text") ?? "";
     try { const s = JSON.parse(localStorage.getItem("tile.calc") ?? "{}") as { shown?: string; line?: string }; result = { shown: s.shown && s.shown !== "0" ? s.shown : "", line: s.line ?? "" }; } catch { /* Nothing kept. */ }
   };
+  function musicCard(e: MouseEvent, lists = false) {
+    if (lists) localStorage.setItem("tile.media", "lists");
+    else localStorage.removeItem("tile.media");
+    void unfold(e, "media");
+  }
   async function unfold(e: MouseEvent, tile: string) {
-    const el = e.currentTarget as HTMLElement, r = inWindow(el.getBoundingClientRect(), el.offsetWidth, zoom);
+    const button = e.currentTarget as HTMLElement;
+    const el = button.closest<HTMLElement>("[data-tile]") ?? button;
+    const r = inWindow(el.getBoundingClientRect(), el.offsetWidth, zoom);
     spot = (r.x + r.w / 2) / innerWidth;
     await call("tile.open", { tile, ...r }).then((o) => { if (o.open) unfolded = tile; }, () => {});
   }
@@ -77,7 +84,7 @@
   const has = (t: Tile) => {
     if (!known(t)) return false;
     if(t==="over")return waiting.length>0;
-    if (t === "weather") return !!weather;
+    if (t === "battery") return !!battery;
     if (t === "photo") return !!media?.photo;
     if (t === "media") return !!media && (media.prefs.connected.length > 0 || media.players.some((p) => p.installed));
     if (t === "today") return !!day;
@@ -218,7 +225,9 @@
   $effect(() => {
     if (!visible) return;
     const second = setInterval(() => {
-      now = new Date();
+      const next = new Date();
+      if (visible && (dayOf(next) !== dayOf(now) || next.getTimezoneOffset() !== now.getTimezoneOffset())) refresh();
+      now = next;
       if (timer?.phase === "running") ran = (performance.now() - heard) / 1000;
       if (media?.track?.state === "playing") position = (media.track.position ?? 0) + (performance.now() - told) / 1000;
     }, 1000);
@@ -273,12 +282,12 @@
   /** What the song tile is doing, or why it could not. */
   let playing = $state(""), trouble = 0;
   async function song(work: () => Promise<AmbientState>, meanwhile = "") {
-    if (playing === "여는 중") return;
+    if (playing === "앱을 열고 있습니다.") return;
     clearTimeout(trouble);
     playing = meanwhile;
     try { keep(await work()); playing = ""; } catch (e) { playing = reason(e); trouble = window.setTimeout(() => (playing = ""), 6000); }
   }
-  const control = (action: "play_pause" | "next" | "previous") => song(() => call("media.control", { action }), action === "play_pause" && media?.track?.state !== "playing" ? "여는 중" : "");
+  const control = (action: "play_pause" | "next" | "previous") => song(() => call("media.control", { action }), action === "play_pause" && media?.track?.state !== "playing" ? "앱을 열고 있습니다." : "");
   const open = (card: string) => { localStorage.setItem("today.open", card); quiet(call("slide.toggle", { page: "today" }), () => {}); };
 
   const player = new Player();
@@ -297,9 +306,6 @@
   const share = $derived(media?.track?.seconds ? Math.min(1, position / media.track.seconds) : 0);
 </script>
 
-{#snippet gauge(value: number, text: string, pic: "chip" | "memory" | "battery", tone: string, label: string)}
-  <button type="button" class="tile ring" onclick={()=>pic==="battery"?open("battery"):activity()} aria-label={`${label} ${text}%`} title={label} style:--tone={tone}><svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="18" /><circle class="on" cx="22" cy="22" r="18" pathLength="100" stroke-dasharray={`${Math.max(0.5, Math.min(1, value) * 100)} 100`} /></svg><Pix name={pic} size={11} /><b>{text}</b></button>
-{/snippet}
 {#snippet power()}
   {#if battery}{const low = $derived(battery.percent <= 20 && !battery.plugged)}<button type="button" class={["tile", "cells", "led", { low, white: p?.clock !== "led" }]} onclick={() => open("battery")} aria-label={`배터리 ${battery.percent}%${battery.charging ? ", 충전 중" : ""}`} title={battery.charging ? "충전 중" : "배터리"}>
     {const share = $derived(small(String(battery.percent)))}<svg viewBox="0 0 20 16.5" aria-hidden="true"><path d={SHELL} opacity="0.55" />{#each [0, 1, 2, 3] as n (n)}<path d={CELL} transform={`translate(${2 + n * 4} 2)`} opacity={battery.percent > n * 25 ? 1 : 0.16} />{/each}<path d={share.path} transform={`translate(${(19 - share.columns * 1.4) / 2} 9.3) scale(1.4)`} /></svg></button>{/if}
@@ -320,10 +326,6 @@
         {#each waiting as item (item.slot)}
           <button type="button" class="tile card" aria-label={item.appName+" 열기"} onclick={()=>quiet(call("over.show",{slot:item.slot}),v=>beside=v.items)}>{item.appName}</button>
         {/each}
-      {:else if t === "gauges"}
-        {@render gauge(load?.cpu ?? 0, load ? String(Math.round(load.cpu * 100)) : "–", "chip", (load?.cpu ?? 0) >= 0.9 ? WARN : CALM, "CPU")}
-        {@render gauge(load ? load.memoryUsed / load.memoryTotal : 0, load ? String(Math.round((load.memoryUsed / load.memoryTotal) * 100)) : "–", "memory", load && load.memoryUsed / load.memoryTotal >= 0.9 ? WARN : CALM, "메모리")}
-        {@render power()}
       {:else if t === "battery"}{@render power()}
       {:else if t === "files" || t === "shots" || t === "projects" || t === "runs"}
         <button class="tile card" data-tile={t} type="button" aria-expanded={unfolded === t} onclick={(e) => unfold(e,t)}>
@@ -334,22 +336,26 @@
         <button class={["tile", "card"]} data-tile={t} type="button" aria-expanded={unfolded === t} aria-label={`${t === "memo" ? "메모" : "계산기"}${said ? ` ${said}` : ""}, 펼치기`} onclick={(e) => unfold(e, t)}><Pix name={t === "memo" ? "notes" : "calc"} size={17} /><span><b>{said || (t === "memo" ? "메모" : "계산기")}</b><small>{said ? (t === "memo" ? "메모" : result.line || "계산기") : ""}</small></span></button>
       {:else if t === "clock"}
         <button class={["tile", "clock", p?.clock, { lit, rings: alarm?.ringing }]} data-tile={t} type="button" title={clockNote || undefined} aria-expanded={unfolded === t} aria-label={`시계 ${hm(now)}${clockNote ? `, ${clockNote}` : ""}, 타이머와 알람 펼치기`} onclick={(e) => unfold(e, t)}><Level {...level} /><span class="face">{#if p?.clock === "led"}<Dots text={hm(now)} size={27} />{:else}<b>{hm(now)}</b>{/if}</span>{#if isSet.length && !alarm?.ringing}<span class={["set", { two: isSet.length > 1 }]}>{#each isSet as x (x.pic)}<span><Pix name={x.pic} size={isSet.length > 1 ? 11 : 14} /><em>{x.text}</em></span>{/each}</span>{/if}{#if alarm?.ringing}<strong>{alarm.ringing.label || "알람"}</strong>{/if}</button>
+      {:else if t === "calendar"}
+        <button class="tile date" type="button" data-tile={t} aria-expanded={unfolded === t} aria-label={now.toLocaleDateString("ko-KR", { dateStyle: "full" })} onclick={(e) => unfold(e, t)}>
+          <span>{now.toLocaleDateString("ko-KR", { weekday: "short" })}</span><b>{now.getDate()}</b>
+        </button>
       {:else if t === "week"}
         <button class="tile week" type="button" aria-label={`${now.toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "long" })}, 일정 열기`} onclick={() => open("schedule")}><p><b>{now.toLocaleDateString("ko-KR", { month: "long" })}</b>{#if weather}<span>{weather.weather.sky} {Math.round(weather.weather.temperature)}°</span>{/if}</p><span class="days">{#each week as d, n (d.getDate())}<span class={{ today: n === 0 }}><small>{d.toLocaleDateString("ko-KR", { weekday: "narrow" })}</small><b>{d.getDate()}</b></span>{/each}</span></button>
-      {:else if t === "weather" && weather}
-        <button class="tile sky" type="button" aria-label={`날씨 ${weather.weather.sky} ${Math.round(weather.weather.temperature)}도`} onclick={() => open("weather")}><Pix name={weather.weather.sky === "맑음" ? "brightness" : "weather"} size={18} /><b>{Math.round(weather.weather.temperature)}°</b></button>
+      {:else if t === "weather"}
+        <button class="tile sky" type="button" aria-label={weather ? `날씨 ${weather.weather.sky} ${Math.round(weather.weather.temperature)}도` : "날씨 펼치기"} data-tile={t} aria-expanded={unfolded === t} onclick={(e) => unfold(e, t)}><Pix name={weather?.weather.sky === "맑음" ? "brightness" : "weather"} size={18} /><b>{weather ? Math.round(weather.weather.temperature) + "°" : "날씨"}</b></button>
       {:else if t === "photo" && media?.photo}<button class="frame" type="button" aria-label="사진 크게 보기" aria-expanded={expanded} onclick={()=>expanded=!expanded}><img class="photo" style:width={expanded?"140px":"50px"} src={media.photo} alt="선택한 사진" /></button>
       {:else if t === "today"}
         <button class="tile agenda" type="button" aria-label={`오늘 일정, ${next.map((e) => `${e.title} ${e.allDay || e.startUnix === null ? "종일" : hm(new Date(e.startUnix * 1000))}`).join(", ") || "남은 일정이 없습니다"}`} onclick={() => open("schedule")}><span class="page" aria-hidden="true"><i></i><b>{now.getDate()}</b></span><span class="list"><small>오늘</small>{#each next as e, n (n)}<span class={{ soon: e === soon }}><em>{e.title}</em><b>{e.allDay || e.startUnix === null ? "종일" : hm(new Date(e.startUnix * 1000))}</b></span>{:else}<span><em>남은 일정이 없습니다</em></span>{/each}</span></button>
       {:else if t === "focus"}
         <div class="tile play" data-tile={t}><Level {...level} /><button class="text" type="button" aria-label={`타이머 ${run(seconds)}, 열기`} onclick={() => open("timer")}><small>{goes ? "진행 중" : timer?.phase === "paused" ? "일시 정지" : "집중"}</small><b>{run(seconds)}</b></button><button class="go" type="button" aria-label={goes ? "타이머 일시 정지" : "타이머 시작"} onclick={toggleTimer}><Pix name={goes ? "pause" : "play"} size={12} /></button>{#if goes || timer?.phase==="paused"}<button type="button" class="go" aria-label="타이머 종료" onclick={()=>quiet(call("timer.reset",{}),takeTimer)}>■</button>{/if}</div>
       {:else if t === "sound"}
-        <div class="tile play"><button class="text" type="button" aria-label={`배경 소리 ${soundName[1]}. 누르면 다른 소리로 바뀝니다`} title="다른 소리" onclick={otherSound}><small>{soundName[2]}</small><b class="name">{soundName[1]}</b></button><button class="go" type="button" aria-label={sounding ? "배경 소리 끄기" : "배경 소리 켜기"} onclick={toggleSound}><Pix name={sounding ? "pause" : "play"} size={12} /></button></div>
+        <div class="tile play"><button class="text" type="button" aria-label={`배경 소리 ${soundName[1]}. 누르면 다른 소리로 바뀝니다`} title="다른 소리로 변경" onclick={otherSound}><small>{soundName[2]}</small><b class="name">{soundName[1]}</b></button><button class="go" type="button" aria-label={sounding ? "배경 소리 끄기" : "배경 소리 켜기"} onclick={toggleSound}><Pix name={sounding ? "pause" : "play"} size={12} /></button></div>
       {:else if t === "media" && media}
         {const joined = $derived(media.prefs.connected.length > 0)}
-        <div class="tile media" data-tile={t}><button type="button" class="cover" aria-label="음악 펼치기" aria-expanded={unfolded === t} onclick={(e) => { sessionStorage.removeItem("tile.media"); void unfold(e, t); }}>{#if media.cover}<img src={media.cover} alt="" />{:else}<Pix name="music" size={22} />{/if}</button>
-          <button type="button" class={["song", { working: playing === "여는 중" }]} onclick={() => control("play_pause")}><b>{media.track?.title || "음악"}</b><small aria-live="polite">{playing || media.track?.artist || (joined ? "눌러서 재생" : "눌러서 연결")}</small><i style:--v={`${share * 100}%`}></i></button>
-          <span class="keys">{#if joined}<button type="button" aria-label="이전 곡" onclick={() => control("previous")}><Pix name="back" size={12} /></button>{/if}<button class="round" type="button" aria-label="재생/일시정지" onclick={() => control("play_pause")}><Pix name={media.track?.state === "playing" ? "pause" : "play"} size={12} /></button>{#if joined}<button type="button" aria-label="다음 곡" onclick={() => control("next")}><Pix name="next" size={12} /></button>{#if media.keeps && media.track?.title}<button class="star" type="button" aria-label="즐겨찾기" title="즐겨찾기" aria-pressed={media.liked === true} onclick={() => song(() => call("media.like", { on: media?.liked !== true }))}><Pix name="star" size={12} /></button><button type="button" aria-label="플레이리스트에 추가" title="플레이리스트에 추가" onclick={(e) => { sessionStorage.setItem("tile.media", "lists"); void unfold(e, t); }}><Pix name="plus" size={12} /></button>{/if}{/if}</span></div>
+        <div class="tile media" data-tile={t}><button type="button" class="cover" aria-label="음악 펼치기" aria-expanded={unfolded === t} onclick={musicCard}>{#if media.cover}<img src={media.cover} alt="" />{:else}<Pix name="music" size={22} />{/if}</button>
+          <button type="button" class={["song", { working: playing === "앱을 열고 있습니다." }]} aria-expanded={unfolded === t} onclick={musicCard}><b>{media.track?.title || "음악"}</b><small aria-live="polite">{playing || media.track?.artist || "음악 펼치기"}</small><i style:--v={`${share * 100}%`}></i></button>
+          <span class="keys">{#if joined}<button type="button" aria-label="이전 곡" onclick={() => control("previous")}><Pix name="back" size={12} /></button>{/if}<button class="round" type="button" aria-label="재생/일시정지" onclick={() => control("play_pause")}><Pix name={media.track?.state === "playing" ? "pause" : "play"} size={12} /></button>{#if joined}<button type="button" aria-label="다음 곡" onclick={() => control("next")}><Pix name="next" size={12} /></button>{#if media.keeps && media.track?.title}<button class="star" type="button" aria-label="즐겨찾기" title="즐겨찾기" aria-pressed={media.liked === true} onclick={() => song(() => call("media.like", { on: media?.liked !== true }))}><Pix name="star" size={12} /></button><button type="button" aria-label="플레이리스트에 추가" title="플레이리스트에 추가" onclick={(e) => musicCard(e, true)}><Pix name="plus" size={12} /></button>{/if}{/if}</span></div>
       {:else if t === "cpu"}{@render graph("cpu", "CPU", load ? `${Math.round(load.cpu * 100)}%` : "–", [[past.cpu, CALM, 0.5]], "CPU 사용률")}
       {:else if t === "memory"}{@render graph("mem", "메모리", load ? `${Math.round((load.memoryUsed / load.memoryTotal) * 100)}%` : "–", [[past.memory, CALM, 1]], load ? `메모리 ${bytes(load.memoryUsed)} 사용` : "메모리")}
       {:else if t === "network"}{@render graph("net", `↓ ${load ? bytes(load.down) : "–"}`, `${load ? bytes(load.up) : "–"} ↑`, [[past.down, CALM, 20000], [past.up, "#ffffff80", 20000]], load ? `다운로드 ${bytes(load.down)}, 업로드 ${bytes(load.up)}` : "네트워크")}
@@ -381,7 +387,6 @@
   p { display: flex; justify-content: space-between; gap: 10px; margin: 0; } b { font-weight: 650; } small { font-size: 10.5px; color: #ffffffb8; } em { overflow: hidden; font-style: normal; text-overflow: ellipsis; white-space: nowrap; }
   .cells { justify-content: center; padding: 0 9px; } .cells.led { background-image: none; } .cells.white { color: #fff; } .cells.low { color: #ff6a55; }
   .cells > svg { flex: none; width: 40px; height: 33px; overflow: visible; } .cells > svg path { fill: none; stroke: currentColor; stroke-width: 0.82; stroke-linecap: round; }
-  .ring { position: relative; flex-direction: column; justify-content: center; gap: 1px; width: 50px; padding: 0; color: #fff; } .ring :global(svg:not(:first-child)) { color: var(--tone); } .ring > svg { position: absolute; inset: 3px; width: 44px; height: 44px; transform: rotate(-90deg); } circle { fill: none; stroke: #ffffff24; stroke-width: 2.8; } .on { stroke: var(--tone); stroke-linecap: round; transition: stroke-dasharray 500ms; } .ring b { font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }
   .clock { justify-content: center; min-width: 104px; font-variant-numeric: tabular-nums; } .clock .face { z-index: 1; display: grid; } .clock .face :global(svg) { max-width: none; } .clock, .play { position: relative; overflow: hidden; } .play > button { z-index: 1; }
   .set { z-index: 1; display: grid; gap: 4px; margin-left: 13px; padding-left: 12px; border-left: 1px solid #ffffff3d; color: #fff; } .set > span { display: flex; align-items: center; gap: 6px; } .set em { font-size: 19px; font-weight: 650; line-height: 1; } .two em { font-size: 14.5px; }
   /* On the light the figures are white in every look, so that they stay easy to read. */
@@ -389,6 +394,9 @@
   /* A ringing alarm stands in the place of the hour, which keeps its room. */
   .clock.rings .face { visibility: hidden; } .clock strong { position: absolute; inset: 0 9px; z-index: 1; overflow: hidden; font-size: 15px; font-weight: 650; line-height: 50px; text-align: center; text-overflow: ellipsis; white-space: nowrap; color: #fff; }
   .led { color: #8fd4ff; background-image: radial-gradient(circle, #ffffff1f 0.9px, transparent 1.2px); background-size: 2.7px 2.7px; background-position: center; } .plain b { font-size: 24px; font-weight: 500; } .round b { color: #ff7462; font: 800 31px/1 ui-rounded, "SF Pro Rounded", -apple-system, sans-serif; letter-spacing: -0.09em; text-shadow: 1.5px 0 0 #8d2c20, -0.5px 0 0 #8d2c20; }
+  .tile.date { display: grid; place-content: center; justify-items: center; gap: 1px; min-width: 48px; border-radius: 13px; background: #fff; color: #17171a; line-height: 1; }
+  .date span { color: #d43037; font-weight: 750; font-size: 12px; }
+  .date b { font-size: 27px; font-weight: 570; letter-spacing: -0.045em; }
   .week { flex-direction: column; align-items: stretch; justify-content: center; gap: 3px; padding: 0 7px; } .week p { padding: 0 3px; font-size: 10px; line-height: 1; } .week p span { color: #ffffffb8; } .days { display: flex; gap: 2px; } .days > span { display: grid; justify-items: center; width: 22px; padding: 2px 0 3px; border-radius: 6px; line-height: 1.1; } .days small { font-size: 10px; } .days b { font-size: 12px; } .days .today { background: #1666e0; } .days .today small { color: #fff; }
   /* The tile whose card is out stays lit under it. */
   button.tile[aria-expanded="true"] { background: #ffffff47; }
@@ -397,7 +405,7 @@
   .frame { display: block; flex: none; padding: 0; border: 0; background: none; } .photo { display: block; width: 50px; height: 50px; flex: none; border-radius: var(--in); object-fit: cover; }
   .agenda { gap: 9px; padding: 0 12px 0 7px; } .page { display: grid; width: 36px; height: 36px; overflow: hidden; border-radius: 8px; background: #fff; color: #17181b; } .page i { height: 9px; background: #ff3f34; } .page b { font-size: 17px; line-height: 25px; text-align: center; } .list { display: grid; gap: 1px; width: 152px; line-height: 1.25; } .list > span { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; } .list em::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-right: 6px; border-radius: 50%; background: #ffffff80; vertical-align: 1.5px; } .soon em::before { background: #4fd1ff; } .list b { font-variant-numeric: tabular-nums; }
   .play { gap: 14px; padding: 0 9px 0 0; } .text { display: grid; min-width: 78px; height: 50px; align-content: center; padding: 0 0 0 13px; border: 0; background: none; color: inherit; text-align: left; line-height: 1.15; } .text b { font-size: 19px; font-variant-numeric: tabular-nums; } .text .name { font-size: 15px; } .go { width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: #fff; color: #0a0c11; transition: transform 90ms; } .go:active { transform: scale(0.92); } svg path { fill: currentColor; }
-  .media { gap: 9px; padding: 0 10px 0 5px; } .cover { width: 40px; height: 40px; display: grid; place-items: center; overflow: hidden; padding: 0; border: 0; border-radius: 9px; background: #ffffff1f; color: inherit; } .cover img { width: 100%; height: 100%; object-fit: cover; } .cover:hover { filter: brightness(1.2); } .song { border:0;background:none;color:inherit;padding:0;text-align:left;display: grid; width: 116px; line-height: 1.25; } .song b, .song small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .song i { height: 3px; margin-top: 4px; border-radius: 2px; background: linear-gradient(90deg, #fff var(--v), #ffffff3d var(--v)); } .keys { display: flex; align-items: center; gap: 3px; } .keys button { width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: none; color: #fff; } .keys button:hover { background: #ffffff26; } .keys .round { width: 30px; height: 30px; background: #ffffff33; } .keys .star:not([aria-pressed="true"]) { opacity: 0.6; } .keys .star[aria-pressed="true"] { background: #fff; color: #0a0c11; } .working i { animation: working 1.1s ease-in-out infinite alternate; } @keyframes working { from { opacity: 0.35; } } .keys svg { width: 12px; }
+  .media { gap: 9px; padding: 0 10px 0 5px; } .cover { width: 40px; height: 40px; display: grid; place-items: center; overflow: hidden; padding: 0; border: 0; border-radius: 9px; background: #ffffff1f; color: inherit; } .cover img { width: 100%; height: 100%; object-fit: cover; } .cover:hover { filter: brightness(1.2); } .song { min-width: 0; border:0;background:none;color:inherit;padding:0;text-align:left;display: grid; width: 116px; line-height: 1.25; } .song b, .song small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .song i { height: 3px; margin-top: 4px; border-radius: 2px; background: linear-gradient(90deg, #fff var(--v), #ffffff3d var(--v)); } .keys { display: flex; align-items: center; gap: 3px; } .keys button { width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: none; color: #fff; } .keys button:hover { background: #ffffff26; } .keys .round { width: 30px; height: 30px; background: #ffffff33; } .keys .star:not([aria-pressed="true"]) { opacity: 0.6; } .keys .star[aria-pressed="true"] { background: #fff; color: #0a0c11; } .working i { animation: working 1.1s ease-in-out infinite alternate; } @keyframes working { from { opacity: 0.35; } } .keys svg { width: 12px; }
   .graph { flex-direction: column; align-items: stretch; justify-content: center; gap: 4px; width: 108px; padding: 0 9px; } .graph.net { width: 132px; } .graph p { font-size: 10.5px; white-space: nowrap; } .graph span { font-variant-numeric: tabular-nums; } .graph svg { width: 100%; height: 21px; overflow: visible; } .graph path { fill: none; stroke-width: 1.8; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
   .busy { flex-direction: column; justify-content: center; gap: 1px; padding: 0 10px; } .busy > span { display: grid; grid-template-columns: 13px 76px 30px 48px; align-items: center; gap: 5px; font-size: 10px; line-height: 14px; } .busy b { font-weight: 500; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .dock, .icon { position: relative; display: flex; align-items: center; } .dock { gap: 4px; } .dock button { position: relative; width: 50px; height: 58px; display: grid; place-items: center; padding: 0 0 4px; border: 0; border-radius: var(--in); background: none; transition: transform 120ms cubic-bezier(0.2, 0.78, 0.2, 1); } .dock button:hover { transform: translateY(-3px); } .dock button:active { filter: brightness(0.7); } .dock img { width: 46px; height: 46px; } .dot { position: absolute; bottom: 1px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: #fff; } .badge { position: absolute; top: 0; right: 0; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #d92d20; font-size: 11px; line-height: 18px; text-align: center; }

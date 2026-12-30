@@ -80,17 +80,17 @@ fn limits(line: &str) -> Limits {
 pub(super) fn start(app: &AppHandle) -> AppResult<&'static str> {
     let state = app.state::<Arc<App>>();
     if state.demo || state.is_paused() || !load(&state).on {
-        return Ok("지금은 사용량을 확인할 수 없습니다");
+        return Ok("지금은 사용량을 확인할 수 없습니다.");
     }
     if BUSY.swap(true, Ordering::AcqRel) {
-        return Ok("확인 중입니다");
+        return Ok("확인 중입니다.");
     }
     let _guard = Guard;
     let fail = |_| AppError::internal("Claude Code를 실행하지 못했습니다.");
     let Some(exe) = executable(app.path().home_dir().map_err(|_| AppError::internal("홈 폴더를 찾지 못했습니다."))?)
     else {
         state.platform.open_url("https://code.claude.com/docs/en/setup")?;
-        return Ok("Claude Code 설치 안내를 열었습니다");
+        return Ok("Claude Code 설치 안내를 열었습니다.");
     };
     if crate::progress::status_line(app) == StatusLine::None {
         crate::progress::connect(app, true)?;
@@ -191,7 +191,7 @@ pub(super) fn start(app: &AppHandle) -> AppResult<&'static str> {
         match answer {
             Some(Some(news)) => {
                 hear(app, news);
-                return Ok("사용량을 받았습니다");
+                return Ok("사용량을 받았습니다.");
             }
             Some(None) => {
                 if login_opened || Instant::now() >= deadline {
@@ -216,17 +216,17 @@ pub(super) fn start(app: &AppHandle) -> AppResult<&'static str> {
                 let _ = login.kill();
                 let _ = login.wait();
                 if !logged_in {
-                    return Ok("터미널 로그인을 마친 뒤 다시 눌러 주세요");
+                    return Ok("터미널 로그인을 마친 뒤 다시 눌러 주세요.");
                 }
                 print = true;
                 continue;
             }
-            None if told(&state) != before => return Ok("사용량을 받았습니다"),
+            None if told(&state) != before => return Ok("사용량을 받았습니다."),
             None if print => print = false,
             None => break,
         }
     }
-    Ok("한도 숫자를 받지 못했습니다")
+    Ok("한도 숫자를 받지 못했습니다.")
 }
 
 #[test]

@@ -161,27 +161,27 @@ fn ended(v: &View, played: bool) -> alarm::Note {
         #[cfg(windows)]
         open: None,
     };
-    let saved = if played { "하던 게임은 저장했습니다" } else { "다시 집중할 시간입니다" };
+    let saved = if played { "하던 게임은 저장했습니다." } else { "다시 집중할 시간입니다." };
     match v.plan {
         Some(Plan::Pomodoro { rest_seconds, rounds, .. }) if v.phase == Phase::Running && v.resting => note(
             About::Rest,
-            "쉬는 시간입니다",
-            format!("{} · {}/{rounds}번째", length(rest_seconds), v.round),
+            "쉬는 시간입니다.",
+            format!("{} 동안 쉬세요. ({}/{rounds})", length(rest_seconds), v.round),
             vec![close],
         ),
         Some(Plan::Pomodoro { work_seconds, .. }) if v.phase == Phase::Running => {
-            note(About::Timer, "쉬는 시간 끝", format!("{saved} · {} 집중", length(work_seconds)), vec![close])
+            note(About::Timer, "휴식 시간이 끝났습니다.", format!("{saved} {} 동안 집중하세요.", length(work_seconds)), vec![close])
         }
         Some(Plan::Break { .. }) => {
-            note(About::Rest, "쉬는 시간 끝", saved.into(), more(json!({ "kind": "break", "seconds": 300 })))
+            note(About::Rest, "휴식 시간이 끝났습니다.", saved.into(), more(json!({ "kind": "break", "seconds": 300 })))
         }
         Some(Plan::Countdown { seconds }) => note(
             About::Timer,
-            "타이머가 끝났습니다",
-            length(seconds),
+            "타이머가 끝났습니다.",
+            format!("{}이 지났습니다.", length(seconds)),
             more(json!({ "kind": "countdown", "seconds": 300 })),
         ),
-        _ => note(About::Timer, "모두 끝났습니다", "수고했습니다".into(), vec![close]),
+        _ => note(About::Timer, "모두 끝났습니다.", "수고했습니다.".into(), vec![close]),
     }
 }
 

@@ -34,8 +34,20 @@ pub struct Weather {
     /// Temperature of each hour of the day.
     #[serde(default)]
     pub hours: Vec<f64>,
+    #[serde(default)]
+    pub forecast: Vec<Forecast>,
+    #[serde(default)]
+    pub hourly: Vec<(String, f64)>,
     /// When it was asked for, in Unix seconds.
     pub at_unix: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Forecast {
+    pub day: String,
+    pub sky: String,
+    pub low: f64,
+    pub high: f64,
 }
 
 fn encoded(s: &str) -> String {
@@ -64,7 +76,7 @@ pub fn place_url(name: &str) -> AppResult<String> {
 /// Two decimals are about a kilometre: enough for weather, too little for an address.
 pub fn forecast_url(p: &Place) -> String {
     format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={:.2}&longitude={:.2}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m&hourly=temperature_2m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&forecast_days=1&timezone=auto",
+        "https://api.open-meteo.com/v1/forecast?latitude={:.2}&longitude={:.2}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m&hourly=temperature_2m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,weather_code&forecast_days=5&timezone=auto",
         p.latitude, p.longitude
     )
 }
@@ -117,6 +129,17 @@ pub fn read_forecast(p: &Place, body: &[u8], at_unix: i64) -> AppResult<Weather>
         sunset: clock("/daily/sunset/0"),
         wind: number("/current/wind_speed_10m"),
         wind_from: number("/current/wind_direction_10m"),
+        forecast: (0..5).filter_map(|i| {
+            Some(Forecast {
+                day: v.pointer(&format!("/daily/time/{i}"))?.as_str()?.to_owned(),
+                sky: sky(v.pointer(&format!("/daily/weather_code/{i}")).and_then(Value::as_i64)).into(),
+                low: number(&format!("/daily/temperature_2m_min/{i}"))?,
+                high: number(&format!("/daily/temperature_2m_max/{i}"))?,
+            })
+        }).collect(),
+        hourly: (0..120).filter_map(|i| {
+            Some((v.pointer(&format!("/hourly/time/{i}"))?.as_str()?.into(), number(&format!("/hourly/temperature_2m/{i}"))?))
+        }).collect(),
         hours: v
             .pointer("/hourly/temperature_2m")
             .and_then(Value::as_array)
@@ -170,6 +193,16 @@ mod tests {
         assert_eq!((w.sky.as_str(), w.temperature, w.rain), ("눈", -3.4, Some(60.0)));
         assert_eq!((w.sunrise.as_deref(), w.sunset, w.wind_from), (Some("07:43"), None, Some(310.0)));
         assert_eq!(w.hours, [-6.0, -5.5]);
+        let sample = br#"{
+            "current":{"temperature_2m":5},
+            "hourly":{"time":["2026-12-25T23:00","2026-12-26T00:00"],"temperature_2m":[0,-2]},
+            "daily":{"time":["2026-12-25","2026-12-26"],"weather_code":[0,71],
+                     "temperature_2m_min":[0,-3],"temperature_2m_max":[5,1]}
+        }"#;
+        let days = read_forecast(&p, sample, 5).unwrap();
+        assert_eq!(days.forecast.len(), 2);
+        assert_eq!(days.forecast[1].low, -3.);
+        assert_eq!(days.hourly[1], ("2026-12-26T00:00".into(), -2.));
         // Answers kept by earlier versions have none of this.
         let old = r#"{"place":"서울","temperature":1.0,"feelsLike":null,"humidity":null,"high":null,"low":null,"rain":null,"sky":"맑음","atUnix":5}"#;
         assert_eq!(serde_json::from_str::<Weather>(old).unwrap().sunrise, None);

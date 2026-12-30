@@ -57,7 +57,7 @@
   /** The one sentence of a card without numbers, or without new ones. */
   const win = navigator.userAgent.includes("Windows");
   let feedback = $state("");
-  const probe = () => act(async () => { feedback = "확인 중…"; feedback = await call("spend.probe", {}); await load(); });
+  const probe = () => act(async () => { feedback = "사용량을 확인하고 있습니다."; feedback = await call("spend.probe", {}); await load(); });
   const codexProbe = (codex: "install" | "retry" | "login" | "claudeinstall" | "geminiinstall") => act(async () => {
     await call("spend.probe", { codex });
     pendingLogin = codex === "login";
@@ -131,6 +131,7 @@
 {/if}
 {#if s?.prefs.on && full}
   <div class="group">
+    {#if win}<Toggle name="사용량 초기화 알림" checked={s.prefs.alerts} onchange={(alerts) => set({ alerts })} />{/if}
     <Toggle name="사용량 보기" note={win ? "기록이 없거나 10분이 지나면 Codex에 한도를 묻습니다." : "기록에서 한도와 토큰 수만 읽습니다"} checked onchange={(on) => set({ on })} />
     <div class="row"><span class="grow">화면에 표시할 위치</span><div class="seg" role="radiogroup" aria-label="화면에 표시할 위치">{#each [["left", "왼쪽"], ["right", "오른쪽"]] as const as [edge, text] (edge)}<button type="button" role="radio" aria-checked={s.prefs.edge === edge} onclick={() => set({ edge })}>{text}</button>{/each}</div></div>
     <div class="row"><span class="grow">높이<span class="why">화면에서 끌어 옮길 수도 있습니다.</span></span><div class="seg" role="radiogroup" aria-label="높이">{#each HEIGHTS as [height, text] (height)}<button type="button" role="radio" aria-checked={Math.abs(s.prefs.height - height) < 0.05} onclick={() => set({ height })}>{text}</button>{/each}</div></div>

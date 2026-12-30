@@ -630,7 +630,7 @@ fn announce_error(app: &AppHandle, error: AppError) -> AppError {
             app,
             crate::alarm::Note {
                 about: crate::alarm::About::Phone,
-                title: "Slide Over로 열지 못했습니다".into(),
+                title: "Slide Over로 열지 못했습니다.".into(),
                 text: error.message.clone(),
                 buttons: Vec::new(),
                 hold: Some(5.0),
@@ -826,8 +826,8 @@ pub fn pass(app: &AppHandle, back: bool) -> AppResult<()> {
             app,
             crate::alarm::Note {
                 about: crate::alarm::About::Phone,
-                title: "바꿀 앱이 없습니다".into(),
-                text: "앱을 하나 더 담으세요".into(),
+                title: "바꿀 앱이 없습니다.".into(),
+                text: "앱을 하나 더 담으세요.".into(),
                 buttons: vec![("추가", "over.tool", json!({ "what": "add" }))],
                 hold: Some(4.0),
                 page: "dock",

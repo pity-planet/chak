@@ -2,6 +2,13 @@
 //! Mac; here a page of the app draws the shape, and this hands everything on to it.
 
 use crate::Main;
+
+/// Only interrupt a user when the shell explicitly permits it.
+pub fn can_notify() -> bool {
+    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS};
+    // SAFETY: queries the current session without modifying it.
+    unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_ACCEPTS_NOTIFICATIONS)
+}
 use ol_core::window::{Edge, Rect};
 use serde::Serialize;
 use std::sync::{Arc, OnceLock};

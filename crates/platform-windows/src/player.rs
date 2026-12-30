@@ -120,6 +120,18 @@ impl Drop for WinPlayers {
         self.unwatch()
     }
 }
+impl WinPlayers {
+    /// Resolve the media session against the same Start catalog used by apps.launch.
+    pub fn source() -> Option<ol_core::window::AppInfo> {
+        let source = run(|| Ok(pick(&manager()?)?.SourceAppUserModelId()?.to_string_lossy())).ok()?;
+        let apps = crate::apps::list().ok()?;
+        apps.iter().find(|a| a.id.eq_ignore_ascii_case(&source)).cloned().or_else(|| {
+            let mut candidates = apps.into_iter().filter(|a| is_spotify(&source) && is_spotify(&a.id));
+            let app = candidates.next()?;
+            candidates.next().is_none().then_some(app)
+        })
+    }
+}
 impl Players for WinPlayers {
     fn list(&self) -> Vec<PlayerInfo> {
         let status = run(|| Ok(manager()?.GetCurrentSession().is_ok()));

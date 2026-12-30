@@ -1,5 +1,6 @@
 <script lang="ts">
   /** What unfolds out of a tile of the Dock: a memo, a calculator, the clock with timer and alarms, or music. */
+  import Forecast from "./shelf/Forecast.svelte";
   import { onMount } from "svelte";
   import { call, subscribe, type TimerPlan, type TimerView } from "./lib/api";
   import { tick } from "./lib/tick";
@@ -20,7 +21,7 @@
   import { live } from "./today/items";
   import type { NoteItem } from "./lib/api";
 
-  let { tile, act }: { tile: ListTile | "memo" | "calc" | "clock" | "media"; act: (work: () => Promise<string | void>) => Promise<void> } = $props();
+  let { tile, act }: { tile: ListTile | "calendar" | "weather" | "memo" | "calc" | "clock" | "media"; act: (work: () => Promise<string | void>) => Promise<void> } = $props();
   let box = $state({ w: 290, h: 330 });
   const close = () => void call("slide.hide", {}).catch(() => {});
   let area = $state<HTMLTextAreaElement>();
@@ -119,8 +120,8 @@
   }
   function dialKey(e: KeyboardEvent) { const by = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 5, PageDown: -5 }[e.key]; if (!by || goes) return; e.preventDefault(); choose(Math.min(60, Math.max(1, minutes + by))); }
   const home = $derived.by((): readonly [number, number] => (tile === "clock" && side === "timer" ? [box.w / 2, 146] : tile === "calc" ? [box.w * 0.72, 92] : [box.w * 0.5, tile === "memo" ? box.h * 0.5 : box.h * 0.2]));
-  const hue = $derived<Name>(tile === "memo" ? "sun" : tile === "calc" ? "sky" : tile === "media" ? "rose" : side === "alarm" ? "coral" : (goes ? hueOf(view) === "lime" : rest) ? "lime" : "ember");
-  const NAMES = { files: lists.files[0], shots: lists.shots[0], projects: lists.projects[0], runs: lists.runs[0], memo: "메모", calc: "계산기", clock: "시계", media: "음악" } as const;
+  const hue = $derived<Name>(tile === "calendar" ? "rose" : tile === "weather" ? "sky" : tile === "memo" ? "sun" : tile === "calc" ? "sky" : tile === "media" ? "rose" : side === "alarm" ? "coral" : (goes ? hueOf(view) === "lime" : rest) ? "lime" : "ember");
+  const NAMES = { calendar: "달력", weather: "날씨", files: lists.files[0], shots: lists.shots[0], projects: lists.projects[0], runs: lists.runs[0], memo: "메모", calc: "계산기", clock: "시계", media: "음악" } as const;
 </script>
 
 <svelte:document onvisibilitychange={() => { seen = !document.hidden; }} />
@@ -130,12 +131,14 @@
 <Ground {hue} x={(home[0] + 31) / (box.w + 62)} y={home[1] / box.h} rx={tile === "clock" ? 0.8 : 1.1} ry={tile === "memo" ? 0.7 : 0.55} rest={tile === "clock" && side === "timer" ? 0.36 : 0.46} full={1} />
 <div class="root" aria-hidden="true"></div>
 <div class={["tile", tile]} bind:clientWidth={box.w} bind:clientHeight={box.h}>
-  <header><Pix name={tile === "memo" ? "notes" : tile === "clock" || tile === "calc" ? tile : tile === "media" ? "music" : lists[tile][1]} size={13} /><b>{NAMES[tile]}</b><span></span>
+  <header><Pix name={tile === "calendar" ? "schedule" : tile === "weather" ? "weather" : tile === "memo" ? "notes" : tile === "clock" || tile === "calc" ? tile : tile === "media" ? "music" : lists[tile][1]} size={13} /><b>{NAMES[tile]}</b><span></span>
     {#if tile === "memo"}<button type="button" aria-label="이전 메모" disabled={place <= 0 && !(place < 0 && notes.length)} onclick={() => other(place < 0 ? 1 : -1)}><Pix name="left" size={11} /></button><button type="button" aria-label="다음 메모" disabled={place < 0 || place >= notes.length - 1} onclick={() => other(1)}><Pix name="right" size={11} /></button><button type="button" aria-label="새 메모" title="새 메모" onclick={fresh}><Pix name="plus" size={11} /></button>
     {:else if tile === "clock"}<div class="seg" role="radiogroup" aria-label="시계">{#each [["timer", "타이머"], ["alarm", "알람"]] as const as [k, name] (k)}<button type="button" role="radio" aria-checked={side === k} onclick={() => turnTo(k)}>{name}</button>{/each}</div>{/if}
     <button type="button" aria-label="접기" title="접기" onclick={close}><Pix name="down" size={11} /></button></header>
 
-  {#if tile === "memo"}
+  {#if tile === "calendar" || tile === "weather"}
+    <Forecast {tile} />
+  {:else if tile === "memo"}
     <Gate id="focus" pic="notes" name="메모" hue="sun" {act}><textarea bind:this={area} bind:value={text} oninput={wrote} onblur={() => void save()} aria-label="메모" placeholder="메모" spellcheck="false"></textarea></Gate>
   {:else if tile === "calc"}
     <div class="out"><small>{sum.said}</small><small>{sum.line}</small><output aria-live={hit === "=" ? "polite" : "off"} aria-label={spoken(sum)} style:font-size={`${Math.min(46, 330 / Math.max(7, sum.shown.length))}px`}>{sum.shown}</output></div>

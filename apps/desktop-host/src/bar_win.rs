@@ -32,7 +32,7 @@ const MOST: usize = 24;
 
 /// Every tile there is. The page draws them; the host only keeps which and in what order.
 const WIDGETS: &[&str] = &[
-    "over", "gauges", "battery", "clock", "week", "weather", "photo", "today", "focus", "sound", "media", "cpu",
+    "over", "calendar", "battery", "clock", "week", "weather", "photo", "today", "focus", "sound", "media", "cpu",
     "memory", "network", "heat", "busy", "dock", "line", "memo", "calc", "files", "shots", "projects", "runs",
 ];
 /// Tiles that unfold into a card, and how large the card is.
@@ -43,6 +43,8 @@ const CARDS: &[(&str, (f64, f64))] = &[
     ("runs", (310., 340.)),
     ("memo", (290.0, 296.0)),
     ("calc", (268.0, 392.0)),
+    ("calendar", (336.0, 448.0)),
+    ("weather", (332.0, 360.0)),
     ("clock", (300.0, 408.0)),
     ("media", (330.0, 452.0)),
 ];
@@ -100,7 +102,7 @@ impl Default for Prefs {
             kind: Kind::Widgets,
             look: LookName::Marks,
             color: "#f2f2f5".into(),
-            widgets: ["files", "shots", "projects", "line", "media", "memo", "calc", "clock"].map(String::from).into(),
+            widgets: ["files", "shots", "projects", "line", "media", "memo", "calc", "clock", "calendar"].map(String::from).into(),
             clock: "led".into(),
             auto_hide: true,
             over_full: true,
@@ -183,6 +185,7 @@ impl Bar {
     pub fn load(app: &App) -> AppResult<Self> {
         let mut prefs: Prefs =
             app.store().setting(KEY)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        split_gauges(&mut prefs.widgets);
         // The page of the music was behind the upper edge before the search was, and was saved along with other choices.
         // Moved over once; whoever chooses it again keeps it.
         if app.store().setting(MOVED)?.is_none() {
@@ -542,7 +545,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             // Lines may repeat; every tile stands there once.
             let mut once = std::collections::HashSet::new();
             let known = |t: &String| WIDGETS.contains(&t.as_str()) && (t == "line" || once.insert(t.clone()));
-            if w.len() > 40 || !w.iter().all(known) {
+            if w.len() > 42 || !w.iter().all(known) {
                 return Err(AppError::invalid("위젯 목록이 올바르지 않습니다."));
             }
         }
@@ -992,4 +995,22 @@ mod tests {
         assert_eq!(shots.len(), 6);
         assert_eq!(shots[0], dir.path().join("스크린샷 2026-12-28.png"));
     }
+}
+
+fn split_gauges(tiles: &mut Vec<String>) {
+    let Some(at) = tiles.iter().position(|t| t == "gauges") else { return };
+    tiles.retain(|t| t != "gauges");
+    for tile in ["memory", "battery"] {
+        if !tiles.iter().any(|t| t == tile) {
+            tiles.insert(at, tile.to_owned());
+        }
+    }
+}
+
+#[test]
+fn combined_tile_expands_once() {
+    let mut tiles = ["memo", "gauges", "clock", "memory"].map(String::from).to_vec();
+    split_gauges(&mut tiles);
+    split_gauges(&mut tiles);
+    assert_eq!(tiles, ["memo", "battery", "clock", "memory"]);
 }

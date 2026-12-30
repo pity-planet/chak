@@ -1,4 +1,4 @@
-//! The mouse and the keyboard of this computer go to a phone or to another computer until Control and Alt are pressed
+//! The mouse and the keyboard of this computer go to a phone or to another computer until Control, Alt and period are pressed
 //! together. While they do,
 //! nothing of them reaches Windows. What is typed is handed on and forgotten.
 
@@ -6,7 +6,7 @@ pub mod far;
 pub mod keys;
 
 use crate::iphone::hid::Hid;
-use keys::{Held, Key, Say, Whose};
+use keys::{Held, Say, Whose};
 use ol_core::{AppError, AppResult, ErrorCode};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -59,7 +59,7 @@ struct Hands {
     buttons: u8,
     /// Keys that went down here. The end of any other belongs to Windows, or it would hold it for ever.
     down: HashSet<(u32, bool)>,
-    /// Control and Alt were pressed: it is over as soon as they are let go.
+    /// Control, Alt and period were pressed: it is over as soon as they are let go.
     leaving: bool,
     /// Parts of a point that were too small to be told, and parts of a notch.
     rest: (f64, f64),
@@ -111,16 +111,17 @@ impl Hands {
             }
             return true;
         }
+        // Keep the period local, including keypad decimal with Num Lock off.
+        if !up && matches!(place, (0x34 | 0x53, false))
+            && (self.down.contains(&(0x1d, false)) || self.down.contains(&(0x1d, true)))
+            && (self.down.contains(&(0x38, false)) || self.down.contains(&(0x38, true)))
+        {
+            self.leaving = true;
+            return true;
+        }
         let Some(key) = keys::at(e.scanCode, extended, e.vkCode as u16, self.caps, self.whose) else { return true };
         for s in self.held.next(key, up) {
             let _ = self.to.send(Out::Say(s));
-        }
-        let held = |all: &[(u32, bool)]| all.iter().any(|k| self.down.contains(k));
-        if held(&[(0x1D, false), (0x1D, true)])
-            && held(&[(0x38, false), (0x38, true)])
-            && !matches!(key, Key::Language | Key::Plain(0x90))
-        {
-            self.leaving = true;
         }
 
         true
@@ -367,19 +368,24 @@ mod tests {
     use super::*;
     #[test]
     fn local_escape_waits_for_release_even_with_an_unmapped_key() {
-        let (to, from) = channel();
-        let mut hands = Hands::new(to, 1., false, Whose::Windows);
-        let key = |scan, flags| KBDLLHOOKSTRUCT { scanCode: scan, flags, ..Default::default() };
-        let plain = KBDLLHOOKSTRUCT::default().flags;
-        assert!(!hands.key(&key(0x1d, LLKHF_UP)));
-        assert!(hands.key(&key(0x1d, plain)));
-        assert!(hands.key(&key(0x38, plain)));
-        assert!(hands.leaving);
-        assert!(hands.key(&key(0xff, plain)));
-        assert!(hands.key(&key(0x38, LLKHF_UP)));
-        assert!(hands.key(&key(0x1d, LLKHF_UP)));
-        assert!(!from.try_iter().any(|out| matches!(out, Out::End)));
-        assert!(hands.key(&key(0xff, LLKHF_UP)));
-        assert!(matches!(from.try_recv(), Ok(Out::End)));
+        for dot in [0x34, 0x53] {
+            let (to, from) = channel();
+            let mut hands = Hands::new(to, 1., false, Whose::Windows);
+            let key = |scan, flags| KBDLLHOOKSTRUCT { scanCode: scan, flags, ..Default::default() };
+            let plain = KBDLLHOOKSTRUCT::default().flags;
+            assert!(!hands.key(&key(0x1d, LLKHF_UP)));
+            assert!(hands.key(&key(0x1d, plain)));
+            assert!(hands.key(&key(0x38, plain)));
+            assert!(!hands.leaving);
+            assert!(hands.key(&key(dot, plain)));
+            assert!(hands.leaving);
+            assert!(hands.key(&key(dot, LLKHF_UP)));
+            assert!(hands.key(&key(0xff, plain)));
+            assert!(hands.key(&key(0x38, LLKHF_UP)));
+            assert!(hands.key(&key(0x1d, LLKHF_UP)));
+            assert!(!from.try_iter().any(|out| matches!(out, Out::End)));
+            assert!(hands.key(&key(0xff, LLKHF_UP)));
+            assert!(matches!(from.try_recv(), Ok(Out::End)));
+        }
     }
 }

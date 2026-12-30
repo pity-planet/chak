@@ -4,7 +4,7 @@
    * photo. The window gets no mouse: the page says which parts can be touched, and the host tells what the pointer does
    * there.
    */
-  import { onMount, untrack } from "svelte";
+  import { onMount } from "svelte";
   import { call, hearHand, hearSound, subscribe, type AmbientState, type Hand, type Settings } from "./lib/api";
   import { follow } from "./look/paint";
   import { place } from "./look/place.svelte";
@@ -36,10 +36,8 @@
   });
 
   const playing = $derived(s?.track?.state === "playing");
-  /** Covers seen since the scene opened, latest first; they lie on the pile. Nothing is stored. */
-  let covers = $state.raw<string[]>([]);
-  $effect(() => { const c = s?.cover; if (c && untrack(() => covers[0]) !== c) covers = [c, ...untrack(() => covers).filter((x) => x !== c)].slice(0, 5); });
-  const at = place(() => s?.track, () => visible);
+
+  const at = place(() => s?.track, () => visible && !!s?.prefs.sound && !reduced);
 
   // ---- the figure of the song under the pointer
   /** Where the pointer is on it, from 0 to 1, and where the song is being pulled to, in seconds. */
@@ -124,7 +122,7 @@
   $effect(() => { if (!all) return; const o = new ResizeObserver(tell); o.observe(all); return () => o.disconnect(); });
 </script>
 
-{#if s}<div class="all" bind:this={all}><Tune {s} covers={covers.slice(1)} moving={visible && !reduced && playing} position={pulled ?? at.now} {exact} {aim} {held} {pulse} hands={s.pressable ? hands : null} /></div>{/if}
+{#if s}<div class="all" bind:this={all}><Tune {s} moving={visible && !reduced && playing && s.prefs.sound} position={pulled ?? at.now} {exact} {aim} {held} {pulse} hands={s.pressable ? hands : null} /></div>{/if}
 
 <style>
   :global(:root[data-page="ambient"]), :global([data-page="ambient"] body) { background: #000; }

@@ -207,7 +207,7 @@ impl Shares {
                 && !me.told_large.swap(true, Ordering::SeqCst)
             {
                 // Said once: who copies large files here all day does not want to hear it every time.
-                let why = "500MB가 넘는 파일은 저절로 넘기지 않습니다. 설정의 ‘기기 함께 쓰기’에서 보내세요";
+                let why = "500MB가 넘는 파일은 저절로 넘기지 않습니다. 설정의 ‘기기 함께 쓰기’에서 보내세요.";
                 crate::alarm::trouble(&me.handle, "복사한 파일이 너무 큽니다", why);
             }
         });
@@ -299,7 +299,7 @@ impl Shares {
                                 &me.handle,
                                 crate::alarm::Note {
                                     about: crate::alarm::About::Phone,
-                                    title: "건너가지 못했습니다".into(),
+                                    title: "건너가지 못했습니다.".into(),
                                     text: e.message,
                                     buttons: Vec::new(),
                                     hold: Some(4.),
@@ -737,8 +737,8 @@ mod far {
         }
         let note = Note {
             about: About::Phone,
-            title: format!("“{}”에서 조작하고 있습니다", p.name),
-            text: "마우스와 키보드를 함께 쓰는 중".into(),
+            title: format!("“{}”에서 조작하고 있습니다.", p.name),
+            text: "Ctrl+Alt+마침표(숫자판 점 포함)를 누르면 이 PC로 돌아옵니다.".into(),
             buttons: vec![("끝내기", "share.let_go", json!({}))],
             hold: Some(6.0),
             page: "today",

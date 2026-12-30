@@ -26,7 +26,7 @@
   /** What the menu shows. The settings are a window of their own. */
   const MENU = [...PAGES.map(([id, name]) => ({ id, name, pic: id, hue: pageHue(id) })), { id: "settings", name: "설정", pic: "settings", hue: "steel" }] as const;
   /** Pages with a shape of their own, shown without the tab bar. */
-  const SPECIAL = ["now", "palette", "ring", "shot", "dial", "slider", "drop", "challenge", "confirm", "tile-memo", "tile-calc", "tile-clock", "tile-files", "tile-shots", "tile-projects", "tile-runs", "tile-media"] as const;
+  const SPECIAL = ["now", "palette", "ring", "shot", "dial", "slider", "drop", "challenge", "confirm", "tile-memo", "tile-calc", "tile-clock", "tile-calendar", "tile-weather", "tile-files", "tile-shots", "tile-projects", "tile-runs", "tile-media"] as const;
   type Page = (typeof PAGES)[number][0] | (typeof SPECIAL)[number];
   const isSpecial = (v: unknown): v is (typeof SPECIAL)[number] => SPECIAL.some((id) => id === v);
   const isPage = (v: unknown): v is Page => isSpecial(v) || PAGES.some(([id]) => id === v);
@@ -316,8 +316,8 @@
   {#if shown}{#key page}<Lazy load={() => import("./Tile.svelte")} props={{ tile: page.slice(5) as import("./shelf/tiles").ListTile, act }} />{/key}{/if}
 {:else if page === "tile-media"}
   {#if shown}<Lazy load={() => import("./Tile.svelte")} props={{ tile: "media", act }} />{/if}
-{:else if page === "tile-memo" || page === "tile-calc" || page === "tile-clock"}
-  {#key page}<Lazy load={() => import("./Tile.svelte")} props={{ tile: page === "tile-memo" ? "memo" : page === "tile-calc" ? "calc" : "clock", act }} />{/key}
+{:else if page === "tile-memo" || page === "tile-calc" || page === "tile-clock" || page === "tile-calendar" || page === "tile-weather"}
+  {#key page}<Lazy load={() => import("./Tile.svelte")} props={{ tile: page === "tile-calendar" ? "calendar" : page === "tile-weather" ? "weather" : page === "tile-memo" ? "memo" : page === "tile-calc" ? "calc" : "clock", act }} />{/key}
 {:else}
 <Ground hue={pageHue(page)} x={0.22} y={0.03} root={sheet ? [prefs.edge] : []} />
 <!-- The pointer handler only moves the panel; every function inside has its own control. -->

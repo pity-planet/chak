@@ -177,7 +177,7 @@ pub(crate) fn still_refused(l: Limits, used_at: Option<i64>) -> Limits {
     Limits { five: l.five.filter(holds), week: l.week.filter(holds) }
 }
 
-/// "2시간 10분 뒤 초기화".
+/// "2시간 10분 뒤에 초기화됩니다.".
 pub fn until(seconds: i64) -> String {
     let m = (seconds + 59).div_euclid(60).max(1);
     let text = match (m / 60, m % 60) {
@@ -185,9 +185,9 @@ pub fn until(seconds: i64) -> String {
         (h, 0) => format!("{h}시간"),
         (h, m) => format!("{h}시간 {m}분"),
     };
-    format!("{text} 뒤 초기화")
+    format!("{text} 뒤에 초기화됩니다.")
 }
-/// "금요일 오후 3시 초기화" of a time, by the clock of this computer.
+/// "금요일 오후 3시에 초기화됩니다." of a time, by the clock of this computer.
 pub fn on_day(at: i64, offset_minutes: i32) -> String {
     // The servers round to a second before or after the full minute.
     let local = (at + 30).div_euclid(60) + i64::from(offset_minutes);
@@ -198,7 +198,7 @@ pub fn on_day(at: i64, offset_minutes: i32) -> String {
     let half = if h < 12 { "오전" } else { "오후" };
     let h = if h % 12 == 0 { 12 } else { h % 12 };
     let clock = if m == 0 { format!("{h}시") } else { format!("{h}:{m:02}") };
-    format!("{name}요일 {half} {clock} 초기화")
+    format!("{name}요일 {half} {clock}에 초기화됩니다.")
 }
 /// "25분 전 기준".
 pub fn since(seconds: i64) -> String {
@@ -300,13 +300,13 @@ mod tests {
     }
     #[test]
     fn times_people_can_read() {
-        assert_eq!(until(7800), "2시간 10분 뒤 초기화");
-        assert_eq!([until(7200), until(30), until(0)], ["2시간 뒤 초기화", "1분 뒤 초기화", "1분 뒤 초기화"]);
+        assert_eq!(until(7800), "2시간 10분 뒤에 초기화됩니다.");
+        assert_eq!([until(7200), until(30), until(0)], ["2시간 뒤에 초기화됩니다.", "1분 뒤에 초기화됩니다.", "1분 뒤에 초기화됩니다."]);
         // The 25th of December 2026, a Friday, ten in the morning in Seoul.
-        assert_eq!(on_day(NOW, 540), "금요일 오전 10시 초기화");
-        assert_eq!(on_day(NOW - 1, 540), "금요일 오전 10시 초기화");
-        assert_eq!(on_day(NOW + 5 * 3600 + 1200, 540), "금요일 오후 3:20 초기화");
-        assert_eq!(on_day(NOW + 14 * 3600, 540), "토요일 오전 12시 초기화");
+        assert_eq!(on_day(NOW, 540), "금요일 오전 10시에 초기화됩니다.");
+        assert_eq!(on_day(NOW - 1, 540), "금요일 오전 10시에 초기화됩니다.");
+        assert_eq!(on_day(NOW + 5 * 3600 + 1200, 540), "금요일 오후 3:20에 초기화됩니다.");
+        assert_eq!(on_day(NOW + 14 * 3600, 540), "토요일 오전 12시에 초기화됩니다.");
         assert_eq!([since(1500), since(7300), since(200_000)], ["25분 전 기준", "2시간 전 기준", "2일 전 기준"]);
     }
 }

@@ -2,7 +2,7 @@
   /** The day in cards that are used where they stand: a timer starts with one press, a task is ticked off, music plays. A
       press on the head of a card opens it whole. */
   import { onMount } from "svelte";
-  import { call, subscribe, type AmbientState, type HabitItem, type TimerPlan, type TimerView } from "../lib/api";
+  import { call, subscribe, type Iphone, type NearState, type AmbientState, type HabitItem, type TimerPlan, type TimerView } from "../lib/api";
   import { clock, glance, NAMES, nextEvent, run, say, type CardId, type Facts } from "../look/cards";
   import Dots from "../look/Dots.svelte";
   import type { Name } from "../look/light";
@@ -27,7 +27,7 @@
   const secs = $derived(f.now.getTime() / 1000);
   /** What has nothing to show is a small sign and no empty card. */
   const FULL: Partial<Record<CardId, () => boolean>> = {
-    timer: () => true, schedule: () => true, checks: () => true, notes: () => true,
+    timer: () => true, schedule: () => true, checks: () => true, notes: () => true, iphone: () => true,
     habits: () => due.length > 0, days: () => days.length > 0, alarm: () => !!f.alarm?.next,
   };
   const due = $derived(f.habits.filter((h) => h.week[(f.now.getDay() + 6) % 7] !== null));
@@ -54,7 +54,29 @@
   const habit = (h: HabitItem) => act(async () => { const t = dayOf(f.now); await call("items.put", { kind: "habit", id: h.id, body: { title: h.title, weekdays: h.weekdays, done: h.done.includes(t) ? h.done.filter((d) => d !== t) : [...h.done, t] } }); });
   const plans = $derived(list.filter((e) => e.kind === "event").slice(0, 4));
 
-  // ---- music: null where that function is off
+  // ---- iPhone
+  let phone = $state.raw<Iphone | null>(null);
+  let near = $state.raw<NearState | null>(null);
+  $effect(() => {
+    if (!live || !cards.includes("iphone")) return;
+    const read = () => {
+      void call("iphone.get", {}).then(v => phone = v, () => {});
+      void call("near.get", {}).then(v => near = v, () => {});
+    };
+    read();
+    const stop = subscribe(({ type, payload }) => {
+      if (type === "iphone.changed") phone = payload as Iphone;
+      if (type === "near.changed") near = payload as NearState;
+    }, read);
+    return () => void stop.then(off => off());
+  });
+  const connect = () => act(async () => {
+    if (phone?.seen) await call("iphone.disconnect", {});
+    else if (near?.paired) await call("iphone.open", {});
+    else await call("surface.show", { page: "iphone" });
+  });
+
+  // ---- music
   let m = $state.raw<AmbientState | null>(null);
   let busy = $state(false), said = $state("");
   const song = $derived(m?.track?.title ? m.track : null);
@@ -75,7 +97,7 @@
     try { m = { ...(await call("media.control", { action })), players: m?.players ?? [] }; } catch (x) { said = reason(x); }
     busy = false;
   }
-  const HUES: Partial<Record<CardId, Name>> = { timer: "ember", schedule: "rose", checks: "teal", notes: "sun", habits: "dusk", days: "lilac", alarm: "coral" };
+  const HUES: Partial<Record<CardId, Name>> = { timer: "ember", schedule: "rose", checks: "teal", notes: "sun", iphone: "sky", habits: "dusk", days: "lilac", alarm: "coral" };
   const hue = (id: CardId): Name => (id === "timer" && goes && rests ? "lime" : (HUES[id] ?? "ink"));
   /** Where the light of each stands: where there is something to see or to press. */
   const seat = (id: CardId) => () => ({ hue: hue(id), x: id === "days" ? 0.7 : 0.78, y: id === "timer" ? 0.9 : id === "notes" ? 0.9 : 0.16, rx: 1.15, ry: 1.1, rest: 0.44 });
@@ -123,6 +145,11 @@
         {@render head(id, tasks.length ? String(tasks.length) : "")}
         <ul>{#each tasks.slice(0, ticked ? MOST - 1 : MOST) as e (e.key)}<li><label><input type="checkbox" checked={false} onchange={() => tick(e)} /><span>{e.title}</span></label></li>{:else}{#if !ticked}<li class="none">할 일이 없습니다</li>{/if}{/each}
           {#if ticked}<li class="done"><span>{ticked.title}</span><button type="button" onclick={() => { const t = ticked; ticked = null; if (t) void act(() => set(t, false)); }}>취소</button></li>{/if}</ul>
+      {:else if id === "iphone"}
+        <button class="handset" id="w-iphone" type="button" disabled={!near || !phone} onclick={connect}>
+          <span class="head"><b>아이폰</b><span>{near?.paired && (!near.phones?.length || near.phones.length === 1 || near.phones[0]?.[1] === phone?.name) && phone?.battery != null ? phone.battery + "%" : ""}</span><Pix name="phone" size={14} /></span>
+          <span class="note">{phone?.seen ? "연결 끊기" : near?.paired ? near.phones?.[0]?.[1] || phone?.name || "아이폰 열기" : "연결"}</span>
+        </button>
       {:else if id === "notes"}
         {@render head(id)}
         <button class="note" type="button" tabindex="-1" aria-hidden="true" onclick={() => onopen("notes")}><span>{f.notes[0]?.text.trim() || "여기를 눌러 적으세요"}</span></button>
@@ -161,6 +188,9 @@
   .hero p { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 14px; margin: 0; font-size: 13.5px; } .hero p button { min-width: 0; padding: 2px 0; font-size: 13.5px; } .hero p b { font-weight: 650; }
   .card { display: flex; flex-direction: column; min-height: 156px; padding: 4px 14px 12px; } .wide .card { min-height: 172px; }
   .card > * { position: relative; }
+  .handset { display: flex; flex-direction: column; flex: 1; text-align: left; padding: 0; }
+  .handset .head { align-self: stretch; }
+  .handset .note { overflow-wrap: anywhere; }
   .head { display: flex; align-items: center; gap: 7px; min-height: 38px; margin: 0 -14px; padding: 0 14px; text-align: left; } .head b { font-size: 14px; font-weight: 700; } .head span { flex: 1; font-size: 12.5px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; } .head :global(svg) { flex: none; opacity: 0.55; transition: translate 140ms, opacity 140ms; } .head:hover :global(svg) { translate: 2px 0; opacity: 1; }
   .figure { display: grid; flex: 1; place-items: center; margin: 0; } .foot { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .timer .foot { text-align: center; }

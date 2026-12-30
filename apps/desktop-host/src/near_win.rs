@@ -153,7 +153,7 @@ fn begin(app: &AppHandle, target: Option<String>) -> AppResult<()> {
                     if cancelled.load(std::sync::atomic::Ordering::Acquire) {
                         return;
                     }
-                    say(&h, &format!("아이폰에 {pin} 입력"), "아이폰에 나온 칸에 이 숫자를 넣으세요", 90.0);
+                    say(&h, &format!("아이폰에 {pin}을 입력하세요."), "", 90.0);
                     now().pin = Some(pin);
                     changed(&h);
                 },
@@ -194,9 +194,9 @@ fn begin(app: &AppHandle, target: Option<String>) -> AppResult<()> {
                     return;
                 }
                 let (title, text) = match s {
-                    Step::Trust => ("아이폰에서 ‘신뢰’를 누르세요", "케이블은 그대로 두세요"),
-                    Step::Unlock => ("아이폰의 잠금을 푸세요", "케이블은 그대로 두세요"),
-                    Step::Keys => ("거의 다 됐습니다", "케이블을 아직 빼지 마세요"),
+                    Step::Trust => ("아이폰에서 ‘신뢰’를 누르세요.", "케이블은 그대로 두세요."),
+                    Step::Unlock => ("아이폰의 잠금을 푸세요.", "케이블은 그대로 두세요."),
+                    Step::Keys => ("거의 다 됐습니다.", "케이블을 아직 빼지 마세요."),
                 };
                 say(&h, title, text, 40.0);
             },
@@ -240,8 +240,8 @@ fn begin(app: &AppHandle, target: Option<String>) -> AppResult<()> {
             }
             if !announced.load(std::sync::atomic::Ordering::Relaxed) {
                 match &done {
-                    Ok(_) => say(&app, "아이폰을 페어링했습니다", "설정 › 아이폰에서 열 수 있습니다.", 6.0),
-                    Err(e) => say(&app, "아이폰을 페어링하지 못했습니다", &e.message, 8.0),
+                    Ok(_) => say(&app, "아이폰을 페어링했습니다.", "설정 › 아이폰에서 열 수 있습니다.", 6.0),
+                    Err(e) => say(&app, "아이폰을 페어링하지 못했습니다.", &e.message, 8.0),
                 }
             }
             changed(&app);
@@ -251,9 +251,9 @@ fn begin(app: &AppHandle, target: Option<String>) -> AppResult<()> {
             Ok(p) => {
                 eprintln!("near: paired with {}", p.model);
                 crate::iphone::refresh(&app);
-                say(&app, "아이폰을 페어링했습니다", "설정 › 아이폰에서 열기를 누르세요.", 8.0);
+                say(&app, "아이폰을 페어링했습니다.", "설정 › 아이폰에서 열기를 누르세요.", 8.0);
             }
-            Err(e) => say(&app, "아이폰을 페어링하지 못했습니다", &e.message, 8.0),
+            Err(e) => say(&app, "아이폰을 페어링하지 못했습니다.", &e.message, 8.0),
         }
         changed(&app);
     });
@@ -341,7 +341,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
                     .spawn(mirror::install_video)
                     .ok()
                     .and_then(|w| w.join().ok())
-                    .unwrap_or(Err("재생 부품 검사 실패"))
+                    .unwrap_or(Err("재생 부품을 확인하지 못했습니다."))
                     .map_err(AppError::internal)?;
                 return Ok(Value::Null);
             }
