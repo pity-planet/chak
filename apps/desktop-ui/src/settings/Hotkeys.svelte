@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import { call, subscribe, type Hotkey, type SpecialKeys } from "../lib/api";
   import { keyCaps, toAccelerator } from "../lib/keys";
+  import Remap from "./Remap.svelte";
   import Switch from "../lib/Switch.svelte";
   import Pix from "../look/Pix.svelte";
   import type { Act } from "./index";
@@ -16,7 +17,7 @@
   onMount(() => {
     const load = () => void call("hotkeys.list", {}).then((l) => (all = l), () => {});
     load();
-    if (!mac && !only) void call("keys.special", {}).then((k) => (special = k), () => {});
+    if (!mac && !only) void call("keys.special", {}).then((k) => { if (typeof k === "object") special = k; }, () => {});
     const stop = subscribe(({ type }) => { if (type === "hotkeys.changed" || type === "modules.changed") load(); }, load);
     return () => void stop.then((f) => f());
   });
@@ -33,15 +34,14 @@
   }
   /** What a key of the upper row can do. The keyboard decides which it is; every one can be chosen anew. */
   const DOES = [["none", "그대로"], ["mute", "음소거"], ["softer", "소리 작게"], ["louder", "소리 크게"], ["mic", "마이크"], ["darker", "어둡게"], ["lighter", "밝게"], ["screens", "화면 전환"], ["play", "재생"]] as const;
-  const put = (row: SpecialKeys["row"]) => act(async () => { special = await call("keys.set_special", { row }); });
+  const put = (row: SpecialKeys["row"]) => act(async () => { const k = await call("keys.set_special", { row }); if (typeof k === "object") special = k; });
 </script>
 
 <svelte:window onkeydowncapture={key} />
 
 {#if special}
   <div class="group">
-    <div class="row"><span class="grow">Caps Lock을 한영 키로 사용<span class="why" id="why-caps">대문자 고정은 Shift+Caps Lock으로 켜고 끕니다.</span></span><Switch checked={special.hangul} label="Caps Lock을 한영 키로 사용" describedby="why-caps" onchange={(on) => act(async () => { special = await call("keys.set_special", { hangul: on }); })} /></div>
-    <div class="row"><span class="grow">코파일럿 키를 Alt로 사용<span class="why" id="why-copilot">누르고 있는 동안 왼쪽 Alt 키가 됩니다. 이 앱의 Alt 단축키에도 쓸 수 있습니다.</span></span><Switch checked={special.alt} label="코파일럿 키를 Alt로 사용" describedby="why-copilot" onchange={(on) => act(async () => { special = await call("keys.set_special", { alt: on }); })} /></div>
+    <Remap bind:special {act} />
     <div class="row"><span class="grow">기능 키(F1~F12)를 Chak이 바로 받기<span class="why" id="why-row">{special.lock === null ? "밝기 키가 느린 노트북에서 켜세요. Fn+Esc 등으로 Fn 잠금도 켜야 합니다. 방법은 제조사마다 다릅니다." : "밝기 키가 바로 반응합니다. Fn 잠금은 Chak이 켜고, 끄면 되돌립니다."} 원래 F키는 Windows 키와 함께 누르세요.</span></span><Switch checked={special.row.on} label="기능 키를 Chak이 바로 받기" describedby="why-row" onchange={(on) => put({ ...special!.row, on })} /></div>
     {#if special.row.on}<div class="row keys">{#each special.row.keys as does, i (i)}<label><small>F{i + 1}</small><select class="btn" aria-label={`F${i + 1}`} value={does} onchange={(e) => put({ on: true, keys: special!.row.keys.map((k, n) => (n === i ? e.currentTarget.value : k)) })}>{#each DOES as [id, name] (id)}<option value={id}>{name}</option>{/each}</select></label>{/each}</div>{/if}
   </div>

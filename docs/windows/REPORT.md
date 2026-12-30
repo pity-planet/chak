@@ -882,3 +882,36 @@ Windows 설치 파일은 `./scripts/release-win.ps1 -Parts DIR -Target BUILD_DIR
 - 49 코드 고침. 검색에서 연결한 Windows PC 한 대는 즉시 시작하고 여러 대는 최근 사용순으로 고른다. 종료와 연결 안내, 권한 목록을 고쳤다. 오프라인 check, Rust 286개, UI 274개, 타입 339파일 오류와 경고 0개. 실제 검색 창과 키보드 이동 미확인.
 
 2026-12-31 후속 검증에서 Windows 22개, 호스트 18개, 배치 7개, iPad 케이블 구분 1개가 통과했습니다. 전면 창에 입력하거나 포인터를 움직이는 시험 2개는 건너뛰었습니다. 이전 판의 시험 수와 합산하지 않았습니다. 전체 검증은 외부 스크립트에서 진행합니다.
+
+## 18. 단축키 › 키 바꾸기
+
+- 기존 Copilot·Caps Lock 훅에서 스캔 코드와 확장 표시로 키를 구별한다. 한/영과 한자 전용 키, Windows+Shift+F23으로 오는 Copilot도 처리한다. 기능 키 줄보다 먼저 바꾸고 합성 입력은 다시 바꾸지 않는다. 기기 조작 시작 알림을 받으면 기존 훅의 순서를 조정한다.
+- 처음에는 꺼져 있다. 예전 두 스위치 값을 읽고, 추가한 키는 호스트에서 10초간 시험한다. ‘유지’로 확정한 키 번호 쌍만 저장한다. 중복 거절, 되돌리기, 삭제, 모두 끄기와 관리자 권한 안내를 넣었다. 일시 정지·잠금·종료·목록 변경 때 바꿔서 누른 키를 뗀다.
+- 오프라인 자동 검사 통과. Windows 키 바꾸기 6개, 기능 키 줄과 기기 입력 계산 6개. Windows 플랫폼과 데스크톱 호스트 clippy 전체 대상 경고 0. 데스크톱 UI 시험 37파일 271개, check 336파일 오류·경고 0, build 통과.
+- 실기 확인 전. 전용 한/영·한자와 오른쪽 Alt·Ctrl, Copilot, Caps Lock, Menu, Insert를 두 배열에서 비교한다. 키를 누른 채 잠금·정지·목록 변경·종료, 기존 설정 복원, 10초 경과와 마우스 해제, 다른 기기로 보낼 때 한 번만 바뀌는지 확인한다.
+
+## 2026-12-30 · wip-k · 60–62
+
+### 60. Gemini 카드
+
+- Google은 무료와 Pro·Ultra 개인 계정의 CLI 사용을 Antigravity로 옮겼다. 전환 공지에서 기업 고객을 위한 Gemini CLI 유지 방침도 밝혔다. [공식 저장소의 전환 공지](https://github.com/google-gemini/gemini-cli/discussions/27274)
+- Windows는 [공식 시작 안내](https://antigravity.google/docs/getting-started/)에서 CLI 탭의 PowerShell 설치 스크립트 주소(https://antigravity.google/cli/install.ps1)를 안내한다. 이 PC에서 %LOCALAPPDATA%/agy/bin/agy.exe의 존재를 확인했다. PATH의 agy.exe도 찾는다. 로그인은 agy login, 로그인 확인은 agy login --status다. [명령 목록](https://antigravity.google/docs/cli/reference/)
+- [한도 조회](https://antigravity.google/docs/cli/commands/usage/)에서 agy usage는 모델에 질문하지 않는다. ‘한도 확인’을 누를 때만 실행한다. Gemini Models의 주간·5시간 행에서 잔여율을 100%에서 뺀다. 제공받은 탭 구분 예시 77%는 23% 사용이다. 확인한 구간만 5분간 보인다. API 키 방식은 이 조회를 지원하지 않는다. 실패하면 원인과 다시 확인할 단추를 표시한다.
+- [공식 기록 경로와 형식](https://antigravity.google/docs/hooks/)에 따라 CLI의 `~/.gemini/antigravity-cli/brain/<대화>/.system_generated/logs/transcript.jsonl` 경로가 이 PC에 있는지 확인했다. JSONL의 Gemini 응답에서 입력·캐시 읽기·출력 수를 단계별로 한 번씩 센다. 이 필드 조합은 형식 변경 시 다시 확인한다. [이전 CLI 기록](https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/session-management.md)은 `~/.gemini/tmp/<프로젝트>/chats/session-*`의 JSON과 JSONL에서 읽는다. 두 출처를 따로 표시한다. 대화 내용과 인증 정보는 저장하지 않는다.
+- 실제 계정으로 조회하거나 설치하지 않았다. 새 CLI로 로그인한 계정, API 키 계정, 두 종류의 기록이 함께 있는 PC에서 확인한다.
+
+### 61. 타이머와 알람
+
+- 알림을 순서대로 보여 주고 확인과 5분 더에 각 알림 번호를 붙였다. Enter·Space·음량 키와 Dock·오늘 타이머로 확인한다. 잠금 해제·절전 복귀 때 다시 표시한다. 알림은 확인할 때까지 유지한다.
+- Windows 공유 오디오의 통신 스트림으로 2초 간격의 소리를 10초 동안 키운다. 600초부터는 60초마다 짧게 한 번 울린다. 다른 소리의 감쇠는 Windows 통신 설정을 따른다. 방해 금지와 전체 화면 여부로 소리를 거르지 않는다.
+
+### 62. 뽀모도로와 게임
+
+- 설정, 오늘, Dock, 검색, 기본 지정이 없는 단축키에 뽀모도로를 연결했다. 기본 집중 25분, 휴식 5분, 네 번마다 긴 휴식 15분이다. 길이와 반복 알림을 저장한다. 쉬기가 끝나면 다음 시작을 기다린다.
+- 예전 타이머의 집중·휴식과 일시 정지 기록을 옮긴다. 게임 자료와 DB 표를 보존하고 모듈 9번을 비웠다. 결정은 ADR-032에 기록했다.
+
+### 검사와 실기 범위
+
+- Windows, 기존 판과 의존성. 오프라인 cargo clippy --workspace --all-targets -- -D warnings 통과. ol-core·ol-timer·ol-spend 50개와 호스트 관련 시험 52개 통과. UI test 35파일 260개, check 오류·경고 0, build와 build:remote 통과.
+- selftest 빌드에서 새 임시 저장소와 --demo --today-test <결과> <폴더> cycles로 8개 통과. 실제 호스트에서 집중 시작, 타이머 만료와 확인·초기화, 동시 실행, 멈춤, 건너뛰기, 5분 미루기를 검사했다. 모의 실행에서 소리와 알림 창은 껐다.
+- 실기 확인 전. 잠금·절전 복귀, 전체 화면·방해 금지, 음량 키와 실제 음량 변화, 다른 앱의 재생과 감쇠, 10분 뒤 소리, 여러 알림의 화면 전환과 단추 위치를 확인한다. 실행 중인 사용자 앱 및 PC 설정은 그대로 두었다.

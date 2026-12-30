@@ -199,3 +199,5 @@ Windows 전용 설정에 PhoneSetup.svelte와 near.check, near.setup 계약을 �
 - 20 코드 고침. 권한 철회·상대 종료·무응답·통신 단절 루프백 시험과 잠금·일시 정지·공유 중단 판정 시험 추가. check, Windows·공유·호스트 286개 통과. 실기 복귀와 강제 종료는 미검증이라 시험 중·기본 꺼짐. 파일을 끌고 넘어가 놓기는 오작동 위험으로 보류.
 
 - 49 코드 고침. 검색에서 연결한 Windows PC 한 대는 즉시 시작하고 여러 대는 최근 사용순으로 고른다. 종료와 연결 안내, 권한 목록을 고쳤다. 오프라인 check, Rust 286개, UI 274개, 타입 339파일 오류와 경고 0개. 실제 검색 창과 키보드 이동 미확인.
+
+- wip-k 병합 · apps/desktop-ui/src/Spend.svelte에서 Windows의 Claude 누락 한도 안내와 Gemini·Antigravity CLI별 사용량 표시를 함께 유지했다.

@@ -30,13 +30,18 @@
   async function make(m: Exclude<Meant, { kind: "sum" | "unfinished" }>): Promise<() => Promise<unknown>> {
     const item = async (kind: "alarm" | "check" | "habit" | "day" | "note", body: Record<string, unknown>) => { const id = await call("items.put", { kind, id: null, body }); return () => call("items.delete", { id }); };
     switch (m.kind) {
+      case "pomodoro": {
+        const before = await call("pomodoro.control", {action:"view"});
+        await call("pomodoro.control", {action:"start"});
+        return () => before.until ? Promise.resolve() : call("pomodoro.control", {action:before.paused ? "toggle" : "reset"});
+      }
       case "timer": {
         const was = timer;
         take(await call("timer.start", { plan: m.plan }));
         return async () => {
           // One that was running goes on with what it had left.
           const left = was?.remaining, kind = was?.plan?.kind;
-          take(runsOn(was) && left && (kind === "countdown" || kind === "break") ? await call("timer.start", { plan: { kind, seconds: Math.max(1, left) } }) : await call("timer.reset", {}));
+          take(runsOn(was) && left && kind === "countdown" ? await call("timer.start", { plan: { kind, seconds: Math.max(1, left) } }) : await call("timer.reset", {}));
         };
       }
       case "event": { const { id } = await call("agenda.add", { title: m.title, day: m.day, start: m.start, end: m.end }); return () => call("agenda.remove", { id }); }

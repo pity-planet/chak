@@ -1,6 +1,6 @@
 //! Things that go on by themselves: the timer and what coding agents are doing.
 
-use crate::alarm::{self, About};
+use crate::alarm;
 use crate::app::App;
 use crate::commands::{read, write, NoArgs, ANYWHERE, UI_AND_REMOTE};
 use crate::slide;
@@ -21,12 +21,6 @@ use tauri::{AppHandle, Manager};
 const NOTIFY: &str = "agent_notify";
 /// Whether folder name and kind of tool may be shown. Off unless the user turned it on.
 const DETAIL: &str = "agent_detail";
-/// Games at any time, not only while the timer says to rest.
-const ANYTIME: &str = "games_anytime";
-fn break_only(app: &AppHandle) -> AppResult<bool> {
-    Ok(app.state::<Arc<App>>().store().setting(ANYTIME)?.as_deref() != Some("on"))
-}
-
 pub struct Progress {
     pub timer: Timer,
     board: Mutex<Board>,
@@ -37,12 +31,9 @@ pub struct Progress {
 impl Progress {
     pub fn new(app: &AppHandle) -> Self {
         let handle = app.clone();
-        let last = Mutex::new((Phase::Idle, false, 1));
+        let last = Mutex::new(Phase::Idle);
         let timer = Timer::new(Arc::new(SystemClock), move |v| {
-            let before = std::mem::replace(
-                &mut *last.lock().unwrap_or_else(PoisonError::into_inner),
-                (v.phase, v.resting, v.round),
-            );
+            let before = std::mem::replace(&mut *last.lock().unwrap_or_else(PoisonError::into_inner), v.phase);
             timer_changed(&handle, v, before);
         });
         Self { timer, board: Mutex::default(), listening: AtomicU64::new(0) }
@@ -58,27 +49,17 @@ fn now() -> f64 {
 
 // ---- timer ----------------------------------------------------------------------------------------------------------
 
-fn timer_changed(app: &AppHandle, v: &View, before: (Phase, bool, u32)) {
+fn timer_changed(app: &AppHandle, v: &View, before: Phase) {
     let state = app.state::<Arc<App>>();
     state.bus.publish("timer.changed", None, json!(v));
     keep(&state, v);
-    let next_part = before.0 == Phase::Running && v.phase == Phase::Running && before.1 != v.resting;
-    if v.phase == Phase::Complete || next_part {
-        alarm::chime(&state);
-        // Told without taking the keyboard from whatever the user is doing. Not from this thread: it holds the timer.
-        let (app, v) = (app.clone(), v.clone());
-        std::thread::spawn(move || {
-            let played = slide::is_visible(&app) && app.state::<slide::Slide>().page() == "games";
-            alarm::say(&app, ended(&v, played));
-        });
-    } else if v.phase != before.0 {
-        // Another plan began, or the end was answered somewhere else.
+    if v.phase == Phase::Complete && before != Phase::Complete {
         let app = app.clone();
-        std::thread::spawn(move || {
-            if !alarm::is_ringing(&app) {
-                alarm::quiet(&app);
-            }
-        });
+        let label = match v.plan {
+            Some(Plan::Countdown { seconds }) => format!("{} 타이머가", length(seconds)),
+            _ => "쉬는 시간이".into(),
+        };
+        std::thread::spawn(move || alarm::countdown(&app, label, false));
     }
     if v.phase == Phase::Running {
         tick(app);
@@ -87,7 +68,7 @@ fn timer_changed(app: &AppHandle, v: &View, before: (Phase, bool, u32)) {
     }
 }
 
-const KEPT: &str = "timer_kept";
+pub(crate) const KEPT: &str = "timer_kept";
 /// A timer that ended longer ago than this while the app was away is not news any more.
 const STALE: f64 = 600.0;
 
@@ -118,9 +99,6 @@ fn caught_up(k: &Kept, now: i64) -> Option<f64> {
     let elapsed = k.elapsed + if k.running { (now - k.at).max(0) as f64 } else { 0.0 };
     let whole = match k.plan {
         Plan::Countdown { seconds } | Plan::Break { seconds } => seconds,
-        Plan::Pomodoro { work_seconds, rest_seconds, rounds } => {
-            f64::from(rounds) * (work_seconds + rest_seconds) - rest_seconds
-        }
         Plan::Stopwatch => 86_400.0,
     };
     (elapsed <= whole + STALE).then_some(elapsed)
@@ -130,7 +108,23 @@ fn caught_up(k: &Kept, now: i64) -> Option<f64> {
 pub fn take_up(app: &AppHandle) {
     let state = app.state::<Arc<App>>();
     let Some(kept) = state.store().setting(KEPT).ok().flatten() else { return };
-    let Ok(k) = serde_json::from_str::<Kept>(&kept) else { return };
+    let Ok(k) = serde_json::from_str::<Kept>(&kept) else {
+        #[derive(Deserialize)]
+        struct Legacy {
+            plan: Value,
+            elapsed: f64,
+            running: bool,
+            at: i64,
+        }
+        let Ok(old) = serde_json::from_str::<Legacy>(&kept) else { return };
+        if old.plan["kind"] != "pomodoro" {
+            return;
+        }
+        if let (Some(work), Some(rest)) = (old.plan["workSeconds"].as_f64(), old.plan["restSeconds"].as_f64()) {
+            crate::pomodoro::migrate(app, work, rest, old.elapsed, old.running, old.at);
+        }
+        return;
+    };
     let timer = &app.state::<Arc<Progress>>().timer;
     match caught_up(&k, crate::focus::unix()) {
         Some(elapsed) => drop(timer.take_up(k.plan, elapsed, k.running)),
@@ -144,44 +138,6 @@ fn length(seconds: f64) -> String {
         (0, s) => format!("{s}초"),
         (m, 0) => format!("{m}분"),
         (m, s) => format!("{m}분 {s}초"),
-    }
-}
-
-/// What is said when a part of the timer is over.
-fn ended(v: &View, played: bool) -> alarm::Note {
-    let close = ("확인", "", Value::Null);
-    let more = |plan: Value| vec![close.clone(), ("5분 더", "timer.start", json!({ "plan": plan }))];
-    let note = |about, title: &str, text: String, buttons| alarm::Note {
-        about,
-        title: title.into(),
-        text,
-        buttons,
-        hold: Some(15.0),
-        page: "progress",
-        #[cfg(windows)]
-        open: None,
-    };
-    let saved = if played { "하던 게임은 저장했습니다" } else { "다시 집중할 시간입니다" };
-    match v.plan {
-        Some(Plan::Pomodoro { rest_seconds, rounds, .. }) if v.phase == Phase::Running && v.resting => note(
-            About::Rest,
-            "쉬는 시간입니다",
-            format!("{} · {}/{rounds}번째", length(rest_seconds), v.round),
-            vec![close],
-        ),
-        Some(Plan::Pomodoro { work_seconds, .. }) if v.phase == Phase::Running => {
-            note(About::Timer, "쉬는 시간 끝", format!("{saved} · {} 집중", length(work_seconds)), vec![close])
-        }
-        Some(Plan::Break { .. }) => {
-            note(About::Rest, "쉬는 시간 끝", saved.into(), more(json!({ "kind": "break", "seconds": 300 })))
-        }
-        Some(Plan::Countdown { seconds }) => note(
-            About::Timer,
-            "타이머가 끝났습니다",
-            length(seconds),
-            more(json!({ "kind": "countdown", "seconds": 300 })),
-        ),
-        _ => note(About::Timer, "모두 끝났습니다", "수고했습니다".into(), vec![close]),
     }
 }
 
@@ -387,7 +343,7 @@ fn on_signal(app: &AppHandle, mut s: Signal) {
     let wanted = state.store().setting(NOTIFY).ok().flatten().is_none_or(|v| v == "on");
     let (sound, show) = alert(status, wanted, slide::is_visible(app));
     if sound {
-        let _ = state.platform.chime();
+        alarm::chime(&state);
     }
     if show {
         let _ = slide::notice(app);
@@ -510,28 +466,12 @@ pub fn forget(app: &AppHandle) -> AppResult<()> {
 }
 
 pub fn register(r: &mut Router, handle: &AppHandle) {
+    crate::pomodoro::register(r, handle);
     let timer = |name: &'static str| CommandSpec { sources: ANYWHERE, ..write(name) };
     let h = handle.clone();
     r.register(CommandSpec { sources: UI_AND_REMOTE, ..read("timer.view") }, move |_, args| {
         parse_args::<NoArgs>(args)?;
         Ok(json!(h.state::<Arc<Progress>>().timer.view()))
-    });
-    let games = |s: CommandSpec| CommandSpec { module: Some(ModuleId::Games), ..s };
-    let h = handle.clone();
-    r.register(games(read("games.rule")), move |_, args| {
-        parse_args::<NoArgs>(args)?;
-        Ok(json!({ "breakOnly": break_only(&h)? }))
-    });
-    let h = handle.clone();
-    r.register(games(write("games.set")), move |_, args| {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields, rename_all = "camelCase")]
-        struct Args {
-            break_only: bool,
-        }
-        let on = parse_args::<Args>(args)?.break_only;
-        h.state::<Arc<App>>().store().set_setting(ANYTIME, if on { "off" } else { "on" })?;
-        Ok(json!({ "breakOnly": on }))
     });
     let h = handle.clone();
     r.register(timer("timer.start"), move |_, args| {
@@ -540,7 +480,11 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         struct Args {
             plan: Plan,
         }
-        Ok(json!(h.state::<Arc<Progress>>().timer.start(parse_args::<Args>(args)?.plan)?))
+        let plan = parse_args::<Args>(args)?.plan;
+        if let Plan::Break { seconds } = plan {
+            return Ok(json!(h.state::<Arc<Progress>>().timer.start(Plan::Countdown { seconds })?));
+        }
+        Ok(json!(h.state::<Arc<Progress>>().timer.start(plan)?))
     });
     type Step = fn(&Timer) -> AppResult<View>;
     let steps: [(&'static str, Step); 3] =
@@ -616,7 +560,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
 mod tests {
     use super::*;
     fn view(phase: Phase, elapsed: f64, remaining: Option<f64>) -> View {
-        View { plan: None, phase, elapsed, remaining, resting: false, round: 1, revision: 0 }
+        View { plan: None, phase, elapsed, remaining, resting: false, revision: 0 }
     }
     #[test]
     fn a_timer_goes_on_where_the_app_ended() {
@@ -628,8 +572,6 @@ mod tests {
         assert_eq!(caught_up(&kept(ten, true), 1700), Some(760.0));
         assert_eq!(caught_up(&kept(ten, true), 9000), None);
         assert_eq!(caught_up(&kept(ten, true), 500), Some(60.0));
-        let rounds = Plan::Pomodoro { work_seconds: 1500.0, rest_seconds: 300.0, rounds: 4 };
-        assert!(caught_up(&kept(rounds, true), 7000).is_some() && caught_up(&kept(rounds, true), 20_000).is_none());
     }
     #[test]
     fn a_status_line_of_a_copy_that_is_gone_counts_as_none() {

@@ -25,6 +25,7 @@
   import { today, tomorrow } from "./today/items";
 
   let p = $state<BarPrefs | null>(null);
+  import Pomodoro from "./Pomodoro.svelte";
   let now = $state(new Date());
   let load = $state<Load | null>(null);
   let past = $state<Past>(EMPTY);
@@ -183,11 +184,11 @@
     now = new Date();
     quiet(call("tray.count", {}), n => count = n);
     quiet(call("over.list",{}),v=>beside=v.items);
+    quiet(call("alarm.state", {}), (v) => (alarm = v));
     quiet(mine(), (on) => {
-      if (!on) { day = null; weather = null; alarm = null; return; }
+      if (!on) { day = null; weather = null; return; }
       quiet(call("focus.today", { today: today(), tomorrow: tomorrow() }), (v) => (day = v));
       quiet(call("weather.get", {}), (v) => (weather = v));
-      quiet(call("alarm.state", {}), (v) => (alarm = v));
     });
     quiet(call("media.status", {}), keep);
     quiet(call("timer.view", {}), takeTimer);
@@ -266,7 +267,8 @@
   const clockNote = $derived(alarm?.ringing ? `알람 ${alarm.ringing.label}` : [leftover(timer, ran), alarm?.next ? `알람 ${until(alarm.next.at, now.getTime() / 1000)}` : ""].filter(Boolean).join(", "));
   const level = $derived({ hue: hueOf(timer), phase: timer?.phase ?? ("idle" as const), live: visible });
   const lit = $derived(timer?.phase === "running" || timer?.phase === "paused");
-  const toggleTimer = () => quiet(goes ? call("timer.pause", {}) : timer?.phase === "paused" ? call("timer.resume", {}) : call("timer.start", { plan: { kind: "countdown", seconds: 50 * 60 } }), takeTimer);
+  const answer = () => { if (alarm?.ringing) quiet(call("alarm.stop",{token:alarm.ringing.token}), v => alarm=v); };
+  const toggleTimer = () => alarm?.ringing ? answer() : quiet(goes ? call("timer.pause", {}) : timer?.phase === "paused" ? call("timer.resume", {}) : call("timer.start", { plan: { kind: "countdown", seconds: 50 * 60 } }), takeTimer);
   const next = $derived.by(() => { if (!day) return []; const t = today(); return day.schedule.events.filter((e) => e.day === t && (e.allDay || (e.endUnix ?? e.startUnix ?? 0) * 1000 > now.getTime())).slice(0, 2); });
   const soon = $derived(day ? nextEvent({ now, today: day } as Parameters<typeof nextEvent>[0]) : null);
   const week = $derived(Array.from({ length: 7 }, (_, i) => { const d = new Date(now); d.setDate(d.getDate() + i); return d; }));
@@ -333,7 +335,7 @@
         {const said = $derived(t === "memo" ? memo : result.shown)}
         <button class={["tile", "card"]} data-tile={t} type="button" aria-expanded={unfolded === t} aria-label={`${t === "memo" ? "메모" : "계산기"}${said ? ` ${said}` : ""}, 펼치기`} onclick={(e) => unfold(e, t)}><Pix name={t === "memo" ? "notes" : "calc"} size={17} /><span><b>{said || (t === "memo" ? "메모" : "계산기")}</b><small>{said ? (t === "memo" ? "메모" : result.line || "계산기") : ""}</small></span></button>
       {:else if t === "clock"}
-        <button class={["tile", "clock", p?.clock, { lit, rings: alarm?.ringing }]} data-tile={t} type="button" title={clockNote || undefined} aria-expanded={unfolded === t} aria-label={`시계 ${hm(now)}${clockNote ? `, ${clockNote}` : ""}, 타이머와 알람 펼치기`} onclick={(e) => unfold(e, t)}><Level {...level} /><span class="face">{#if p?.clock === "led"}<Dots text={hm(now)} size={27} />{:else}<b>{hm(now)}</b>{/if}</span>{#if isSet.length && !alarm?.ringing}<span class={["set", { two: isSet.length > 1 }]}>{#each isSet as x (x.pic)}<span><Pix name={x.pic} size={isSet.length > 1 ? 11 : 14} /><em>{x.text}</em></span>{/each}</span>{/if}{#if alarm?.ringing}<strong>{alarm.ringing.label || "알람"}</strong>{/if}</button>
+        <button class={["tile", "clock", p?.clock, { lit, rings: alarm?.ringing }]} data-tile={t} type="button" title={clockNote || undefined} aria-expanded={unfolded === t} aria-label={`시계 ${hm(now)}${clockNote ? `, ${clockNote}` : ""}, 타이머와 알람 펼치기`} onclick={(e) => alarm?.ringing ? answer() : unfold(e, t)}><Level {...level} /><span class="face">{#if p?.clock === "led"}<Dots text={hm(now)} size={27} />{:else}<b>{hm(now)}</b>{/if}</span>{#if isSet.length && !alarm?.ringing}<span class={["set", { two: isSet.length > 1 }]}>{#each isSet as x (x.pic)}<span><Pix name={x.pic} size={isSet.length > 1 ? 11 : 14} /><em>{x.text}</em></span>{/each}</span>{/if}{#if alarm?.ringing}<strong>{alarm.ringing.label || "알람"}</strong>{/if}</button>
       {:else if t === "week"}
         <button class="tile week" type="button" aria-label={`${now.toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "long" })}, 일정 열기`} onclick={() => open("schedule")}><p><b>{now.toLocaleDateString("ko-KR", { month: "long" })}</b>{#if weather}<span>{weather.weather.sky} {Math.round(weather.weather.temperature)}°</span>{/if}</p><span class="days">{#each week as d, n (d.getDate())}<span class={{ today: n === 0 }}><small>{d.toLocaleDateString("ko-KR", { weekday: "narrow" })}</small><b>{d.getDate()}</b></span>{/each}</span></button>
       {:else if t === "weather" && weather}
@@ -341,8 +343,10 @@
       {:else if t === "photo" && media?.photo}<button class="frame" type="button" aria-label="사진 크게 보기" aria-expanded={expanded} onclick={()=>expanded=!expanded}><img class="photo" style:width={expanded?"140px":"50px"} src={media.photo} alt="선택한 사진" /></button>
       {:else if t === "today"}
         <button class="tile agenda" type="button" aria-label={`오늘 일정, ${next.map((e) => `${e.title} ${e.allDay || e.startUnix === null ? "종일" : hm(new Date(e.startUnix * 1000))}`).join(", ") || "남은 일정이 없습니다"}`} onclick={() => open("schedule")}><span class="page" aria-hidden="true"><i></i><b>{now.getDate()}</b></span><span class="list"><small>오늘</small>{#each next as e, n (n)}<span class={{ soon: e === soon }}><em>{e.title}</em><b>{e.allDay || e.startUnix === null ? "종일" : hm(new Date(e.startUnix * 1000))}</b></span>{:else}<span><em>남은 일정이 없습니다</em></span>{/each}</span></button>
+      {:else if t === "pomodoro"}
+        <div class="tile play" data-tile={t}><Pomodoro dock act={async work => {await work();}} /></div>
       {:else if t === "focus"}
-        <div class="tile play" data-tile={t}><Level {...level} /><button class="text" type="button" aria-label={`타이머 ${run(seconds)}, 열기`} onclick={() => open("timer")}><small>{goes ? "진행 중" : timer?.phase === "paused" ? "일시 정지" : "집중"}</small><b>{run(seconds)}</b></button><button class="go" type="button" aria-label={goes ? "타이머 일시 정지" : "타이머 시작"} onclick={toggleTimer}><Pix name={goes ? "pause" : "play"} size={12} /></button>{#if goes || timer?.phase==="paused"}<button type="button" class="go" aria-label="타이머 종료" onclick={()=>quiet(call("timer.reset",{}),takeTimer)}>■</button>{/if}</div>
+        <div class="tile play" data-tile={t}><Level {...level} /><button class="text" type="button" aria-label={`타이머 ${run(seconds)}, 열기`} onclick={() => alarm?.ringing ? answer() : open("timer")}><small>{goes ? "진행 중" : timer?.phase === "paused" ? "일시 정지" : "집중"}</small><b>{run(seconds)}</b></button><button class="go" type="button" aria-label={goes ? "타이머 일시 정지" : "타이머 시작"} onclick={toggleTimer}><Pix name={goes ? "pause" : "play"} size={12} /></button>{#if goes || timer?.phase==="paused"}<button type="button" class="go" aria-label="타이머 종료" onclick={()=>alarm?.ringing ? answer() : quiet(call("timer.reset",{}),takeTimer)}>■</button>{/if}</div>
       {:else if t === "sound"}
         <div class="tile play"><button class="text" type="button" aria-label={`배경 소리 ${soundName[1]}. 누르면 다른 소리로 바뀝니다`} title="다른 소리" onclick={otherSound}><small>{soundName[2]}</small><b class="name">{soundName[1]}</b></button><button class="go" type="button" aria-label={sounding ? "배경 소리 끄기" : "배경 소리 켜기"} onclick={toggleSound}><Pix name={sounding ? "pause" : "play"} size={12} /></button></div>
       {:else if t === "media" && media}

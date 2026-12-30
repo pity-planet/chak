@@ -1,7 +1,7 @@
 <script lang="ts">
   /** Page of the side panel: the timer, what coding agents are doing, and how much of their plans is used. */
   import { onMount } from "svelte";
-  import { call, subscribe, type AgentSession, type AgentState, type TimerView } from "./lib/api";
+  import { call, subscribe, type AgentSession, type AgentState, type TimerView, type AlarmState } from "./lib/api";
   import Dots from "./look/Dots.svelte";
   import { light, place } from "./look/light.svelte";
   import Viz from "./look/Viz.svelte";
@@ -10,6 +10,7 @@
   import Timer from "./today/Timer.svelte";
 
   let { act, onset }: { act: (work: () => Promise<string | void>) => Promise<void>; /** Opens the settings of this page. */ onset: () => void } = $props();
+  let ringing = $state<AlarmState["ringing"]>(null);
   let timer = $state<TimerView | null>(null);
   let agents = $state<AgentState | null>(null);
   let elapsed = $state(0);
@@ -32,13 +33,15 @@
   let visible = true;
 
   const load = async () => {
+    ringing = (await call("alarm.state", {})).ringing;
     take(await call("timer.view", {}));
     agents = await call("agent.status", {}).catch(() => null);
   };
   onMount(() => {
     void load();
     const stop = subscribe(({ type, payload }) => {
-      if (type === "timer.changed") take(payload as TimerView);
+      if (type === "alarm.changed") ringing = (payload as AlarmState).ringing;
+      else if (type === "timer.changed") take(payload as TimerView);
       else if (type === "agent.changed" && agents) agents.sessions = payload as AgentSession[];
       else if (type === "modules.changed") void load();
       else if (type === "slide.visibility") {
@@ -61,7 +64,6 @@
     const p = timer?.plan;
     if (!p) return 0;
     if (p.kind === "countdown" || p.kind === "break") return p.seconds;
-    if (p.kind === "pomodoro") return timer?.resting ? p.restSeconds : p.workSeconds;
     return 0;
   });
   const left = $derived(timer?.remaining == null ? null : Math.max(0, timer.remaining - (elapsed - timer.elapsed)));
@@ -74,7 +76,6 @@
     if (!timer || timer.phase === "idle") return "";
     if (timer.phase === "complete") return "완료";
     const paused = timer.phase === "paused" ? " · 일시 정지" : "";
-    if (timer.plan?.kind === "pomodoro") return `${timer.resting ? "쉬는 시간" : "집중"} ${timer.round}/${timer.plan.rounds}${paused}`;
     if (timer.plan?.kind === "break") return `쉬는 시간${paused}`;
     return (timer.plan?.kind === "stopwatch" ? "스톱워치" : "진행 중") + paused;
   });
@@ -89,7 +90,14 @@
 <section class="timer" aria-label="타이머" bind:this={dial}>
   <header><b>타이머</b><span role="status">{caption || "시작 전"}</span></header>
   <div class="face"><Viz shape={{ kind: "ring", at: total && left !== null ? left / total : timer && timer.phase !== "idle" ? (elapsed % 60) / 60 : 0 }} /><strong role="timer"><Dots text={text.padStart(5, "0")} size={48} label={text} /></strong></div>
-  <div class="ways"><Timer {act} {timer} {take} /></div>
+  <div class="ways">
+    {#if ringing}
+      <button class="btn strong" onclick={()=>act(async()=>{await call("alarm.stop",{token:ringing!.token});})}>확인</button>
+      <button class="btn" onclick={()=>act(async()=>{await call("alarm.snooze",{token:ringing!.token});})}>5분 더</button>
+    {:else}
+      <Timer {act} {timer} {take} />
+    {/if}
+  </div>
 </section>
 
 {#if agents}

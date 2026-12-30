@@ -102,6 +102,8 @@ fn did(d: Does) {
 }
 /// When the app ends.
 pub fn leave_row(app: &App) {
+    TRIAL.lock().unwrap_or_else(PoisonError::into_inner).take();
+    copilot::shutdown();
     if wants(app, LOCKED) && frow::set_lock(false) {
         let _ = app.store().set_setting(LOCKED, "0");
     }
@@ -179,42 +181,185 @@ pub fn show(app: &AppHandle, z: &Zone, said: Said) {
     app.state::<Arc<App>>().bus.publish("edge.nub", None, v);
 }
 
-/// Both keys have their new meaning while their switch is on and the app is not paused.
+const MAP: &str = "key_pairs";
+type Pair = copilot::Pair;
+const QUICK_ALT: Pair = (copilot::COPILOT, copilot::ALT);
+const QUICK_HANGUL: Pair = (copilot::CAPS, copilot::HANGUL);
+
+fn saved(app: &App) -> AppResult<Vec<Pair>> {
+    let db = app.store();
+    if let Some(value) = db.setting(MAP)? {
+        let pairs: Vec<Pair> =
+            serde_json::from_str(&value).map_err(|_| ol_core::AppError::invalid("키 목록을 읽지 못했습니다."))?;
+        copilot::check(&pairs)?;
+        return Ok(pairs);
+    }
+    let mut pairs = vec![];
+    for (key, pair) in [(COPILOT, QUICK_ALT), (CAPS, QUICK_HANGUL)] {
+        if db.setting(key)?.as_deref() == Some("1") {
+            pairs.push(pair)
+        }
+    }
+    Ok(pairs)
+}
+
+struct Trial {
+    id: u64,
+    until: std::time::Instant,
+    pairs: Vec<Pair>,
+}
+static TRIAL: Mutex<Option<Trial>> = Mutex::new(None);
+static SERIAL: AtomicU64 = AtomicU64::new(0);
+fn apply(app: &App, pairs: Vec<Pair>, capture: bool) -> AppResult<()> {
+    if app.is_paused() || app.platform.is_locked() {
+        if capture {
+            return Err(ol_core::AppError::invalid("일시 정지나 잠금을 먼저 풀어 주세요."));
+        }
+        return copilot::set(vec![], false);
+    }
+    copilot::set(pairs, capture)
+}
+
 pub fn refresh_keys(app: &App) -> AppResult<()> {
     refresh_row(app);
-    let on = !app.is_paused();
-    copilot::set(on && wants(app, COPILOT), on && wants(app, CAPS))
+    let mut trial = TRIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    *trial = None;
+    if app.is_paused() {
+        return copilot::set(vec![], false);
+    }
+    apply(app, saved(app)?, false)
 }
+
+pub fn session(locked: bool) {
+    copilot::lock(locked);
+    if locked {
+        TRIAL.lock().unwrap_or_else(PoisonError::into_inner).take();
+    }
+}
+
 fn wants(app: &App, key: &str) -> bool {
     app.store().setting(key).ok().flatten().as_deref() == Some("1")
 }
-fn keys(app: &App) -> Value {
-    json!({ "alt": wants(app, COPILOT), "hangul": wants(app, CAPS), "row": row(app), "lock": frow::lock() })
+
+fn keys(app: &App) -> AppResult<Value> {
+    let pairs = saved(app)?;
+    Ok(json!({
+        "alt": pairs.contains(&QUICK_ALT),
+        "hangul": pairs.contains(&QUICK_HANGUL),
+        "pairs": pairs.into_iter().filter(|p| ![QUICK_ALT, QUICK_HANGUL].contains(p)).collect::<Vec<_>>(),
+        "row": row(app),
+        "lock": frow::lock()
+    }))
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Change {
+    Capture,
+    Cancel,
+    Add(Pair),
+    Remove(u16),
+    Keep(u64),
+    Off,
+}
+
+fn change(app: &App, change: Change) -> AppResult<Value> {
+    let mut trial = TRIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut pairs = if matches!(change, Change::Off) {
+        // The emergency button must work even with unreadable settings.
+        *trial = None;
+        copilot::set(vec![], false)?;
+        vec![]
+    } else {
+        saved(app)?
+    };
+    match change {
+        Change::Capture => {
+            *trial = None;
+            apply(app, pairs, true)?;
+            return Ok(Value::Null);
+        }
+        Change::Cancel => {
+            *trial = None;
+            apply(app, pairs, false)?;
+            return Ok(Value::Null);
+        }
+        Change::Add(pair) => {
+            if app.is_paused() || app.platform.is_locked() {
+                return Err(ol_core::AppError::invalid("일시 정지나 잠금을 먼저 풀어 주세요."));
+            }
+            let original = pairs.clone();
+            pairs.push(pair);
+            copilot::check(&pairs)?;
+            apply(app, pairs.clone(), false)?;
+            let id = SERIAL.fetch_add(1, Ordering::Relaxed) + 1;
+            let until = std::time::Instant::now() + Duration::from_secs(10);
+            *trial = Some(Trial { id, until, pairs });
+            std::thread::spawn(move || {
+                std::thread::sleep(until.saturating_duration_since(std::time::Instant::now()));
+                let mut trial = TRIAL.lock().unwrap_or_else(PoisonError::into_inner);
+                if trial.as_ref().is_some_and(|t| t.id == id) {
+                    trial.take();
+                    let _ = copilot::set(original, false);
+                }
+            });
+            return Ok(json!(id));
+        }
+        Change::Keep(id) => {
+            let Some(t) = trial.as_ref().filter(|t| t.id == id && std::time::Instant::now() < t.until) else {
+                return Err(ol_core::AppError::invalid("시험 시간이 끝나 원래대로 돌아갔습니다."));
+            };
+            pairs = t.pairs.clone();
+        }
+        Change::Remove(key) => pairs.retain(|p| p.0 != key),
+        Change::Off => {}
+    }
+    {
+        // The phone also reads the old switches directly.
+        let db = app.store();
+        db.set_setting(MAP, &json!(pairs).to_string())?;
+        for (key, pair) in [(COPILOT, QUICK_ALT), (CAPS, QUICK_HANGUL)] {
+            db.set_setting(key, if pairs.contains(&pair) { "1" } else { "0" })?;
+        }
+    }
+    *trial = None;
+    apply(app, pairs, false)?;
+    keys(app)
+}
+
 pub fn register(r: &mut Router, app: &Arc<App>) {
+    app.bus.subscribe(|event| {
+        if event.kind == "iphone.drive" {
+            let _ = copilot::driving(event.payload["on"] == true);
+        }
+    });
     r.register(read("edge.nub"), |_, args| {
         parse_args::<NoArgs>(args)?;
         Ok(NOW.lock().unwrap_or_else(PoisonError::into_inner).clone())
     });
     let a = app.clone();
     r.register(read("keys.special"), move |_, args| {
-        parse_args::<NoArgs>(args)?;
-        Ok(keys(&a))
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Query {
+            poll: Option<bool>,
+        }
+        if parse_args::<Query>(args)?.poll == Some(true) {
+            return Ok(json!(copilot::picked()));
+        }
+        keys(&a)
     });
     let a = app.clone();
     r.register(write("keys.set_special"), move |_, args| {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Args {
-            alt: Option<bool>,
-            hangul: Option<bool>,
+            change: Option<Change>,
             row: Option<Row>,
         }
         let args = parse_args::<Args>(args)?;
-        for (key, on) in [(COPILOT, args.alt), (CAPS, args.hangul)] {
-            if let Some(on) = on {
-                a.store().set_setting(key, if on { "1" } else { "0" })?;
-            }
+        if let Some(c) = args.change {
+            return change(&a, c);
         }
         if let Some(r) = args.row {
             if r.keys.len() != 12 || r.keys.iter().any(|k| Does::named(k).is_none()) {
@@ -222,7 +367,7 @@ pub fn register(r: &mut Router, app: &Arc<App>) {
             }
             a.store().set_setting(ROW, &json!(r).to_string())?;
         }
-        refresh_keys(&a)?;
-        Ok(keys(&a))
+        refresh_row(&a);
+        keys(&a)
     });
 }

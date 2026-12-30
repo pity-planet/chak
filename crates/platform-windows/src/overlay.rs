@@ -248,7 +248,7 @@ pub fn alarm(
         return Err(fail());
     }
     spawn(
-        Duration::from_secs_f64(seconds.clamp(1., 3600.)),
+        if seconds > 3600. { Duration::MAX } else { Duration::from_secs_f64(seconds.clamp(1., 3600.)) },
         move || {
             let mut windows = vec![popup(r, 1 | 0x80, 245, true, &text)?];
             let width = w / labels.len().max(1) as f64;

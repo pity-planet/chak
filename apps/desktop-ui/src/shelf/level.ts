@@ -9,7 +9,7 @@ export function filled(v: TimerView | null, ran = 0): number {
   if (!v || v.phase === "idle" || v.phase === "complete") return 0;
   const p = v.plan;
   if (!p || p.kind === "stopwatch" || v.remaining === null) return ((v.elapsed + ran) % 60) / 60;
-  const total = p.kind === "pomodoro" ? (v.resting ? p.restSeconds : p.workSeconds) : p.seconds;
+  const total = p.seconds;
   return total > 0 ? Math.min(1, Math.max(0, 1 - (v.remaining - ran) / total)) : 0;
 }
 export const hueOf = (v: TimerView | null): Name => (v?.resting || v?.plan?.kind === "break" ? "lime" : "ember");

@@ -49,6 +49,8 @@ pub struct Spend {
     #[cfg(windows)]
     codex: Mutex<Codex>,
     #[cfg(windows)]
+    gemini: Mutex<Option<(i64, [Option<f64>; 2])>>,
+    #[cfg(windows)]
     watching: std::sync::atomic::AtomicBool,
 }
 
@@ -131,6 +133,9 @@ struct Plan {
     #[cfg(windows)]
     #[serde(skip_serializing_if = "Option::is_none")]
     tokens: Option<u64>,
+    #[cfg(windows)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agy_tokens: Option<u64>,
     id: &'static str,
     name: &'static str,
     /// The five hours and the week. `None` is not known, and nothing is guessed.
@@ -172,6 +177,8 @@ fn plan(id: &'static str, s: [Option<Standing>; 2], need: Need, now: i64, offset
     Plan {
         #[cfg(windows)]
         tokens: None,
+        #[cfg(windows)]
+        agy_tokens: None,
         id,
         name: if id == "claude" { "Claude" } else { "Codex" },
         age: s.iter().flatten().filter_map(|s| s.age).max().map(since),
@@ -351,25 +358,36 @@ fn count_up(app: &AppHandle, p: &Prefs) -> AppResult<(Vec<Plan>, Vec<Line>)> {
         let shift = i64::from(offset) * 60;
         let since = ((now + shift).div_euclid(86400) + 1 - p.days()) * 86400 - shift;
         let tokens = if state.demo || state.is_paused() { None } else { ol_spend::gemini::total(&home, since) };
-        let installed = std::env::var_os("PATH").is_some_and(|paths| {
-            std::env::split_paths(&paths)
-                .filter(|d| d.is_absolute())
-                .any(|d| ["gemini.cmd", "gemini.exe"].iter().any(|name| d.join(name).is_file()))
-        });
-        let (action, hint) = match (tokens, installed) {
-            (Some(_), _) => ("refresh", None),
-            (None, true) => ("refresh", Some("터미널에서 gemini를 열고 로그인한 뒤 한 번 질문하세요.")),
-            (None, false) => ("geminiinstall", Some("Gemini CLI를 찾지 못했습니다.")),
+        let local = if state.demo || state.is_paused() { None } else { ol_spend::gemini::antigravity(&home, since) };
+        let installed = !state.demo && agy().is_some();
+        let (action, hint) = if installed {
+            ("refresh", Some("Antigravity CLI · agy login"))
+        } else {
+            ("geminiinstall", Some("Google Antigravity CLI · Windows PowerShell"))
         };
+        let mut windows = [None, None];
+        if installed && !state.demo && !state.is_paused() {
+            if let Some((_, values)) = spend
+                .gemini
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .filter(|(at, _)| (0..300).contains(&(now - at)))
+            {
+                windows = std::array::from_fn(|i| {
+                    values[i].map(|used| Window { name: ["5시간", "주간"][i], used, reset: String::new() })
+                });
+            }
+        }
         cards.push(Plan {
             id: "gemini",
             name: "Gemini",
+            agy_tokens: local,
             tokens,
-            windows: [None, None],
+            hint: if windows.iter().any(Option::is_some) { Some("Antigravity CLI") } else { hint },
+            windows,
             age: None,
             state: None,
             action: Some(action),
-            hint,
         });
         cards
     };
@@ -426,17 +444,32 @@ mod shape {
             .zip(all)
             .map(|(says, p)| {
                 #[cfg(windows)]
-                if p.id == "gemini" {
+                if p.id == "gemini" && p.windows[0].is_none() {
+                    if let Some(week) = &p.windows[1] {
+                        return Ring {
+                            name: p.name.into(),
+                            share: week.used / 100.,
+                            label: format!("주간 {}", percent(week)),
+                            second: None,
+                            color: says.color,
+                            says: Says::Plan(says),
+                            app: None,
+                        };
+                    }
                     // Token counts have no known denominator. Show the value without a percentage.
                     return Ring {
                         name: p.name.into(),
                         share: 0.,
-                        label: p.tokens.map_or_else(|| "–".into(), count),
+                        label: p.agy_tokens.or(p.tokens).map_or_else(|| "–".into(), count),
                         second: None,
                         color: says.color,
                         app: None,
                         says: Says::Plan(meter::Plan {
-                            note: p.tokens.map_or(says.note, |n| format!("{n} 토큰 · Gemini CLI")),
+                            note: p
+                                .agy_tokens
+                                .map(|n| format!("{n} 토큰 · Antigravity CLI"))
+                                .or_else(|| p.tokens.map(|n| format!("{n} 토큰 · Gemini CLI")))
+                                .unwrap_or(says.note),
                             ..says
                         }),
                     };
@@ -449,7 +482,7 @@ mod shape {
                     second: week.as_ref().map(|w| (w.used / 100.0, format!("주간 {}", percent(w)))),
                     color: says.color,
                     says: Says::Plan(says),
-                    app: Some(APPS[usize::from(p.id == "claude")].into()),
+                    app: (p.id != "gemini").then(|| APPS[usize::from(p.id == "claude")].into()),
                 }
             })
             .collect()
@@ -636,6 +669,67 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
 mod probe;
 
 #[cfg(windows)]
+fn agy() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join("agy/bin/agy.exe"))
+        .filter(|p| p.is_file())
+        .or_else(|| {
+            std::env::split_paths(&std::env::var_os("PATH")?)
+                .filter(|dir| dir.is_absolute())
+                .map(|dir| dir.join("agy.exe"))
+                .find(|exe| exe.is_file())
+        })
+}
+
+#[cfg(windows)]
+fn usage() -> Result<[Option<f64>; 2], &'static str> {
+    use std::{
+        io::Read,
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+    let exe = agy().ok_or("Antigravity CLI 설치 경로를 확인해 주세요.")?;
+    let mut child = Command::new(&exe)
+        .current_dir(exe.parent().ok_or("agy.exe 경로를 확인해 주세요.")?)
+        .arg("usage")
+        .creation_flags(0x08000000)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|_| "agy.exe를 열지 못했습니다.")?;
+    let pipe = child.stdout.take().ok_or("agy usage 출력을 열지 못했습니다.")?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        pipe.take(262144).read_to_end(&mut bytes).ok()?;
+        Some(ol_spend::gemini::quota(&bytes))
+    });
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(code)) if code.success() => {
+                return reader
+                    .join()
+                    .ok()
+                    .flatten()
+                    .filter(|q| q.iter().any(Option::is_some))
+                    .ok_or("agy usage에서 Gemini 한도 형식을 확인할 수 없습니다.")
+            }
+            Ok(Some(_)) => return Err("agy login으로 로그인한 뒤 한도를 다시 확인해 주세요."),
+            Ok(None) if start.elapsed() < Duration::from_secs(8) => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("agy usage가 응답하지 않았습니다.");
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
 fn watch(app: &AppHandle) {
     use std::sync::atomic::Ordering;
     if app.state::<Spend>().watching.swap(true, Ordering::AcqRel) {
@@ -684,11 +778,22 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
                 Login,
                 ClaudeInstall,
                 GeminiInstall,
+                GeminiRefresh,
                 GeminiUsage,
                 ClaudeUsage,
                 CodexUsage,
             }
             match parse_args::<Probe>(args)?.codex {
+                CodexAction::GeminiRefresh => {
+                    let state = app.state::<Arc<App>>();
+                    if state.demo || !active(load(&state).on, state.is_enabled(ModuleId::Agent), state.is_paused()) {
+                        return Err(AppError::invalid("사용량을 먼저 켜 주세요."));
+                    }
+                    let result = usage();
+                    *app.state::<Spend>().gemini.lock().unwrap_or_else(PoisonError::into_inner) =
+                        result.ok().map(|values| (crate::focus::unix(), values));
+                    Ok(json!(result.map_or_else(|why| why, |_| "한도를 확인했습니다.")))
+                }
                 CodexAction::Claude => Ok(json!(probe::start(&app)?)),
                 CodexAction::Install => {
                     app.state::<Arc<App>>().platform.open_url("https://developers.openai.com/codex/cli/")?;
@@ -705,10 +810,12 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
                 | CodexAction::GeminiUsage) => {
                     let url = match action {
                         CodexAction::ClaudeInstall => "https://code.claude.com/docs/en/setup",
-                        CodexAction::GeminiInstall => "https://geminicli.com/docs/get-started/",
+                        CodexAction::GeminiInstall => {
+                            "https://antigravity.google/docs/getting-started/?platform=windows&tab=cli"
+                        }
                         CodexAction::ClaudeUsage => "https://claude.ai/settings/usage",
                         CodexAction::CodexUsage => "https://chatgpt.com/codex/settings/usage",
-                        _ => "https://ai.dev/usage",
+                        _ => "https://antigravity.google/docs/cli/commands/usage/",
                     };
                     app.state::<Arc<App>>().platform.open_url(url)?;
                     Ok(json!("공식 페이지를 열었습니다."))
@@ -825,16 +932,23 @@ mod tests {
             name: "Gemini",
             windows: [None, None],
             tokens: Some(31),
+            agy_tokens: None,
             action: Some("refresh"),
             age: None,
             state: None,
             hint: None,
         };
-        let rings = shape::rings(&[card], &[], &Prefs { show: 0, ..Default::default() });
+        let prefs = Prefs { show: 0, ..Default::default() };
+        let rings = shape::rings(std::slice::from_ref(&card), &[], &prefs);
         assert_eq!(rings.len(), 1);
         assert_eq!(rings[0].label, "31");
         assert!(rings[0].app.is_none());
         assert!(rings[0].second.is_none());
+        let weekly = Window { name: "주간", used: 23., reset: String::new() };
+        let card = Plan { windows: [None, Some(weekly)], ..card };
+        let rings = shape::rings(&[card], &[], &prefs);
+        assert_eq!(rings[0].share, 0.23);
+        assert!(rings[0].app.is_none());
     }
 
     #[test]

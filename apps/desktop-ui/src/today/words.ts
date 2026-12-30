@@ -17,7 +17,6 @@ export const long = (s: number) => span(s).replace(" 0분", "").replace(/^(\d+)�
 function plan(p: TimerPlan): [string, string] {
   switch (p.kind) {
     case "stopwatch": return ["스톱워치", ""];
-    case "pomodoro": return ["집중과 휴식", `${long(p.workSeconds)}, ${long(p.restSeconds)}`];
     case "break": return ["휴식", long(p.seconds)];
     case "countdown": return ["타이머", long(p.seconds)];
   }
@@ -27,6 +26,7 @@ function plan(p: TimerPlan): [string, string] {
 export function words(m: Meant, goes: { calendar: boolean; reminders: boolean }): Words {
   switch (m.kind) {
     case "sum": return { pic: "calc", what: "계산", when: "", title: "" };
+    case "pomodoro": return { pic: "timer", what: "뽀모도로", when: "시작", title: "" };
     case "timer": { const [what, when] = plan(m.plan); return { pic: "timer", what, when, title: "" }; }
     case "alarm": return { pic: "alarm", what: "알람", when: `${m.date ? dayName(m.date) : repeats(m.weekdays)} ${oclock(m.time)}`, title: m.label };
     case "event": return { pic: "schedule", what: goes.calendar ? "맥 캘린더" : "일정", when: `${dayName(m.day)} ${m.start ? `${oclock(m.start)}${m.end ? `–${oclock(m.end)}` : ""}` : "종일"}`, title: m.title };

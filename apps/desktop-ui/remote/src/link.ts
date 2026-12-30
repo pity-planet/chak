@@ -2,9 +2,13 @@
 import { problem } from "./controls";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { AgentSession, TimerPlan, TimerView } from "../../src/lib/api";
+import type { AgentSession, TimerPlan, TimerView as CurrentTimer } from "../../src/lib/api";
 
-export type { AgentSession, TimerPlan, TimerView };
+export type { AgentSession, TimerPlan };
+/** Remote controls can still display a previously paired host's pre-migration timer. */
+export type TimerView = Omit<CurrentTimer,"plan"> & {
+  plan: CurrentTimer["plan"] | { kind:"pomodoro"; workSeconds:number; restSeconds:number; rounds:number };
+};
 export type Link =
   | { state: "none" } | { state: "left" }
   | { state: "connecting" }

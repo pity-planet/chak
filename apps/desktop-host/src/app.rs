@@ -197,6 +197,7 @@ const READ_ONLY_NOISE: &[&str] = &[
     "calc.run",
     "remote.status",
     "share.status",
+    "pomodoro.control",
     "timer.view",
     "agent.status",
     "ai.shown",

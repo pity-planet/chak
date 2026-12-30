@@ -122,6 +122,9 @@ extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
     let up = e.flags.0 & LLKHF_UP.0 != 0;
     let row = crate::frow::of(e.vkCode);
+    if row.is_some() && crate::copilot::media_first(&e) {
+        return if e.flags.0 & LLKHF_INJECTED.0 != 0 { pass() } else { LRESULT(1) };
+    }
     if let Some(does) = row {
         let held = |all: &[VIRTUAL_KEY]| all.iter().any(|k| crate::desktop::down(*k));
         let ours = STATE.with_borrow_mut(|s| {

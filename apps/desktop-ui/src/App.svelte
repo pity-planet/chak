@@ -22,13 +22,13 @@
   const BODIES: Partial<Record<PageId, Body>> = {
     permissions: () => import("./settings/Permissions.svelte"), taskbar: () => import("./settings/Taskbar.svelte"), iphone: () => import("./settings/Iphone.svelte"), dock: () => import("./DockLook.svelte"), menubar: () => import("./MenuBar.svelte"), panel: () => import("./settings/Panel.svelte"), windows: () => import("./settings/Windows.svelte"), music: () => import("./Music.svelte"), songs: () => import("./settings/Songs.svelte"),
     pad: () => import("./settings/Pad.svelte"), edges: () => import("./settings/Edges.svelte"), dial: () => import("./settings/Dial.svelte"), ring: () => import("./settings/Ring.svelte"), hotkeys: () => import("./settings/Hotkeys.svelte"), keys: () => import("./settings/Keys.svelte"),
-    today: () => import("./settings/Today.svelte"), search: () => import("./settings/Search.svelte"), files: () => import("./settings/Files.svelte"), storage: () => import("./settings/Storage.svelte"), recall: () => import("./settings/Recall.svelte"), atlas: () => import("./Atlas.svelte"), projects: () => import("./settings/Projects.svelte"), bureau: () => import("./Bureau.svelte"), flow: () => import("./Flow.svelte"), operator: () => import("./Operator.svelte"), games: () => import("./settings/Games.svelte"),
+    today: () => import("./settings/Today.svelte"), search: () => import("./settings/Search.svelte"), files: () => import("./settings/Files.svelte"), storage: () => import("./settings/Storage.svelte"), recall: () => import("./settings/Recall.svelte"), atlas: () => import("./Atlas.svelte"), projects: () => import("./settings/Projects.svelte"), bureau: () => import("./Bureau.svelte"), flow: () => import("./Flow.svelte"), operator: () => import("./Operator.svelte"), pomodoro: () => import("./Pomodoro.svelte"),
     usage: () => import("./settings/Plans.svelte"), ai: () => import("./Ai.svelte"), share: () => import("./settings/Share.svelte"), remote: () => import("./Remote.svelte"), look: () => import("./settings/Look.svelte"), activity: () => import("./settings/Activity.svelte"), general: () => import("./settings/General.svelte"),
   };
   /** What a page can open at once. The others are the thing itself. */
   const OPENS: Partial<Record<PageId, () => Promise<unknown>>> = {
     panel: () => call("slide.toggle", {}), windows: () => call("slide.toggle", { page: "windows" }), dial: () => call("quick.toggle", { page: "dial" }), today: () => call("slide.toggle", { page: "today" }), search: () => call("palette.toggle", {}), files: () => call("drop.toggle", {}), shot: () => call("shot.start", { mode: "area" }),
-    recall: () => call("slide.toggle", { page: "recall" }), projects: () => call("slide.toggle", { page: "layouts" }), games: () => call("slide.toggle", { page: "games" }), usage: () => call("slide.toggle", { page: "progress" }),
+    recall: () => call("slide.toggle", { page: "recall" }), projects: () => call("slide.toggle", { page: "layouts" }), pomodoro: () => call("slide.toggle", { page: "pomodoro" }), usage: () => call("slide.toggle", { page: "progress" }),
   };
 
   const first = location.hash.slice(1);

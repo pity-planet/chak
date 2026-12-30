@@ -7,6 +7,7 @@ import { dayOf } from "./dates";
 
 export type Meant =
   | { kind: "sum"; text: string }
+  | { kind: "pomodoro" }
   | { kind: "timer"; plan: TimerPlan }
   | { kind: "alarm"; time: string; date: string | null; weekdays: boolean[]; label: string }
   | { kind: "event"; title: string; day: string; start: string | null; end: string | null }
@@ -132,12 +133,12 @@ export function understand(line: string, now: Date): Meant | null {
   const clean = whole.replace(/^지금부터\s+/, "").replace(PLEASE, "").trim() || whole;
   const long = LENGTH.exec(clean);
   if (/^스톱\s*워치(?:\s*시작)?$/.test(clean)) return { kind: "timer", plan: { kind: "stopwatch" } };
-  if (/^(?:뽀모도로|포모도로)(?:\s*시작)?$/.test(clean)) return { kind: "timer", plan: { kind: "pomodoro", workSeconds: 1500, restSeconds: 300, rounds: 4 } };
+  if (/^(?:뽀모도로|포모도로|뽀모도르|pomodoro)(?:\s*시작)?$/i.test(clean)) return { kind: "pomodoro" };
   const around = long && `${clean.slice(0, long.index)} ${clean.slice(long.index + long[0].length)}`.trim();
   if (long && around !== null) {
     const s = seconds(long);
     if (s >= 1 && s <= 86_400 && /^(?:타이머|동안)?\s*(?:동안|뒤|후|뒤에|후에|만)?\s*(?:타이머|시작|집중|공부|알림)?\s*(?:시작)?$/.test(around)) return { kind: "timer", plan: { kind: "countdown", seconds: s } };
-    if (s >= 1 && s <= 86_400 && /^(?:동안|만)?\s*(?:쉬기|쉬는 시간|쉬자|쉴래|휴식|쉼)$/.test(around)) return { kind: "timer", plan: { kind: "break", seconds: s } };
+    if (s >= 1 && s <= 86_400 && /^(?:동안|만)?\s*(?:쉬기|쉬는 시간|쉬자|쉴래|휴식|쉼)$/.test(around)) return { kind: "timer", plan: { kind: "countdown", seconds: s } };
     // From now on, with something to be told then: that has to ring.
     const later = /^(?:뒤에?|후에?)\s*(.*)$/.exec(clean.slice(long.index + long[0].length).trim());
     if (long.index === 0 && later && s >= 60 && s <= 86_400) {

@@ -2,6 +2,7 @@
   /** The day in cards that are used where they stand: a timer starts with one press, a task is ticked off, music plays. A
       press on the head of a card opens it whole. */
   import { onMount } from "svelte";
+  import Pomodoro from "../Pomodoro.svelte";
   import { call, subscribe, type AmbientState, type HabitItem, type TimerPlan, type TimerView } from "../lib/api";
   import { clock, glance, NAMES, nextEvent, run, say, type CardId, type Facts } from "../look/cards";
   import Dots from "../look/Dots.svelte";
@@ -27,7 +28,7 @@
   const secs = $derived(f.now.getTime() / 1000);
   /** What has nothing to show is a small sign and no empty card. */
   const FULL: Partial<Record<CardId, () => boolean>> = {
-    timer: () => true, schedule: () => true, checks: () => true, notes: () => true,
+    pomodoro: () => true, timer: () => true, schedule: () => true, checks: () => true, notes: () => true,
     habits: () => due.length > 0, days: () => days.length > 0, alarm: () => !!f.alarm?.next,
   };
   const due = $derived(f.habits.filter((h) => h.week[(f.now.getDay() + 6) % 7] !== null));
@@ -89,7 +90,7 @@
 </script>
 
 {#snippet head(id: CardId, right = "")}
-  <button id={`w-${id}`} class="head" type="button" aria-label={say(glance(id, f))} onclick={() => onopen(id)}><b>{NAMES[id]}</b><span>{right}</span><Pix name="right" size={10} /></button>
+  <button id={`w-${id}`} class="head" type="button" aria-label={say(glance(id, f))} onclick={() => id === "timer" && f.alarm?.ringing ? void call("alarm.stop", {token:f.alarm.ringing.token}) : onopen(id)}><b>{NAMES[id]}</b><span>{right}</span><Pix name="right" size={10} /></button>
 {/snippet}
 
 <div class={["day", { wide }]}>
@@ -102,10 +103,16 @@
 
   {#each shown as id (id)}
     <section class={["card", id]} aria-label={NAMES[id]} {@attach light(seat(id))}>
-      {#if id === "timer"}
+      {#if id === "pomodoro"}
+        {@render head(id)}
+        <Pomodoro {act} compact />
+      {:else if id === "timer"}
         <Level hue={hue(id)} phase={f.timer?.phase ?? "idle"} {live} />
         {@render head(id, goes ? (f.timer?.phase === "paused" ? "일시 정지" : f.timer?.phase === "complete" ? "끝났습니다" : rests ? "쉬는 시간" : "") : "")}
-        {#if goes}
+        {#if f.alarm?.ringing}
+          <button class="btn strong" onclick={() => void call("alarm.stop",{token:f.alarm!.ringing!.token})}>확인</button>
+          <button class="btn" onclick={() => void call("alarm.snooze",{token:f.alarm!.ringing!.token})}>5분 더</button>
+        {:else if goes}
           <p class="figure" role="timer"><Dots text={f.timer?.phase === "complete" ? "00:00" : run(f.timerSeconds)} size={wide ? 44 : 38} /></p>
           <div class="keys">
             {#if f.timer?.phase === "running"}<button type="button" aria-label="일시 정지" onclick={() => step("timer.pause")}><Pix name="pause" size={13} /></button>{:else if f.timer?.phase === "paused"}<button type="button" aria-label="계속" onclick={() => step("timer.resume")}><Pix name="play" size={13} /></button>{/if}
@@ -113,7 +120,6 @@
           </div>
         {:else}
           <div class="minutes">{#each [5, 10, 25, 50] as n (n)}<button type="button" aria-label={`${n}분 타이머 시작`} onclick={() => start({ kind: "countdown", seconds: n * 60 })}>{n}</button>{/each}</div>
-          <small class="foot">누르면 바로 시작합니다</small>
         {/if}
       {:else if id === "schedule"}
         {@render head(id)}

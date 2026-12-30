@@ -22,7 +22,7 @@
   import Pill from "./look/Pill.svelte";
   import Pix from "./look/Pix.svelte";
 
-  const PAGES = [["today", "오늘"], ["windows", "창"], ["dock", "앱"], ["layouts", "프로젝트"], ["progress", "타이머와 AI"], ["recall", "복사 기록"], ["games", "게임"]] as const;
+  const PAGES = [["today", "오늘"], ["windows", "창"], ["dock", "앱"], ["layouts", "프로젝트"], ["progress", "타이머와 AI"], ["recall", "복사 기록"], ["pomodoro", "뽀모도로"]] as const;
   /** What the menu shows. The settings are a window of their own. */
   const MENU = [...PAGES.map(([id, name]) => ({ id, name, pic: id, hue: pageHue(id) })), { id: "settings", name: "설정", pic: "settings", hue: "steel" }] as const;
   /** Pages with a shape of their own, shown without the tab bar. */
@@ -480,8 +480,8 @@
     {:else}
       <p class="dim pad">{query ? "검색 결과가 없습니다" : ""}</p>
     {/if}
-  {:else if page === "games"}
-    <Gate id="games" pic="games" name="게임" hue="lime" {act}><Lazy load={() => import("./games/Games.svelte")} props={{ act }} /></Gate>
+  {:else if page === "pomodoro"}
+    <Gate id="focus" pic="timer" name="뽀모도로" hue="lime" {act}><Lazy load={() => import("./Pomodoro.svelte")} props={{ act }} /></Gate>
   {:else if page === "recall"}
     <Lazy load={() => import("./Recall.svelte")} props={{ act, onset: () => void openSettings("recall") }} />
   {:else if page === "progress"}

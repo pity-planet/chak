@@ -14,7 +14,7 @@ use tauri::{AppHandle, Manager};
 
 pub const DOCK_KEY: &str = "dock.favorites";
 const DOCK_LIMIT: usize = 24;
-pub const PAGES: &[&str] = &["windows", "dock", "layouts", "today", "progress", "games", "recall"];
+pub const PAGES: &[&str] = &["windows", "dock", "layouts", "today", "progress", "pomodoro", "recall"];
 
 fn on(spec: CommandSpec) -> CommandSpec {
     CommandSpec { module: Some(ModuleId::Window), allowed_when_paused: false, ..spec }

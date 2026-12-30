@@ -1,6 +1,10 @@
 #[cfg(windows)]
 mod adapter;
 #[cfg(windows)]
+mod ring;
+#[cfg(windows)]
+pub use ring::{adapter_keys, ring};
+#[cfg(windows)]
 mod apps;
 #[cfg(windows)]
 pub mod displays;

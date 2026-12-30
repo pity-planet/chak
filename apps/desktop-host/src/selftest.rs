@@ -1887,97 +1887,6 @@ fn context_test(_: &tauri::AppHandle) -> bool {
     false
 }
 
-/// The three games, played with real clicks in our own panel. `--games-test <result.json> <folder>`
-#[cfg(target_os = "macos")]
-fn games_test(app: &tauri::AppHandle) -> bool {
-    use ol_platform_macos::{card::click, probe};
-    let args: Vec<String> = std::env::args().skip_while(|a| a != "--games-test").skip(1).take(2).collect();
-    let [out, dir] = args.as_slice() else { return false };
-    let (app, out, dir) = (app.clone(), out.clone(), dir.clone());
-    std::thread::spawn(move || {
-        pause(900);
-        let pid = std::process::id().cast_signed();
-        let mut n = 0;
-        let mut run = |name: &str, args: Value| {
-            n += 1;
-            serde_json::to_value(crate::commands::run(&app, &format!("games-{n}"), "local-ui", name, args))
-                .unwrap_or_default()
-        };
-        let shot = |name: &str| {
-            if let Some(id) = probe::window_of(pid) {
-                let args = ["-x", "-o", "-l", &id.to_string(), &format!("{dir}/{name}.png")].map(str::to_owned);
-                let _ = std::process::Command::new("/usr/sbin/screencapture").args(args).status();
-            }
-        };
-        let find = |label: &str| probe::spot(pid, "AXButton", label).or_else(|| probe::spot(pid, "AXCheckBox", label));
-        let press = |label: &str| {
-            find(label).is_some_and(|r| {
-                let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-                let ours = probe::on_top(pid, x, y);
-                if ours {
-                    let _ = click(x, y, 1);
-                    pause(350);
-                }
-                ours
-            })
-        };
-        let mut log = Vec::new();
-        for m in ["window", "games", "focus"] {
-            run("modules.set", json!({ "id": m, "enabled": true }));
-        }
-        run("slide.set", json!({ "pinned": true }));
-        run("slide.toggle", json!({ "page": "games" }));
-        pause(1500);
-        shot("menu");
-        let opened = press("체스");
-        press("새 판");
-        // The parts of a choice are radio buttons.
-        if let Some(r) = probe::spot(pid, "AXRadioButton", "컴퓨터") {
-            let _ = click(r.x + r.w / 2.0, r.y + r.h / 2.0, 1);
-            pause(350);
-        }
-        let first = press("e2 ") && press("e4 ");
-        pause(1500);
-        // The other side answered: the pawn stands on e4 and it is White's turn again.
-        let moved = find("e4 백 폰").is_some();
-        shot("chess");
-        let refused = press("e4 ") && press("e6 ") && find("e4 백 폰").is_some();
-        press("되돌리기");
-        log.push(json!({ "chess": { "opened": opened, "clicked": first, "pawnOnE4": moved, "illegalMoveRefused": refused, "undone": find("e2 백 폰").is_some() } }));
-        press("목록");
-        press("솔리테어");
-        pause(400);
-        shot("solitaire");
-        press("목록");
-        press("바람뜰");
-        press("처음부터");
-        press("시작");
-        press("왼쪽");
-        pause(900);
-        let a = probe::spot(pid, "AXImage", "씨앗").is_some();
-        let height = |()| probe::label(pid, "AXImage", "씨앗");
-        let h1 = height(());
-        shot("drift");
-        run("slide.hide", json!({}));
-        pause(1500);
-        run("slide.toggle", json!({ "page": "games" }));
-        pause(500);
-        let h2 = height(());
-        pause(900);
-        let h3 = height(());
-        log.push(json!({ "drift": { "described": a, "before": h1, "afterHidden": h2, "later": h3 } }));
-        run("slide.set", json!({ "pinned": false }));
-        run("slide.hide", json!({}));
-        let _ = std::fs::write(&out, format!("{:#}\n", json!(log)));
-        app.exit(0);
-    });
-    true
-}
-#[cfg(not(target_os = "macos"))]
-fn games_test(_: &tauri::AppHandle) -> bool {
-    false
-}
-
 /// Copies on a clipboard of the test's own, remembered or left out; search, limits and forgetting. `--recall-test <result.json> <folder>`
 #[cfg(target_os = "macos")]
 fn recall_test(app: &tauri::AppHandle) -> bool {
@@ -2341,7 +2250,7 @@ fn files_test(_: &tauri::AppHandle) -> bool {
     false
 }
 
-/// Screens nobody had looked at: the desktop scenes, switching windows from the list, a whole game of solitaire, the
+/// Screens nobody had looked at: the desktop scenes, switching windows from the list, the
 /// picture editor's result, and the app with less motion, more contrast and larger text.
 /// `--scenes-test <result.json> <folder> <frames.json>`
 #[cfg(target_os = "macos")]
@@ -2370,7 +2279,7 @@ fn scenes_test(app: &tauri::AppHandle) -> bool {
         };
         let script = |text: &str| app.webview_windows().values().for_each(|w| drop(w.eval(text)));
         let mut log = Vec::new();
-        for m in ["window", "media", "games", "focus", "file"] {
+        for m in ["window", "media", "focus", "file"] {
             run("modules.set", json!({ "id": m, "enabled": true }));
         }
         // The scenes, by themselves behind the icons.
@@ -2423,32 +2332,6 @@ fn scenes_test(app: &tauri::AppHandle) -> bool {
             turns.push(json!([title, press(title), key(title)]));
         }
         log.push(json!({ "switching": turns }));
-        // One game to the end.
-        run("slide.toggle", json!({ "page": "games" }));
-        pause(1200);
-        script("[...document.querySelectorAll('button')].find((b) => b.textContent.includes('솔리테어'))?.click()");
-        pause(700);
-        let t = Instant::now();
-        script(&format!(
-            "if (document.querySelector('.table')) {{ {} }}",
-            std::fs::read_to_string(dir.join("player.js")).unwrap_or_default()
-        ));
-        let mut game = Value::Null;
-        while t.elapsed() < Duration::from_secs(150) && game.is_null() {
-            pause(500);
-            let notes = run("items.list", json!({ "kind": "note", "today": "2026-12-25", "query": "SOLITAIRE" }))
-                ["value"]
-                .clone();
-            game = notes
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|n| n["text"].clone())
-                .find(|t| t.as_str().is_some_and(|t| t.starts_with("SOLITAIRE")))
-                .unwrap_or_default();
-        }
-        picture(probe::window_of(pid), "solitaire");
-        log.push(json!({ "game": game, "seconds": t.elapsed().as_secs() }));
         // A cut, turned and shrunk picture.
         let files = app.state::<Arc<crate::file_commands::Files>>().inner().clone();
         files.take(&[dir.join("사진.png")]);
@@ -2540,7 +2423,7 @@ fn tour(app: &tauri::AppHandle, os: &Arc<dyn PlatformAdapter>) -> bool {
             script(&format!("[...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent).includes('{label}'))?.click()"))
         };
         // Prepared before the camera runs.
-        for m in ["window", "system", "file", "media", "focus", "games", "flow", "operator", "bureau", "atlas"] {
+        for m in ["window", "system", "file", "media", "focus", "flow", "operator", "bureau", "atlas"] {
             run("modules.set", json!({ "id": m, "enabled": true }));
         }
         app.state::<Arc<crate::ambient_commands::Ambient>>().pose(&dir.join("사진.png"));
@@ -2684,20 +2567,6 @@ fn tour(app: &tauri::AppHandle, os: &Arc<dyn PlatformAdapter>) -> bool {
         run("slide.toggle", json!({ "page": "progress" }));
         pause(3600);
         run("timer.reset", json!({}));
-        say("쉬는 시간: 직접 만든 체스");
-        run("slide.toggle", json!({ "page": "games" }));
-        pause(1100);
-        click("체스");
-        pause(900);
-        click("새 판");
-        pause(500);
-        click("e2 ");
-        pause(500);
-        click("e4 ");
-        pause(3000);
-        run("slide.hide", json!({}));
-        pause(500);
-
         mark("bureau");
         say("문서 도구: 개인정보를 찾아 가린 사본을 만듭니다");
         run("surface.show", json!({ "page": "bureau" }));
@@ -4234,7 +4103,7 @@ fn over_look(_: &tauri::AppHandle) -> bool {
 }
 
 /// `--clock-test <result.json> <folder>`: an alarm that rings and is put off with a click, a break that opens the
-/// games and closes them again, and the tiles of the Dock that unfold.
+/// the tiles of the Dock that unfold.
 #[cfg(target_os = "macos")]
 fn clock_test(app: &tauri::AppHandle) -> bool {
     use ol_core::PlatformAdapter;
@@ -4269,7 +4138,7 @@ fn clock_test(app: &tauri::AppHandle) -> bool {
             }
             ours
         };
-        for m in ["window", "system", "focus", "games"] {
+        for m in ["window", "system", "focus"] {
             run("modules.set", json!({ "id": m, "enabled": true }));
         }
         let mut log = Vec::new();
@@ -4336,7 +4205,7 @@ fn clock_test(app: &tauri::AppHandle) -> bool {
                 about: crate::alarm::About::Alarm,
                 title: "07:30".into(),
                 text: "약 먹기".into(),
-                buttons: vec![("끄기", "", Value::Null), ("5분 뒤", "", Value::Null)],
+                buttons: vec![("끄기", "", Value::Null), ("5분 더", "", Value::Null)],
                 hold: None,
                 page: "today",
                 #[cfg(windows)]
@@ -4353,42 +4222,6 @@ fn clock_test(app: &tauri::AppHandle) -> bool {
             picture(drop_of().map(|w| w.0 as i64), "drop-b");
             crate::alarm::quiet(&app);
             pause(1000);
-        }
-
-        if wanted("games") {
-            run("games.set", json!({ "breakOnly": true }));
-            run("timer.reset", json!({}));
-            run("slide.set", json!({ "pinned": true }));
-            run("slide.toggle", json!({ "page": "games" }));
-            pause(1500);
-            // The game is still named there, but a press on it does nothing.
-            let closed = || {
-                !(press("꼬리잡기") && {
-                    pause(400);
-                    find("AXButton", "시작").is_some()
-                })
-            };
-            let locked = find("AXButton", "5분 쉬기").is_some() && closed();
-            picture(probe::window_of(pid), "games-locked");
-            run("timer.start", json!({ "plan": { "kind": "break", "seconds": 9 } }));
-            pause(500);
-            let opened = press("꼬리잡기") && press("시작");
-            pause(1800);
-            picture(probe::window_of(pid), "games-open");
-            pause(6500);
-            let shut = find("AXButton", "5분 쉬기").is_some() && closed();
-            picture(probe::window_of(pid), "games-shut");
-            picture(drop_of().map(|w| w.0 as i64), "games-drop");
-            // The next break goes on with the same game, not with a new one.
-            run("timer.start", json!({ "plan": { "kind": "break", "seconds": 60 } }));
-            pause(600);
-            press("꼬리잡기");
-            pause(500);
-            picture(probe::window_of(pid), "games-again");
-            run("timer.reset", json!({}));
-            run("slide.hide", json!({}));
-            pause(600);
-            log.push(json!({ "games": { "lockedBefore": locked, "openedInBreak": opened, "lockedAfter": shut } }));
         }
 
         if wanted("tiles") {
@@ -5071,7 +4904,7 @@ fn gallery(app: &tauri::AppHandle) -> bool {
             }
         };
         let script = |text: &str| app.webview_windows().values().for_each(|w| drop(w.eval(text)));
-        for m in ["window", "system", "media", "games", "focus", "file", "agent", "recall", "context"] {
+        for m in ["window", "system", "media", "focus", "file", "agent", "recall", "context"] {
             run("modules.set", json!({ "id": m, "enabled": true }));
         }
         for kind in ["note", "check", "habit", "day", "event"] {
@@ -5128,7 +4961,7 @@ fn gallery(app: &tauri::AppHandle) -> bool {
         }
         for theme in ["light", "dark"] {
             run("settings.set", json!({ "key": "theme", "value": theme }));
-            for page in ["today", "windows", "dock", "layouts", "progress", "games", "recall"] {
+            for page in ["today", "windows", "dock", "layouts", "progress", "recall"] {
                 let name = format!("{page}-{theme}");
                 if !wanted(&name) {
                     continue;
@@ -5683,10 +5516,13 @@ const HANDS: &str = r"(() => {
 /// stored and back to what is shown, on the real page of this running copy. The panel is made invisible, no sound is
 /// made, and calendar and reminders are made up. "again" looks after a restart whether everything is still there.
 fn today_test(app: &tauri::AppHandle) -> bool {
-    #[cfg(target_os = "macos")]
     use tauri::Manager;
     let args: Vec<String> = std::env::args().skip_while(|a| a != "--today-test").skip(1).take(3).collect();
     let [out, dir, part] = args.as_slice() else { return false };
+    let cycles = part == "cycles";
+    if cycles && !app.state::<std::sync::Arc<crate::app::App>>().demo {
+        return false;
+    }
     let (app, out, dir, again) = (app.clone(), out.clone(), dir.clone(), part == "again");
     crate::slide::LOOK_ONLY.store(true, std::sync::atomic::Ordering::SeqCst);
     #[cfg(target_os = "macos")]
@@ -5704,7 +5540,9 @@ fn today_test(app: &tauri::AppHandle) -> bool {
     std::thread::spawn(move || {
         pause(900);
         let mut t = Today { app: app.clone(), n: 0, rows: Vec::new(), page: "slide", part: "" };
-        if again {
+        if cycles {
+            t.cycles();
+        } else if again {
             t.after_a_restart();
         } else {
             t.everything();
@@ -5721,7 +5559,7 @@ fn today_test(app: &tauri::AppHandle) -> bool {
         }
         let name = if again { "again" } else { "first" };
         let _ = std::fs::write(format!("{dir}/{name}.md"), table);
-        let small = t.js("T.small()");
+        let small = if cycles { Value::Null } else { t.js("T.small()") };
         let text =
             json!({ "passed": t.rows.len() - failed, "failed": failed, "smallTargets": small, "results": t.rows });
         let _ = std::fs::write(&out, format!("{text:#}\n"));
@@ -6279,7 +6117,6 @@ impl Today {
         self.guard();
         self.notices();
         self.battery();
-        self.games();
         self.mac();
         self.layout();
         self.closing();
@@ -6502,14 +6339,7 @@ impl Today {
         self.enter(".open input[type=number]");
         self.timed("분을 적어 시작", |v| v["plan"]["seconds"] == 180.0);
         self.click("종료");
-        self.click("스톱워치");
-        self.timed("스톱워치", |v| v["plan"]["kind"] == "stopwatch" && v["phase"] == "running");
-        self.click("종료");
-        self.click("10분 휴식");
-        self.timed("쉬기", |v| v["plan"]["kind"] == "break" && v["resting"] == true);
-        self.click("종료");
-        self.click("25분 집중, 5분 휴식");
-        self.timed("집중과 쉬기 번갈아", |v| v["plan"]["kind"] == "pomodoro");
+        self.click("10분");
         self.click("타이머 카드, 화면에 띄우기");
         let out = self.until(|t| t.value("pip.get", json!({}))["card"] == "timer");
         self.check("카드를 화면에 띄우기", out, Value::Null);
@@ -6724,18 +6554,41 @@ impl Today {
         self.viewed("끄기", |v| v["guard"]["on"] == false);
     }
 
-    fn notices(&mut self) {
+    fn cycles(&mut self) {
+        self.part = "뽀모도로";
+        self.run("modules.set", json!({"id":"focus","enabled":true}));
+        let started = self.value("pomodoro.control", json!({"action":"start"}));
+        self.check("25분 시작", started["total"] == 1500 && started["until"].is_i64(), started);
+        self.timer_alert();
+        self.part = "뽀모도로";
+        let cycle = self.value("pomodoro.control", json!({"action":"view"}));
+        self.check("타이머와 함께 실행", cycle["until"].is_i64(), cycle);
+        let held = self.value("pomodoro.control", json!({"action":"toggle"}));
+        self.check("일시 정지", held["paused"] == true, held);
+        let skipped = self.value("pomodoro.control", json!({"action":"skip"}));
+        self.check("건너뛰기", skipped["completed"] == 0 && skipped["resting"] == true, skipped);
         self.part = "알림";
-        self.run("pager.dismiss", json!({ "id": null }));
         self.run("timer.start", json!({ "plan": { "kind": "countdown", "seconds": 1 } }));
-        let come = self.until(|t| t.value("pager.list", json!({}))[0]["source"] == "타이머");
-        self.check("끝난 타이머가 알림으로", come, Value::Null);
-        self.run("timer.reset", json!({}));
-        self.card("pager", "알림");
-        self.see("보임", "타이머가 끝났습니다");
-        self.act("T.click('삭제', '.pane button')", "삭제");
-        let gone = self.until(|t| t.value("pager.list", json!({})).as_array().is_some_and(Vec::is_empty));
-        self.check("지우기", gone, Value::Null);
+        let ready = self.until(|t| t.value("alarm.state", json!({}))["ringing"]["token"].is_u64());
+        let first = self.value("alarm.state", json!({}))["ringing"]["token"].clone();
+        let later = self.value("alarm.snooze", json!({"token":first}));
+        let delay = later["next"]["at"].as_i64().unwrap_or_default() - crate::focus::unix();
+        self.check("5분 더", ready && later["ringing"].is_null() && (298..=300).contains(&delay), later);
+    }
+
+    fn timer_alert(&mut self) {
+        self.part = "타이머";
+        self.run("timer.start", json!({ "plan": { "kind": "countdown", "seconds": 1 } }));
+        let rings = self.until(|t| t.value("alarm.state", json!({}))["ringing"]["token"].is_u64());
+        let active = self.value("alarm.state", json!({}));
+        self.check("종료 알림", rings, active.clone());
+        let acknowledged = self.value("alarm.stop", json!({"token":active["ringing"]["token"]}));
+        self.check("확인", acknowledged.is_object() && acknowledged["ringing"].is_null(), acknowledged);
+        self.timed("확인하면 타이머 초기화", |v| v["phase"] == "idle");
+    }
+
+    fn notices(&mut self) {
+        self.timer_alert();
     }
 
     fn battery(&mut self) {
@@ -6746,23 +6599,6 @@ impl Today {
         self.see("전원 상태", "전원");
         let there = self.js("T.there('배터리 설정')");
         self.check("배터리 설정 버튼 (누르지 않음)", there == true, Value::Null);
-    }
-
-    fn games(&mut self) {
-        self.part = "게임";
-        self.run("modules.set", json!({ "id": "games", "enabled": false }));
-        self.run("slide.toggle", json!({ "page": "games" }));
-        self.see("꺼져 있으면 그 자리에 스위치", "켜기");
-        self.click("켜기");
-        self.see("쉬는 시간에만 열림", "게임은 쉬는 시간에");
-        self.click("5분 쉬기");
-        self.timed("쉬기를 시작", |v| v["resting"] == true);
-        let open = self.until(|t| t.js("T.count('.shelf button:not(:disabled)')").as_u64().is_some_and(|n| n > 3));
-        self.check("쉬는 동안 게임이 열림", open, Value::Null);
-        self.run("timer.reset", json!({}));
-        self.see("쉬는 시간이 끝나면 닫힘", "게임은 쉬는 시간에");
-        self.run("slide.toggle", json!({ "page": "today" }));
-        self.first_screen();
     }
 
     fn mac(&mut self) {
@@ -6982,8 +6818,8 @@ impl Today {
             pause(100);
         }
         self.check("제때 울림", late.is_some_and(|l| l <= 1), json!(late));
-        self.see("열린 화면에 바로 나옴", "5분 뒤");
-        self.click("5분 뒤");
+        self.see("열린 화면에 바로 나옴", "5분 더");
+        self.click("5분 더");
         let state = |t: &mut Self| t.value("alarm.state", json!({}));
         let put = self.until(|t| {
             let s = state(t);
@@ -7183,7 +7019,6 @@ pub fn start(app: &tauri::AppHandle, os: Arc<dyn PlatformAdapter>) -> bool {
         || phone_test(app)
         || focus_test(app)
         || context_test(app)
-        || games_test(app)
         || recall_test(app)
         || files_test(app)
         || operator_test(app)

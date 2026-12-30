@@ -20,3 +20,8 @@ export function until(at: number, now: number): string {
 export const two = (n: number) => String(n).padStart(2, "0");
 /** Hours and minutes turned by some steps, round the clock. */
 export const turn = (value: number, by: number, of: number) => (((value + by) % of) + of) % of;
+
+export function alarmSentence({id, label}: {id: string; label: string}): string {
+  if (id.startsWith(":")) return `${label} 끝났습니다.`;
+  return `${label.replace(/알람$/, "").trim()} 알람이 울렸습니다.`.trim();
+}
