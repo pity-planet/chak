@@ -3,6 +3,7 @@
 //! this: over an own radio link as between Apple's devices, or over a network both are in, as a Mac can be told to.
 
 mod http;
+pub mod idle;
 pub mod link;
 mod pack;
 
@@ -70,6 +71,18 @@ fn server() -> Result<Arc<ServerConfig>, Fault> {
 
 /// Answers everybody who comes to `l`, until that is closed. Files come into `into`, never over another one.
 pub fn serve(l: TcpListener, name: &str, into: &Path, ask: Ask, came: Came) -> Result<(), Fault> {
+    serve_with_activity(l, name, into, ask, came, || ())
+}
+
+/// Keep the radio awake through TLS, the question and the whole upload.
+pub fn serve_with_activity<G: 'static>(
+    l: TcpListener,
+    name: &str,
+    into: &Path,
+    ask: Ask,
+    came: Came,
+    active: fn() -> G,
+) -> Result<(), Fault> {
     let (tls, name, into) = (server()?, name.to_owned(), into.to_owned());
     std::thread::spawn(move || {
         for c in l.incoming().flatten() {
@@ -82,6 +95,7 @@ pub fn serve(l: TcpListener, name: &str, into: &Path, ask: Ask, came: Came) -> R
                 // What was welcome counts for this line only.
                 let mut welcome = None;
                 while let Some(head) = read_head(&mut line) {
+                    let _activity = active();
                     if one(&mut line, &head, &name, &into, &ask, &came, &mut welcome).is_none() || head.close {
                         line.get_mut().conn.send_close_notify();
                         let _ = line.get_mut().flush();

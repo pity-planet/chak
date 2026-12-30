@@ -159,7 +159,7 @@ pub fn remove() -> Done {
         let _ = tool("schtasks.exe", &["/delete", "/f", "/tn", t]);
     }
     // This program itself lies there, so the rest goes when Windows starts again.
-    for p in ["winawdl_radio.exe", "awdld.exe", "wintun.dll", "state.txt"] {
+    for p in ["winawdl_radio.exe", "awdld.exe", "wintun.dll", "state.txt", "air-day.txt"] {
         let _ = std::fs::remove_file(home().join(p));
     }
     Ok(())

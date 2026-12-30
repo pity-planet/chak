@@ -1,11 +1,12 @@
 //! AirDrop needs the Wi-Fi card for itself, since Windows' own driver does not speak what Apple's devices speak between each
 //! other. This small program, set up once by an administrator, lends the card to the radio programs and gives it back. The app
-//! can only ask it to begin and to end: it takes no orders beyond that, and everything it runs lies where only administrators
-//! may write.
+//! can only request a card loan, signal fixed events and return the card. Only administrators can write the tools it runs.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
 mod card;
+#[cfg(windows)]
+mod meter;
 #[cfg(windows)]
 mod setup;
 #[cfg(windows)]

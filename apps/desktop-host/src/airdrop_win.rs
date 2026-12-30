@@ -5,6 +5,7 @@ use crate::alarm::{self, About, Note};
 use crate::app::App;
 use crate::commands::{read, write, NoArgs, UI_AND_HOTKEY};
 use ol_core::{parse_args, AppError, AppResult, CommandSpec, ErrorCode, Router};
+use ol_drop::idle::{self, Health, Mode, Recovery};
 use ol_drop::link::{Near, Way};
 use ol_drop::{Offer, Shown};
 use ol_platform_windows::air as helper;
@@ -114,7 +115,12 @@ fn take(app: &AppHandle, l: TcpListener, name: &str, radio: bool) -> Result<(), 
         }
     });
     let into = ol_platform_windows::mirror::downloads();
-    ol_drop::serve(l, name, &into, Arc::new(move |o| ask(&h, o, radio)), came)
+    let ask: ol_drop::Ask = Arc::new(move |o| ask(&h, o, radio));
+    if radio {
+        ol_drop::serve_with_activity(l, name, &into, ask, came, Activity::start)
+    } else {
+        ol_drop::serve(l, name, &into, ask, came)
+    }
 }
 // ---- over the air
 
@@ -125,6 +131,47 @@ struct Air {
     around: Vec<(String, SocketAddr)>,
 }
 const ALWAYS: &str = "airdrop.always";
+static REASON: Mutex<&str> = Mutex::new("");
+static RETRIES: std::sync::LazyLock<Mutex<Recovery>> = std::sync::LazyLock::new(Mutex::default);
+static ORIGIN: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+static TRANSFERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+struct Activity;
+impl Activity {
+    fn start() -> Self {
+        TRANSFERS.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+impl Drop for Activity {
+    fn drop(&mut self) {
+        *held(&LAST) = Some(Instant::now());
+        TRANSFERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn reason(app: &AppHandle, text: &'static str) {
+    if *held(&REASON) != text {
+        *held(&REASON) = text;
+        told(app);
+    }
+}
+fn failure(app: &AppHandle, why: &'static str, count: usize) {
+    if held(&RETRIES).fail_many(ORIGIN.elapsed(), count) {
+        AUTO.store(false, Ordering::SeqCst);
+        let _ = app.state::<Arc<App>>().store().set_setting(ALWAYS, "0");
+        reason(app, "자동 연결 중지 · 10분 동안 세 번 실패해 일반 Wi-Fi로 복원 요청");
+        say(
+            app,
+            "에어드롭 자동 연결 중지".into(),
+            "10분 동안 세 번 실패했습니다. 원래 Wi-Fi 연결을 확인하세요.".into(),
+            Vec::new(),
+            6.0,
+        );
+    } else {
+        reason(app, why);
+    }
+}
 static AUTO: AtomicBool = AtomicBool::new(false);
 static VISIBLE: AtomicBool = AtomicBool::new(true);
 pub static RADIO: std::sync::RwLock<()> = std::sync::RwLock::new(());
@@ -139,7 +186,15 @@ pub fn release() {
     }
 }
 fn returned(state: &str) -> bool {
-    matches!(state, "off" | "failed: net" | "failed: missing firmware" | "failed: unsupported card")
+    matches!(
+        state,
+        "off"
+            | "failed: radio"
+            | "failed: link"
+            | "failed: net"
+            | "failed: missing firmware"
+            | "failed: unsupported card"
+    )
 }
 
 pub fn restore_for_update() -> AppResult<()> {
@@ -171,7 +226,7 @@ fn view(a: &App) -> Value {
     let around = air.iter().flat_map(|a| &a.around).map(|(n, at)| json!({ "name": n, "at": at.to_string() }));
     json!({
         "on": is_on(a), "always": AUTO.load(Ordering::SeqCst), "ready": ready || air.is_some(), "old": helper::is_old(), "can": ready || air.is_some() || helper::parts().is_some(),
-        "air": air.as_ref().map_or("off", |a| a.now), "net": air.as_ref().is_some_and(|a| matches!(a.now, "on" | "standby")), "left": null, "around": around.collect::<Vec<_>>(),
+        "air": air.as_ref().map_or("off", |a| a.now), "net": air.as_ref().is_some_and(|a| matches!(a.now, "on" | "standby")), "left": null, "reason": *held(&REASON), "around": around.collect::<Vec<_>>(),
     })
 }
 fn told(app: &AppHandle) {
@@ -196,6 +251,8 @@ fn resume(air: Option<&mut Air>, automatic: bool) -> AppResult<bool> {
         }
         if !automatic {
             a.visible = true;
+            helper::wake();
+            *held(&LAST) = Some(Instant::now());
         }
         return Ok(true);
     }
@@ -210,13 +267,16 @@ fn fly(app: &AppHandle, automatic: bool) -> AppResult<()> {
         if resume(air.as_mut(), automatic)? {
             return Ok(());
         }
+        if !automatic && held(&RETRIES).stopped {
+            *held(&RETRIES) = Recovery::default();
+        }
         previous = helper::changed();
         if automatic && !AUTO.load(Ordering::SeqCst) {
             return Ok(());
         }
         let state = helper::state();
         if helper::keep() {
-            if state != "on net" {
+            if !matches!(state.as_str(), "on net" | "rejoining") {
                 return Err(AppError::invalid("에어드롭 도우미가 사용 중입니다. 잠시 뒤 다시 시도하세요."));
             }
         } else {
@@ -229,10 +289,14 @@ fn fly(app: &AppHandle, automatic: bool) -> AppResult<()> {
             if !helper::wifi_connected() {
                 return Err(AppError::invalid("인터넷에 연결된 Wi-Fi를 먼저 선택하세요."));
             }
+            if !state.is_empty() && !returned(&state) {
+                return Err(AppError::invalid("Wi-Fi 복원 상태를 먼저 확인하세요."));
+            }
             helper::begin()?;
         }
         *air = Some(Air { now: "starting", visible: VISIBLE.load(Ordering::SeqCst), ends: false, around: Vec::new() });
     }
+    *held(&REASON) = "시작 중 · 공유기 연결 확인";
     told(app);
     let app = app.clone();
     std::thread::spawn(move || {
@@ -249,18 +313,36 @@ fn fly(app: &AppHandle, automatic: bool) -> AppResult<()> {
             }
             std::thread::sleep(Duration::from_millis(300));
         };
-        if !returned(&state) {
+        // A running helper is still the station. Never start the forced recovery beside it.
+        if !returned(&state) && !helper::keep() {
             let _ = helper::rescue();
         }
+        let intentional = held(&AIR).as_ref().is_some_and(|a| a.ends);
+        if !intentional && (went.is_err() || state.starts_with("failed") || !returned(&state)) {
+            let why = match state.as_str() {
+                _ if went.as_ref().is_err_and(|e| e == "internet") => "인터넷 없음 · Wi-Fi 복원 후 재시도 대기",
+                "failed: radio" => "라디오 종료 · Wi-Fi 복원 후 재시도 대기",
+                "failed: link" => "AWDL 반복 종료 · 원래 Wi-Fi 복원 요청",
+                "failed: net" => "인터넷 연결 실패 · Wi-Fi 복원 후 재시도 대기",
+                _ => "도우미 연결 실패 · Wi-Fi 복원 확인 중",
+            };
+            failure(&app, why, if state == "failed: link" { 3 } else { 1 });
+        } else {
+            reason(&app, "");
+        }
         held(&AIR).take();
+        changed_demand();
         told(&app);
+        if intentional || held(&RETRIES).stopped {
+            return;
+        }
         if state == "failed: missing firmware" || state == "failed: unsupported card" {
             let why = if state.ends_with("firmware") {
                 "카드 펌웨어가 없습니다."
             } else {
                 "지원하지 않는 Wi-Fi 카드입니다."
             };
-            say(&app, why.into(), "기기 함께 쓰기나 케이블로 보내세요.".into(), Vec::new(), 6.0);
+            say(&app, why.into(), "기기 함께 쓰기나 케이블로 보내세요".into(), Vec::new(), 6.0);
         } else if state == "failed: net" {
             say(
                 &app,
@@ -281,14 +363,14 @@ fn stay(app: &AppHandle, previous: Option<std::time::SystemTime>) -> Result<(), 
     let t = Instant::now();
     let mut began = false;
     loop {
-        helper::keep();
+        let alive = helper::keep();
         began |= helper::changed() != previous;
         let s = helper::state();
         began |= s == "taking" || s == "returning";
-        if began && held(&AIR).as_ref().is_none_or(|a| a.ends) {
+        if (began || alive) && held(&AIR).as_ref().is_none_or(|a| a.ends) {
             return Ok(());
         }
-        if s == "on net" {
+        if alive && matches!(s.as_str(), "on net" | "rejoining") {
             break;
         }
         if began && (s.starts_with("failed") || matches!(s.as_str(), "returning" | "off"))
@@ -298,6 +380,20 @@ fn stay(app: &AppHandle, previous: Option<std::time::SystemTime>) -> Result<(), 
         }
         std::thread::sleep(Duration::from_millis(300));
     }
+    let mut scanner = helper::Sharing::listen();
+    let mut uncertain = false;
+    let mut scan_retry = Instant::now() + Duration::from_secs(if scanner.is_some() { 3 } else { 90 });
+    let mut last = Instant::now();
+    let mut wall = std::time::SystemTime::now();
+    let mut last_net = last;
+    let mut down = None;
+    let mut sleeping = false;
+    let mut interval = 250;
+    let mut bt_retry = 1;
+
+    let mut saving = helper::saving();
+    let mut last_power = last;
+    *held(&LAST) = Some(last);
     let mut discovery: Option<Near> = None;
     let mut beacon: Option<helper::Beacon> = None;
     let mut retry = Instant::now();
@@ -309,17 +405,121 @@ fn stay(app: &AppHandle, previous: Option<std::time::SystemTime>) -> Result<(), 
         if !helper::keep() {
             return Err("helper ended".into());
         }
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::park_timeout(Duration::from_millis(interval));
         let visible = {
             let air = held(&AIR);
             let Some(a) = air.as_ref().filter(|a| !a.ends) else { return Ok(()) };
             a.visible
         };
         let state = helper::state();
-        if !state.is_empty() && state != "on net" {
+        if !state.is_empty() && !matches!(state.as_str(), "on net" | "rejoining") {
             return Err("station ended".into());
         }
+        let tick = Instant::now();
+        // Windows' monotonic clock can exclude time spent suspended.
+        let current = std::time::SystemTime::now();
+        let gap = (tick - last).max(current.duration_since(wall).unwrap_or_default());
+        wall = current;
+        last = tick;
+        if gap >= Duration::from_secs(15) {
+            scanner = None;
+            scan_retry = tick;
+            last_net = tick;
+            last_power = tick;
+            saving = helper::saving();
+            discovery = None;
+            beacon = None;
+            retry = tick;
+            bt_retry = 1;
+            asked.clear();
+            since = tick;
+            down = None;
+            *held(&LAST) = Some(tick);
+            uncertain = false;
+        }
+        if last_power.elapsed().as_secs() >= 20 {
+            saving = helper::saving();
+            last_power = tick;
+        }
+        if last_net.elapsed().as_secs() >= 4 {
+            last_net = tick;
+            match helper::internet() {
+                Some(false) => {
+                    helper::offline();
+                    down.get_or_insert(tick);
+                }
+                Some(true) | None => down = None,
+            }
+        }
+        let outage = down.map_or(Duration::ZERO, |t| tick - t);
+        let health = idle::health(gap, state == "rejoining", outage);
+        if health == Health::Restore {
+            return Err("internet".into());
+        }
+        if visible && !uncertain && scanner.is_none() && tick >= scan_retry {
+            scanner = helper::Sharing::listen();
+            scan_retry = tick + Duration::from_secs(if scanner.is_none() { 90 } else { 3 });
+        }
         if !visible {
+            scanner = None;
+            scan_retry = tick;
+        }
+        if scanner.as_ref().is_some_and(|w| !w.reliable()) {
+            uncertain = true;
+            scanner = None;
+        }
+        let scan = scanner.as_ref().and_then(helper::Sharing::sharing);
+        if scanner.is_some() && scan.is_none() && tick >= scan_retry {
+            scanner = None;
+            scan_retry = tick + Duration::from_secs(60);
+        }
+        if scan.is_some() {
+            scan_retry = tick;
+        }
+        if scan == Some(true) {
+            *held(&LAST) = Some(tick);
+        }
+        let quiet = held(&LAST).map_or(Duration::ZERO, |at| tick.saturating_duration_since(at));
+        let busy = TRANSFERS.load(Ordering::SeqCst) > 0;
+        let mode = idle::mode(visible, scan.is_some(), busy, quiet, saving);
+        let rest = matches!(mode, Mode::Listen | Mode::Hidden) && !busy && helper::rest();
+        if sleeping && !rest {
+            helper::wake();
+            since = tick;
+            bt_retry = 1;
+            retry = tick;
+        }
+        sleeping = rest;
+        interval = if rest {
+            if saving {
+                3000
+            } else {
+                1500
+            }
+        } else if saving {
+            900
+        } else {
+            500
+        };
+        let why = match health {
+            Health::Changing => "Wi-Fi 변경 또는 재연결 중 · 공유기 우선",
+            Health::Offline => "인터넷 없음 · 연결 회복 대기",
+            Health::Resume => "절전 복귀 · 연결 확인 중",
+            _ => match mode {
+                Mode::Hidden => "숨김 · 인터넷 연결 유지",
+                Mode::NoScanner if uncertain => "계속 켜짐 · 공유 신호 형식을 확인할 수 없음",
+                Mode::NoScanner => "계속 켜짐 · Bluetooth 수신을 확인할 수 없음",
+                Mode::Listen if !rest => "계속 켜짐 · 도우미 대기 신호 사용 불가",
+                Mode::Listen if saving => "공유 신호 대기 · 배터리 절약",
+                Mode::Listen => "공유 신호 대기 · 인터넷 우선",
+                _ if busy => "전송 중 · 완료까지 연결 유지",
+                _ if beacon.is_none() && discovery.is_some() => "수신 대기 · Bluetooth 광고 재시도 중",
+                _ if saving => "켜짐 · 배터리 사용 중, 30초 뒤 대기",
+                _ => "켜짐 · 1분간 사용하지 않으면 대기",
+            },
+        };
+        reason(app, why);
+        if !visible || rest {
             discovery = None;
             beacon = None;
             warned = false;
@@ -351,7 +551,8 @@ fn stay(app: &AppHandle, previous: Option<std::time::SystemTime>) -> Result<(), 
             since = Instant::now();
         }
         if (discovery.is_none() || beacon.is_none()) && Instant::now() >= retry {
-            retry = Instant::now() + Duration::from_secs(1);
+            retry = Instant::now() + Duration::from_secs(bt_retry);
+            bt_retry = (bt_retry * 2).min(60);
             if discovery.is_none() {
                 discovery = discover(app).ok();
             }
@@ -359,10 +560,10 @@ fn stay(app: &AppHandle, previous: Option<std::time::SystemTime>) -> Result<(), 
                 beacon = helper::Beacon::new();
             }
         }
-        let Some(near) = discovery
-            .as_ref()
-            .filter(|n| n.announced() && beacon.as_ref().and_then(helper::Beacon::started) == Some(true))
-        else {
+        if beacon.as_ref().and_then(helper::Beacon::started) == Some(true) && discovery.is_some() {
+            bt_retry = 1;
+        }
+        let Some(near) = discovery.as_ref().filter(|n| n.announced()) else {
             if held(&AIR).as_ref().is_some_and(|a| a.now != "starting") {
                 set(app, "starting");
                 since = Instant::now();
@@ -427,43 +628,59 @@ fn discover(app: &AppHandle) -> Result<Near, String> {
 }
 /// What the others see. The name of the computer is often nothing anybody would know again.
 const NAME: &str = "Chak";
+static MAINTAINER: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
+fn changed_demand() {
+    if let Some(worker) = MAINTAINER.get() {
+        worker.unpark();
+    }
+}
+
 fn maintain(app: &AppHandle) {
-    let mut tries = 0;
-    let mut stable = Instant::now();
+    let _ = MAINTAINER.set(std::thread::current());
+    let mut last = std::time::SystemTime::now();
+    let mut connected = false;
     loop {
-        std::thread::sleep(Duration::from_secs(3));
-        if !AUTO.load(Ordering::SeqCst) || RADIO.try_read().is_err() {
-            tries = 0;
+        if !AUTO.load(Ordering::SeqCst) || held(&AIR).is_some() {
+            connected = false;
+            std::thread::park();
+            last = std::time::SystemTime::now();
             continue;
         }
-        let now = held(&AIR).as_ref().map(|a| a.now);
-        if matches!(now, Some("on" | "standby")) {
-            if stable.elapsed() >= Duration::from_secs(60) {
-                tries = 0;
-            }
+        std::thread::sleep(Duration::from_secs(if helper::saving() { 10 } else { 5 }));
+        let resumed = last.elapsed().unwrap_or_default().as_secs() >= 18;
+        last = std::time::SystemTime::now();
+        if !AUTO.load(Ordering::SeqCst) || RADIO.try_read().is_err() || held(&AIR).is_some() {
+            connected = false;
             continue;
         }
-        stable = Instant::now();
-        if now.is_some() {
+        if !held(&RETRIES).due(ORIGIN.elapsed()) {
+            connected = false;
             continue;
         }
-        if tries == 3 {
-            say(
+        let wifi = helper::wifi_connected();
+        let settling = resumed || !connected;
+        connected = wifi;
+        if !wifi {
+            reason(app, "일반 Wi-Fi 대기 · 인터넷에 연결된 Wi-Fi 필요");
+        } else if !held(&RETRIES).ready(ORIGIN.elapsed(), wifi, settling) {
+            reason(
                 app,
-                "에어드롭을 세 번 시도했습니다.".into(),
-                "일반 Wi-Fi를 사용합니다. 필요할 때 다시 켜세요.".into(),
-                Vec::new(),
-                6.0,
+                if resumed {
+                    "절전 복귀 · Wi-Fi 확인 중"
+                } else {
+                    "시작 또는 Wi-Fi 변경 · 연결 확인 중"
+                },
             );
-            tries += 1;
-        }
-        if tries < 3 && helper::ready() && helper::wifi_connected() {
-            tries += 1;
-            if let Err(e) = fly(app, true) {
-                say(app, "에어드롭을 켜지 못했습니다.".into(), e.message.to_string(), Vec::new(), 5.0);
-            }
+        } else if !returned_or_new() {
+            reason(app, "Wi-Fi 복원 확인 대기 · 카드를 다시 빌리지 않음");
+        } else if helper::ready() {
+            failure(app, "시작 실패 · 다음 시도 대기", 1);
         }
     }
+}
+fn returned_or_new() -> bool {
+    let state = helper::state();
+    state.is_empty() || returned(&state) || state == "on net"
 }
 /// As it was when the app ended.
 pub fn begin(app: &AppHandle) {
@@ -471,10 +688,10 @@ pub fn begin(app: &AppHandle) {
     if a.demo {
         return;
     }
-    if helper::state() == "on net" && helper::keep() {
+    AUTO.store(helper::ready() && a.store().setting(ALWAYS).ok().flatten().as_deref() == Some("1"), Ordering::SeqCst);
+    if matches!(helper::state().as_str(), "on net" | "rejoining") && helper::keep() {
         let _ = fly(app, false);
     }
-    AUTO.store(helper::ready() && a.store().setting(ALWAYS).ok().flatten().as_deref() == Some("1"), Ordering::SeqCst);
     let handle = app.clone();
     std::thread::spawn(move || maintain(&handle));
     if is_on(&a) {
@@ -517,6 +734,7 @@ pub fn give(h: &AppHandle, at: &str, files: &[std::path::PathBuf]) -> AppResult<
 
 fn send(h: &AppHandle, to: SocketAddr, files: &[std::path::PathBuf]) -> AppResult<Value> {
     let name = if to.is_ipv6() { NAME.to_owned() } else { h.state::<Arc<App>>().platform.host_name() };
+    let _active = to.is_ipv6().then(Activity::start);
     let went = ol_drop::send(to, &name, files);
     match went {
         Ok(true) => Ok(json!({ "sent": true })),
@@ -584,6 +802,10 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         }
         let is = held(&AIR).as_ref().is_some_and(|a| a.visible);
         let on = parse_args::<Args>(args)?.on.unwrap_or(!is);
+        if on && is {
+            *held(&LAST) = Some(Instant::now());
+            helper::wake();
+        }
         if on == is {
             return Ok(view(&a));
         }
@@ -609,12 +831,26 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         }
         if on {
             VISIBLE.store(true, Ordering::SeqCst);
-            fly(&h, false)?;
+            if held(&AIR).is_some() || helper::wifi_connected() {
+                fly(&h, false)?;
+            } else if !helper::ready() {
+                return Err(AppError::invalid("먼저 에어드롭을 준비하세요."));
+            } else {
+                if held(&RETRIES).stopped {
+                    *held(&RETRIES) = Recovery::default();
+                }
+                reason(&h, "일반 Wi-Fi 대기 · 인터넷에 연결된 Wi-Fi 필요");
+            }
         }
         a.store()
             .set_setting(ALWAYS, if on { "1" } else { "0" })
             .map_err(|_| AppError::internal("항상 켜 두기 설정을 저장하지 못했습니다."))?;
+
         AUTO.store(on, Ordering::SeqCst);
+        changed_demand();
+        if !on && held(&AIR).is_none() {
+            reason(&h, "");
+        }
         told(&h);
         Ok(view(&a))
     });
@@ -624,6 +860,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         h.state::<Arc<App>>().store().set_setting(ALWAYS, "0")?;
         AUTO.store(false, Ordering::SeqCst);
         release();
+        reason(&h, "");
         Ok(view(&h.state::<Arc<App>>()))
     });
     // Who is there. Takes some seconds, for they answer when they like.

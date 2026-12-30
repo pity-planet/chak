@@ -18,7 +18,9 @@
   import { KEYS, press, spoken, START, type Sum } from "./shelf/sum";
   import Alarms from "./today/Alarms.svelte";
   import Gate from "./today/Gate.svelte";
-  import { live } from "./today/items";
+  import { live, today } from "./today/items";
+  import NoteList from "./today/NoteList.svelte";
+  import { isNewNoteKey, isNoteEmpty, newNoteShortcutLabel, noteBody, noteTitle } from "./today/noteModel";
   import type { NoteItem } from "./lib/api";
 
   let { tile, act }: { tile: ListTile | "calendar" | "weather" | "memo" | "calc" | "clock" | "media"; act: (work: () => Promise<string | void>) => Promise<void> } = $props();
@@ -26,27 +28,159 @@
   const close = () => void call("slide.hide", {}).catch(() => {});
   let area = $state<HTMLTextAreaElement>();
 
-  // ---- memo: the last one, saved as it is written
+  // ---- memo: saved as it is written, with list view, pin, search and Recently Deleted
+  const MAC = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
+  const shortcut = newNoteShortcutLabel(MAC);
   let notes = $state<NoteItem[]>([]);
-  let id = $state<string | null>(localStorage.getItem("tile.memo"));
+  let deletedNotes = $state<NoteItem[]>([]);
+  let listOpen = $state(false);
+  let memoTrash = $state(false);
+  let memoQuery = $state("");
+  let previewDeleted = $state(false);
+  let id = $state<string | null>(localStorage.getItem("tile.memo") || null);
   let text = $state("");
+  let pinned = $state(false);
   let dirty = false, timer = 0;
+  let saving: Promise<void> = Promise.resolve();
   // svelte-ignore state_referenced_locally
-  if (tile === "memo") live("note", (l) => { notes = l; if (!dirty) show(l.find((n) => n.id === id) ?? null); });
-  function show(n: NoteItem | null) { id = n?.id ?? null; text = n?.text ?? ""; localStorage.setItem("tile.memo", id ?? ""); localStorage.setItem("tile.memo.text", text.trim().split("\n")[0] ?? ""); }
-  function wrote() { dirty = true; push(null, 0, -90); clearTimeout(timer); timer = window.setTimeout(() => void save(), 350); }
-  async function save() {
-    clearTimeout(timer);
-    if (!dirty) return;
-    const now = text;
-    if (!now.trim() && !id) { dirty = false; return; }
-    await act(async () => { id = await call("items.put", { kind: "note", id, body: { ...(notes.find((n) => n.id === id)?.project ? { project: notes.find((n) => n.id === id)?.project } : {}), text: now } }); });
-    if (text === now) dirty = false;
-    localStorage.setItem("tile.memo", id ?? ""); localStorage.setItem("tile.memo.text", now.trim().split("\n")[0] ?? "");
+  if (tile === "memo") live("note", (l) => {
+    if (!memoQuery.trim()) notes = l;
+    if (!dirty && !previewDeleted) {
+      const current = id ? l.find((n) => n.id === id) : undefined;
+      if (current) show(current, false);
+      else if (id && !memoQuery.trim()) show(null, false);
+    }
+  });
+  async function loadMemoLists() {
+    if (tile !== "memo") return;
+    try {
+      const [liveList, delList] = await Promise.all([
+        call("items.list", { kind: "note", today: today(), query: !memoTrash && memoQuery.trim() ? memoQuery.trim() : null }),
+        call("items.list", { kind: "note", today: today(), query: memoTrash && memoQuery.trim() ? memoQuery.trim() : null, deleted: true }),
+      ]);
+      notes = liveList as NoteItem[];
+      deletedNotes = delList as NoteItem[];
+    } catch { /* Off or closing. */ }
   }
-  const place = $derived(notes.findIndex((n) => n.id === id));
-  async function other(by: number) { await save(); const n = notes[(place < 0 ? (by > 0 ? -1 : 0) : place) + by]; if (n) { show(n); push(null, by * -900, 0); } }
-  async function fresh() { await save(); show(null); push(null, 0, 900); area?.focus(); }
+  function keepTileCache(noteId: string | null, noteText: string) {
+    localStorage.setItem("tile.memo", noteId ?? "");
+    localStorage.setItem("tile.memo.text", noteText.trim() ? noteTitle(noteText) : "");
+  }
+  function show(n: NoteItem | null, deleted = false) {
+    id = n?.id ?? null;
+    previewDeleted = deleted;
+    text = n?.text ?? "";
+    pinned = Boolean(n?.pinned);
+    dirty = false;
+    if (!deleted) keepTileCache(id, text);
+  }
+  function wrote() {
+    if (previewDeleted) return;
+    dirty = true;
+    push(null, 0, -90);
+    clearTimeout(timer);
+    timer = window.setTimeout(() => void save(false), 350);
+  }
+  const save = (discardEmpty = false) => (saving = saving.then(() => storeMemo(discardEmpty)));
+  async function storeMemo(discardEmpty: boolean) {
+    clearTimeout(timer);
+    timer = 0;
+    if (previewDeleted) return;
+    const now = text;
+    const currentId = id;
+    if (isNoteEmpty(now)) {
+      dirty = false;
+      if (discardEmpty && currentId) {
+        await call("items.erase", { id: currentId, onlyEmpty: true }).catch(() => {});
+        if (id === currentId) show(null, false);
+      }
+      return;
+    }
+    if (!dirty && currentId) return;
+    await act(async () => {
+      const saved = await call("items.put", {
+        kind: "note",
+        id: currentId,
+        body: noteBody(now, { project: notes.find((n) => n.id === currentId)?.project, pinned }),
+      });
+      id = saved;
+      if (text === now) dirty = false;
+      keepTileCache(saved, now);
+    });
+  }
+  async function toggleList() {
+    if (!listOpen) {
+      await save(true);
+      memoTrash = false;
+      memoQuery = "";
+      listOpen = true;
+      await loadMemoLists();
+    } else {
+      listOpen = false;
+      memoTrash = false;
+      area?.focus();
+    }
+  }
+  const place = $derived(notes.findIndex((note) => note.id === id));
+  function other(index: number) {
+    const note = notes[index];
+    if (note) void openNote(note, false);
+  }
+  async function openNote(n: NoteItem, deleted: boolean) {
+    await save(true);
+    show(n, deleted);
+    listOpen = false;
+    push(null, 0, -600);
+    if (!deleted) setTimeout(() => area?.focus(), 40);
+  }
+  async function fresh() {
+    await save(true);
+    listOpen = false;
+    memoTrash = false;
+    show(null, false);
+    push(null, 0, 900);
+    setTimeout(() => area?.focus(), 40);
+  }
+  async function togglePin() {
+    if (previewDeleted || isNoteEmpty(text)) return;
+    pinned = !pinned;
+    dirty = true;
+    await save(false);
+    await loadMemoLists();
+  }
+  const togglePinRow = (n: NoteItem) => act(async () => {
+    await call("items.put", { kind: "note", id: n.id, body: noteBody(n.text, { project: n.project, pinned: !n.pinned }) });
+    if (id === n.id) pinned = !n.pinned;
+    await loadMemoLists();
+  });
+  const deleteNote = (n: NoteItem) => act(async () => {
+    if (id === n.id) { clearTimeout(timer); timer = 0; dirty = false; show(null, false); }
+    await call("items.delete", { id: n.id });
+    await loadMemoLists();
+  });
+  const restoreNote = (n: NoteItem) => act(async () => {
+    await call("items.restore", { id: n.id });
+    if (previewDeleted && id === n.id) { show(n, false); listOpen = false; }
+    await loadMemoLists();
+  });
+  const eraseNote = (n: NoteItem) => act(async () => {
+    await call("items.erase", { id: n.id, onlyDeleted: true });
+    if (previewDeleted && id === n.id) { show(null, false); listOpen = true; }
+    await loadMemoLists();
+  });
+  const clearTrash = () => act(async () => {
+    await call("notes.clear_deleted", {});
+    memoTrash = false;
+    await loadMemoLists();
+  });
+  $effect(() => {
+    if (tile !== "memo") return;
+    void memoQuery;
+    void memoTrash;
+    if (!listOpen) return;
+    const wait = window.setTimeout(() => void loadMemoLists(), 80);
+    return () => clearTimeout(wait);
+  });
 
   // ---- calculator
   let sum = $state<Sum>(((s) => { try { return { ...START, ...JSON.parse(s ?? "{}") } as Sum; } catch { return START; } })(localStorage.getItem("tile.calc")));
@@ -60,6 +194,12 @@
     push(null, (1.5 - col) * 60, k === "=" ? -1100 : -260);
   }
   function typed(e: KeyboardEvent) {
+    if (tile === "memo" && isNewNoteKey(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      void fresh();
+      return;
+    }
     if (tile !== "calc" || e.metaKey || e.ctrlKey) return;
     const k = { Enter: "=", "*": "×", "/": "÷", "-": "−", Backspace: "⌫", Delete: "AC", c: "AC", C: "AC", ",": "." }[e.key] ?? e.key;
     if (k !== "⌫" && !KEYS.some((x) => x[0] === k)) return;
@@ -98,11 +238,18 @@
     return () => clearInterval(beat);
   });
   onMount(() => {
-    const stop = subscribe(({ type, payload }) => { if (type === "slide.visibility") { if ((payload as { visible: boolean }).visible) arrive(); else void save(); } }, () => {});
+    if (tile === "memo") void loadMemoLists();
+    const stop = subscribe(({ type, payload }) => {
+      if (type === "items.changed" && tile === "memo" && (payload as { kind?: string } | null)?.kind === "note") void loadMemoLists();
+      else if (type === "slide.visibility") {
+        if ((payload as { visible: boolean }).visible) { arrive(); if (tile === "memo") void loadMemoLists(); }
+        else void save(true);
+      }
+    }, () => { if (tile === "memo") void loadMemoLists(); });
     arrive();
-    return () => { void save(); void stop.then((f) => f()); };
+    return () => { void save(true); void stop.then((f) => f()); };
   });
-  function arrive() { flow(0, -1); setTimeout(() => area?.focus(), 60); }
+  function arrive() { flow(0, -1); if (!listOpen && !previewDeleted) setTimeout(() => area?.focus(), 60); }
   /** Turned with the finger, five minutes to a mark. */
   function dial(e: PointerEvent) {
     if (e.button !== 0 || goes) return;
@@ -131,15 +278,62 @@
 <Ground {hue} x={(home[0] + 31) / (box.w + 62)} y={home[1] / box.h} rx={tile === "clock" ? 0.8 : 1.1} ry={tile === "memo" ? 0.7 : 0.55} rest={tile === "clock" && side === "timer" ? 0.36 : 0.46} full={1} />
 <div class="root" aria-hidden="true"></div>
 <div class={["tile", tile]} bind:clientWidth={box.w} bind:clientHeight={box.h}>
-  <header><Pix name={tile === "calendar" ? "schedule" : tile === "weather" ? "weather" : tile === "memo" ? "notes" : tile === "clock" || tile === "calc" ? tile : tile === "media" ? "music" : lists[tile][1]} size={13} /><b>{NAMES[tile]}</b><span></span>
-    {#if tile === "memo"}<button type="button" aria-label="이전 메모" disabled={place <= 0 && !(place < 0 && notes.length)} onclick={() => other(place < 0 ? 1 : -1)}><Pix name="left" size={11} /></button><button type="button" aria-label="다음 메모" disabled={place < 0 || place >= notes.length - 1} onclick={() => other(1)}><Pix name="right" size={11} /></button><button type="button" aria-label="새 메모" title="새 메모" onclick={fresh}><Pix name="plus" size={11} /></button>
-    {:else if tile === "clock"}<div class="seg" role="radiogroup" aria-label="시계">{#each [["timer", "타이머"], ["alarm", "알람"]] as const as [k, name] (k)}<button type="button" role="radio" aria-checked={side === k} onclick={() => turnTo(k)}>{name}</button>{/each}</div>{/if}
-    <button type="button" aria-label="접기" title="접기" onclick={close}><Pix name="down" size={11} /></button></header>
+  <header class={{ memo: tile === "memo" }}>
+    {#if tile === "memo"}
+      {#if listOpen && memoTrash}
+        <button type="button" data-esc aria-label="메모 목록" title="메모 목록" onclick={() => { memoQuery = ""; memoTrash = false; }}><Pix name="left" size={11} /></button>
+      {:else}
+        <button type="button" aria-label={listOpen ? "메모 편집으로" : "메모 목록"} aria-pressed={listOpen} title="메모 목록" onclick={() => void toggleList()}><Pix name="list" size={11} /></button>
+      {/if}
+      <b>{listOpen && memoTrash ? "최근 삭제" : previewDeleted ? "최근 삭제" : "메모"}</b><span></span>
+      {#if !listOpen && !previewDeleted}
+        <button type="button" aria-label="?? ??" disabled={!notes.length || place === 0} onclick={() => other(place < 0 ? 0 : place - 1)}><Pix name="left" size={11} /></button>
+        <button type="button" aria-label="?? ??" disabled={place < 0 || place >= notes.length - 1} onclick={() => other(place + 1)}><Pix name="right" size={11} /></button>
+        <button type="button" aria-pressed={pinned} aria-label={pinned ? "고정 해제" : "위에 고정"} title={pinned ? "고정 해제" : "위에 고정"} disabled={isNoteEmpty(text)} onclick={() => void togglePin()}><Pix name="pin" size={10} /></button>
+        {#if id}<button type="button" class="danger" aria-label="삭제" title="삭제" onclick={() => { if (!id) return; const cur = notes.find((n) => n.id === id) ?? { id, text, updatedAt: new Date().toISOString() }; void deleteNote(cur); }}><Pix name="close" size={10} /></button>{/if}
+      {/if}
+      {#if !(listOpen && memoTrash)}
+        <button type="button" aria-label="새 메모" title={`새 메모 (${shortcut})`} onclick={() => void fresh()}><Pix name="plus" size={11} /></button>
+      {/if}
+    {:else}
+      <Pix name={tile === "calendar" ? "schedule" : tile === "weather" ? "weather" : tile === "clock" || tile === "calc" ? tile : tile === "media" ? "music" : lists[tile][1]} size={13} /><b>{NAMES[tile]}</b><span></span>
+      {#if tile === "clock"}<div class="seg" role="radiogroup" aria-label="시계">{#each [["timer", "타이머"], ["alarm", "알람"]] as const as [k, name] (k)}<button type="button" role="radio" aria-checked={side === k} onclick={() => turnTo(k)}>{name}</button>{/each}</div>{/if}
+    {/if}
+    <button type="button" aria-label="접기" title="접기" onclick={close}><Pix name="down" size={11} /></button>
+  </header>
 
   {#if tile === "calendar" || tile === "weather"}
     <Forecast {tile} />
   {:else if tile === "memo"}
-    <Gate id="focus" pic="notes" name="메모" hue="sun" {act}><textarea bind:this={area} bind:value={text} oninput={wrote} onblur={() => void save()} aria-label="메모" placeholder="메모" spellcheck="false"></textarea></Gate>
+    <Gate id="focus" pic="notes" name="메모" hue="sun" {act}>
+      {#if listOpen}
+        <NoteList
+          compact
+          {notes}
+          {deletedNotes}
+          activeId={id}
+          bind:query={memoQuery}
+          bind:trash={memoTrash}
+          onopen={(n, d) => void openNote(n, d)}
+          onpin={(n) => void togglePinRow(n)}
+          ondelete={(n) => void deleteNote(n)}
+          onrestore={(n) => void restoreNote(n)}
+          onerase={(n) => void eraseNote(n)}
+          oncleartrash={() => void clearTrash()}
+        />
+      {:else}
+        <textarea bind:this={area} bind:value={text} oninput={wrote} onblur={() => void save(false)} readonly={previewDeleted} aria-label={previewDeleted ? "삭제된 메모" : "메모"} placeholder="메모" spellcheck="false"></textarea>
+        {#if previewDeleted && id}
+          {const current = $derived(deletedNotes.find((n) => n.id === id))}
+          {#if current}
+            <div class="line">
+              <button class="btn" type="button" onclick={() => void restoreNote(current)}>복구</button>
+              <button class="btn danger" type="button" onclick={() => void eraseNote(current)}>영구 삭제</button>
+            </div>
+          {/if}
+        {/if}
+      {/if}
+    </Gate>
   {:else if tile === "calc"}
     <div class="out"><small>{sum.said}</small><small>{sum.line}</small><output aria-live={hit === "=" ? "polite" : "off"} aria-label={spoken(sum)} style:font-size={`${Math.min(46, 330 / Math.max(7, sum.shown.length))}px`}>{sum.shown}</output></div>
     <div class="keys">{#each KEYS as [k, name, kind] (k)}<button type="button" class={[kind, { hit: hit === k }]} aria-label={name} onclick={() => touch(k)}>{k}</button>{/each}</div>
@@ -167,7 +361,8 @@
   .root { position: fixed; inset: auto 0 0; z-index: -1; height: 104px; background: linear-gradient(to top, #000 14px, #0000); pointer-events: none; }
   /* The hollows at both sides belong to the form, not to the page. */
   .tile { position: fixed; inset: 0 var(--end); display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 8px; color: #fff; --text: #fff; --dim: #ffffffd6; --line: #ffffff24; --hover: #ffffff1f; --entry: #ffffff1a; --selected: #fff; --on-selected: #0a0c11; --focus: #fff; --surface: #ffffff1f; color-scheme: dark; }
-  header { display: flex; align-items: center; gap: 7px; height: 26px; font-size: 12.5px; } header span { flex: 1; } header > button { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: #ffffff14; } header > button:hover:not(:disabled) { background: #ffffff2e; } header > button:disabled { opacity: 0.35; }
+  header { display: flex; align-items: center; gap: 7px; height: 26px; font-size: 12.5px; } header.memo { gap: 5px; } header span { flex: 1; } header > button { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: #ffffff14; } header > button:hover:not(:disabled) { background: #ffffff2e; } header > button[aria-pressed="true"] { background: #fff; color: #0a0c11; } header > button.danger:hover:not(:disabled) { background: #ff453a40; color: #ff6961; } header > button:disabled { opacity: 0.35; }
+  .line .btn.danger { color: #ff6961; }
   .seg button { min-height: 24px; padding: 0 11px; font-size: 12px; } .line .seg { border-radius: 19px; } .line .seg button { min-height: 32px; border-radius: 16px; }
   textarea { flex: 1; min-height: 0; padding: 13px 14px; border: 0; border-radius: 17px; background: #ffffff12; color: inherit; font: inherit; font-size: 15px; line-height: 1.5; resize: none; user-select: text; -webkit-user-select: text; } textarea:focus-visible { outline: none; background: #ffffff1a; }
   .out { display: grid; align-content: end; justify-items: end; flex: 1; min-height: 0; padding: 0 6px; font-variant-numeric: tabular-nums; } .out small { min-height: 17px; font-size: 12px; color: var(--dim); } output { font-weight: 300; line-height: 1.15; user-select: text; -webkit-user-select: text; }

@@ -233,6 +233,14 @@ impl Card {
 }
 
 struct Flag(HANDLE);
+impl Drop for Flag {
+    fn drop(&mut self) {
+        // SAFETY: CreateEventW gives us exactly one owned handle.
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
 impl Flag {
     /// One the person at the computer may raise, and nothing else.
     fn new(name: PCWSTR) -> Done<Self> {
@@ -255,16 +263,47 @@ impl Flag {
         unsafe { WaitForSingleObject(self.0, 0) == WAIT_OBJECT_0 }
     }
 }
-fn part(exe: &str, with: &[&str]) -> Done<Child> {
-    let log = std::fs::File::create(home().join(format!("{exe}.log"))).map_err(at("log"))?;
-    let too = log.try_clone().map_err(at("log"))?;
+fn part(exe: &str, with: &[&str]) -> Command {
     let mut c = Command::new(home().join(format!("{exe}.exe")));
     c.args(with).current_dir(home()).creation_flags(CREATE_NO_WINDOW.0);
-    c.stdin(Stdio::piped()).stdout(log).stderr(too).spawn().map_err(at("part"))
+
+    // Never spool the radio's raw output (including network identifiers) to disk.
+    c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    c
+}
+fn start_radio(with: &[&str], station: Shared, begun: Instant) -> Done<Child> {
+    let mut c = part("winawdl_radio", with);
+    let (mut reader, writer) = std::io::pipe().map_err(at("pipe"))?;
+    c.stdout(writer.try_clone().map_err(at("pipe"))?).stderr(writer);
+    let mut child = c.spawn().map_err(at("part"))?;
+    let result = std::thread::Builder::new().spawn(move || {
+        let mut buf = [0; 8192];
+        let mut line = Vec::new();
+        while let Ok(n) = reader.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            for &byte in &buf[..n] {
+                if byte == b'\n' {
+                    station.lock().unwrap_or_else(std::sync::PoisonError::into_inner).line(&line, begun.elapsed());
+                    line.clear();
+                } else if line.len() < 65536 {
+                    line.push(byte);
+                }
+            }
+        }
+    });
+    if result.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("pipe".into());
+    }
+    Ok(child)
 }
 fn ended(c: &mut Child) -> bool {
     !matches!(c.try_wait(), Ok(None))
 }
+type Shared = std::sync::Arc<std::sync::Mutex<Station>>;
 #[derive(Default)]
 struct Station {
     joined: bool,
@@ -296,7 +335,8 @@ impl Station {
         }
     }
     fn expired(&self, now: Duration) -> bool {
-        (!self.joined && now >= Duration::from_secs(25)) || self.lost.is_some_and(|t| now - t > Duration::from_secs(40))
+        (!self.joined && now >= Duration::from_secs(25))
+            || self.lost.is_some_and(|t| now.saturating_sub(t) > Duration::from_secs(40))
     }
 }
 
@@ -316,44 +356,136 @@ fn station_deadlines() {
     assert!(s.expired(sec(142)));
 }
 
+#[derive(Default)]
+struct LinkPolicy {
+    failures: Vec<Duration>,
+    retry: Duration,
+    pending: bool,
+}
+#[derive(PartialEq, Eq, Debug)]
+enum Action {
+    Rest,
+    Wait,
+    Start,
+    Restore,
+}
+
+impl LinkPolicy {
+    fn step(&mut self, now: Duration, rest: bool, running: bool) -> Action {
+        if running {
+            self.pending = !rest;
+            return if rest { Action::Rest } else { Action::Wait };
+        }
+        if self.pending {
+            self.pending = false;
+            self.failures.retain(|at| now.saturating_sub(*at) < Duration::from_secs(600));
+            self.failures.push(now);
+            if self.failures.len() >= 3 {
+                return Action::Restore;
+            }
+            self.retry = now + Duration::from_secs(5 << self.failures.len());
+        }
+        if rest {
+            return Action::Rest;
+        }
+        if now < self.retry {
+            return Action::Wait;
+        }
+        self.pending = true;
+        Action::Start
+    }
+}
+
+#[test]
+fn link_retries_and_planned_rest() {
+    use Action::*;
+    let mut p = LinkPolicy::default();
+    let s = Duration::from_secs;
+    assert_eq!(p.step(s(0), false, false), Start);
+    assert_eq!(p.step(s(1), true, true), Rest);
+    assert_eq!(p.step(s(2), false, false), Start);
+    assert_eq!(p.step(s(3), false, false), Wait);
+    assert_eq!(p.step(s(4), true, false), Rest);
+    assert_eq!(p.step(s(5), false, false), Wait);
+    assert_eq!(p.step(s(13), false, false), Start);
+    assert_eq!(p.step(s(14), false, false), Wait);
+    assert_eq!(p.step(s(34), false, false), Start);
+    assert_eq!(p.step(s(35), false, false), Restore);
+}
+
+fn stop_link(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 fn speak(card: &Card, stop: &Flag, alive: &Flag) -> Done {
     let firmware = home().join("firmware").to_string_lossy().into_owned();
     let mut how: Vec<&str> = card.profile.args.split(' ').collect();
     how.extend(["--firmware", &firmware]);
     let config = wlan::file();
     how.extend(["--sta-config", config.to_str().ok_or("station path")?]);
-    let mut radio = part("winawdl_radio", &how).map_err(|_| "net")?;
+    let rest = Flag::new(w!(r"Global\ChakAirRest"))?;
+    let wake = Flag::new(w!(r"Global\ChakAirWake"))?;
+    let outage = Flag::new(w!(r"Global\ChakAirOffline"))?;
+    let station = Shared::default();
     let begun = Instant::now();
+    let mut radio = start_radio(&how, station.clone(), begun).map_err(|_| "radio")?;
     std::thread::sleep(Duration::from_millis(1000));
-    let mut link = part("awdld", &["-c", "149", "-r"]);
+    let mut link: Option<Child> = None;
+    let mut resting = None;
+    let mut asleep = false;
+    let mut policy = LinkPolicy::default();
     let mut heard = begun;
-    let mut next_link = begun;
-    let mut log = std::fs::File::open(home().join("winawdl_radio.log"));
-    let mut station = Station::default();
-    let mut tail = Vec::new();
+
+    let mut joined = false;
+    let mut lost = false;
+    let mut announced = false;
+    let mut meter = crate::meter::Meter::default();
     let mut end = Ok(());
+    let mut offline = None;
+    let mut last_tick = Duration::ZERO;
+    let mut wall = std::time::SystemTime::now();
+
     while !stop.is_up() {
         let now = begun.elapsed();
-        let joined = station.joined;
-        if let Ok(f) = &mut log {
-            let _ = f.take(65536).read_to_end(&mut tail);
-            if let Some(i) = tail.iter().rposition(|b| *b == b'\n') {
-                for line in tail[..i].split(|b| *b == b'\n') {
-                    station.line(line, now);
-                }
-                tail.drain(..=i);
-            }
-            if tail.len() > 65536 {
-                tail.clear();
-            }
+        let current = std::time::SystemTime::now();
+        let gap = (now - last_tick).max(current.duration_since(wall).unwrap_or_default());
+        wall = current;
+        let resumed = gap >= Duration::from_secs(15);
+        last_tick = now;
+        if resumed {
+            heard = Instant::now();
+            offline = None;
+            resting = None;
         }
-        if station.expired(now) || ended(&mut radio) {
+        let (connected, disconnected, expired) = {
+            let mut s = station.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if resumed && s.lost.is_some() {
+                s.lost = Some(now);
+            }
+            (s.joined, s.lost.is_some(), s.expired(now))
+        };
+        if outage.is_up() {
+            offline = Some(now);
+        }
+        let down = offline.is_some_and(|t| now - t < Duration::from_secs(7));
+        meter.sample(&radio, link.as_ref(), now, !connected || disconnected || down);
+        if ended(&mut radio) {
+            end = Err("radio".into());
+            break;
+        }
+        if expired {
             end = Err("net".into());
             break;
         }
-        if !joined && station.joined {
-            note("on net");
+        if !joined && connected {
+            joined = true;
             let _ = wlan::clear();
+        }
+        if lost != disconnected || (connected && !lost && !disconnected && !announced) {
+            lost = disconnected;
+            announced = true;
+            note(if lost { "rejoining" } else { "on net" });
         }
         if alive.is_up() {
             heard = Instant::now();
@@ -361,17 +493,58 @@ fn speak(card: &Card, stop: &Flag, alive: &Flag) -> Done {
         if heard.elapsed() > SILENT {
             break;
         }
-        // A broken AirDrop link must not tear down a working station.
-        if Instant::now() >= next_link && link.as_mut().map_or(true, ended) {
-            link = part("awdld", &["-c", "149", "-r"]);
-            next_link = Instant::now() + Duration::from_secs(5);
+        if rest.is_up() {
+            resting = Some(now);
         }
-        std::thread::sleep(Duration::from_millis(200));
+        if wake.is_up() {
+            resting = None;
+        }
+        // Lost control or an older app must default to discoverable.
+        if resting.is_some_and(|at| now - at >= Duration::from_secs(18)) {
+            resting = None;
+        }
+        let running = link.as_mut().is_some_and(|child| !ended(child));
+        if !running {
+            if let Some(child) = link.take() {
+                meter.finish_link(&child);
+            }
+        }
+        match policy.step(now, resting.is_some(), running) {
+            Action::Rest => {
+                if let Some(mut child) = link.take() {
+                    stop_link(&mut child);
+                    meter.finish_link(&child);
+                    asleep = true;
+                }
+            }
+            Action::Start => {
+                link = part("awdld", &["-c", "149", "-r"]).spawn().ok();
+                if asleep && link.is_some() {
+                    meter.woke();
+                    asleep = false;
+                }
+            }
+            Action::Wait => {}
+            Action::Restore => {
+                end = Err("link".into());
+                break;
+            }
+        }
+        // Auto-reset wake event. Process it here so a cold link starts without a polling delay.
+        if resting.is_some() {
+            // SAFETY: this event is owned by the helper for the entire loop.
+            if unsafe { WaitForSingleObject(wake.0, 1500) } == WAIT_OBJECT_0 {
+                let _ = rest.is_up();
+                resting = None;
+            }
+        } else {
+            std::thread::sleep(Duration::from_millis(750));
+        }
     }
-    if let Ok(l) = &mut link {
-        let _ = l.kill();
-        let _ = l.wait();
+    if let Some(l) = &mut link {
+        stop_link(l);
     }
+    meter.flush(&radio, link.as_ref());
     // It lays the card down properly when it is told so, which it cannot when it is killed.
     if let Some(mut i) = radio.stdin.take() {
         let _ = i.write_all(b"quit\n").and_then(|()| i.flush());

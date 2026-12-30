@@ -39,6 +39,14 @@
 | 검색에서 고른 줄에 Slide Over 단추(⌥+Enter) | `Palette.svelte` | **맥에도 적용된다.** |
 | 앱 안에서 업데이트 | `settings/Update.svelte` | 윈도우만. 맥에서는 숨긴다. 같은 방식을 쓰려면 서명 열쇠와 주소를 따로 둔다 |
 
+### 메모 목록 (2026-12-30, ISSUES 80)
+
+- 공통 메모 화면(`Tile.svelte`, `today/Notes.svelte`, 새 공용 목록 `today/NoteList.svelte`, 순수 도우미 `today/noteModel.ts`)에 목록 보기, 고정, 검색, 옆으로 밀기·우클릭 삭제, 30일 ‘최근 삭제’, 빈 메모 자동 정리, 새 메모 단축키(`Ctrl+N`, Mac `⌘N`)를 넣었다.
+- 검색 창(`Palette.svelte`)에서도 메모 제목·내용·초성으로 찾아 해당 메모를 바로 연다.
+- 저장소는 기존 `items` 테이블을 그대로 쓴다(스키마 변경 없음). 메모마다 바뀌지 않는 `id`, `createdAt`, `updatedAt`, `deletedAt`을 반환하고 `body.pinned`를 선택 항목으로 추가했다.
+- 새 명령 `items.erase`(`onlyEmpty`/`onlyDeleted` 검사)와 `notes.clear_deleted`를 `focus.rs`, `windows.json`(`main`/`slide`), `lib/api.ts`, `lib/deeds.ts`에 추가했다. `items.list`에 선택 인자 `deleted?: boolean`이 추가됐다.
+- Mac에서 볼 것: `crates/platform-macos`와 `bar.rs`는 고치지 않았다. Dock 메모 카드와 ‘오늘’ 메모 카드에서 왼쪽 위 목록 단추, `⌘N`, 고정, 옆으로 밀기·우클릭 메뉴, ‘최근 삭제’ 복구와 30일 자동 정리, 검색 창에서 메모 열기, 밝은·어두운 테마 표시를 확인한다.
+
 ### 0.6.2 (2026-12-30)
 
 공통 화면은 바뀌지 않았다. `crates/modules/near`에 끝낼 때 다시 멈추게 하는 `settle`이 생겼다. 맥은 이 모듈을 쓰지 않는다.

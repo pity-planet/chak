@@ -1010,3 +1010,31 @@ Windows 웹 화면은 Pretendard Variable을 쓰며 단추, select, input은 글
 | 배터리 · 메모리 사용량 | 합친 타일을 쓰던 곳에 없는 항목만 추가한다. 배터리가 없는 PC에서는 배터리를 숨긴다. |
 
 - 자동 시험. near 8개, Windows 미러링·입력·플레이어 등 36개 통과와 9개 무시, 호스트 관련 48개 통과. UI test 39파일 273개 통과, check 339파일 오류·경고 0. UI build, build:remote와 Windows 대상 워크스페이스 clippy 통과. 앱 실행과 배포는 하지 않았다.
+
+## 2026-12-30 · 80번 메모 목록 (코드 고침, 빌드·시험·실기 확인 전)
+
+### 저장 구조 확인 결과
+- 메모는 이미 SQLite `items` 테이블(`kind = 'note'`)에 여러 개 저장된다. `id`(생성 시 `note-<UUID>`로 부여되어 바뀌지 않음), `created_at`, `updated_at`, `deleted_at` 열이 기존 마이그레이션 4번에 있다.
+- Dock 타일의 `localStorage`(`tile.memo`, `tile.memo.text`)는 마지막으로 연 메모 번호와 첫 줄 미리보기 캐시일 뿐이며 원본은 DB다. DB 스키마는 바꾸지 않았고, 기존 `{ "text", "project"? }` 자료도 그대로 읽힌다.
+
+### 한 것
+- `crates/storage/src/lib.rs`: `NoteRow`, `notes(deleted)`(RFC 3339 시각 기준 최신순 정렬), `note_body`, `purge_expired_notes(30)` / `purge_notes_before`, `remove_note_permanently(id, only_deleted)`, `clear_deleted_notes` 추가 및 단위 시험 3개 추가(고친 시각 정렬·번호 유지, 30일 만료·영구 삭제·비우기, v4 기존 메모 보존).
+- `apps/desktop-host/src/focus.rs`: 메모 본문에 선택 항목 `pinned: bool` 추가(기존 자료는 기본 `false`). `items.list`에 선택 인자 `deleted: bool` 추가, 메모 목록 조회 시 30일 지난 삭제 메모를 자동 영구 삭제하고 고정 우선·고친 순서로 반환(`createdAt`, `updatedAt`, `deletedAt`, `pinned` 포함). `items.erase`(`onlyEmpty`/`onlyDeleted` 서버 검증)와 `notes.clear_deleted` 명령 등록 및 단위 시험 추가.
+- `apps/desktop-host/src/windows.json`, `apps/desktop-ui/src/lib/api.ts`, `apps/desktop-ui/src/lib/deeds.ts`: 두 새 명령과 `NoteItem` 메타데이터·활동 기록 문구 추가.
+- `apps/desktop-ui/src/today/noteModel.ts`, `noteModel.test.ts`: 제목·둘째 줄 앞부분 추출, 날짜 표시, 30일 삭제 표시, 고정·고친 순서 정렬, 빈 메모 판별, `Ctrl+N`/`⌘N` 판별 순수 함수 및 단위 시험 추가.
+- `apps/desktop-ui/src/today/NoteList.svelte`: 공통 목록 보기 추가(고정됨/메모 구분, 첫 줄 제목·둘째 줄 앞부분과 작은 날짜, 찾기, 왼쪽으로 밀어 삭제·복구, 우클릭 floating 메뉴, ‘최근 삭제’ 30일 보관·복구·영구 삭제·2단계 모두 삭제).
+- `apps/desktop-ui/src/today/Notes.svelte`, `apps/desktop-ui/src/Tile.svelte`: 왼쪽 위 목록 단추, `Ctrl+N`/`⌘N` 새 메모, 고정 단추, 삭제 단추, 삭제된 메모 읽기 전용 미리보기, 직렬화된 자동 저장, 떠날 때 빈 메모 자동 영구 삭제, Dock 미리보기 캐시 동기화 반영.
+- `apps/desktop-ui/src/Palette.svelte`: 검색 창에서 메모 제목·내용·초성으로 찾아 최대 6개 표시하고 누르면 ‘오늘’의 해당 메모를 바로 연다.
+- `docs/windows/MAC.md`, `docs/windows/ISSUES.md`: 공통 화면 변경 안내와 80번 항목 추가.
+
+### 확인하지 못한 것
+- 이 작업 환경에서는 터미널 명령을 실행하지 않았다. 따라서 Rust 빌드·`cargo test`·`cargo clippy`·`cargo fmt`, 화면 `npm test`·`npm run check`·`npm run build` 및 실제 앱 실행·클릭·키보드·스와이프 동작은 아직 확인하지 않았다.
+- 다른 쪽에서 돌릴 검사: `cargo test -p ol-storage -p operating-layer`, `cargo clippy --workspace --exclude ol-platform-macos --all-targets -- -D warnings`, `apps/desktop-ui`의 `npm test`, `npm run check`, `npm run build`.
+- 클라우드 연동 방식(2027년 1월 결정 예정)은 정하지 않았으며, 연동에 쓰기 쉽도록 바뀌지 않는 `id`와 `createdAt`·`updatedAt`·`deletedAt`을 유지·반환하는 범위까지만 구현했다.
+
+## 2026-12-31 · Windows 에어드롭 상시 대기 후속 점검 (AX200)
+
+- 이전 커밋의 주기표, BLE 감시, 대기, 복원과 하루 측정을 이어서 점검했다. 주기와 측정 범위는 AIRDROP.md에 있다.
+- 앱과 도우미가 절전 시간을 감지하도록 보완했다. 복귀 때 검색 재시도 지연과 인터넷 단절 판단을 초기화한다. 시작 시 도우미 생존 신호를 확인한다. 대기 직전 AWDL 프로세스가 종료돼도 실패 횟수와 재시도 간격을 유지한다.
+- 오프라인 개발 모드에서 호스트·도우미·전송 모듈 cargo check --tests, Clippy 경고 검사 통과. UI dist가 없어 검사 프로세스에만 Tauri devUrl을 지정했다. 전송 모듈 idle 시험 5개, 도우미 소스에서 분리한 LinkPolicy 단독 시험 1개 통과.
+- 설정용 reason은 호스트가 보낸다. 설정 행은 허용 경로 밖이라 표시 작업은 보류했다. AX200 인터넷 유지, 아이폰 공유 감지, 복원, 배터리 소모와 하루 기록은 실기 미확인이다. 앱·도우미·라디오를 실행하지 않았다.

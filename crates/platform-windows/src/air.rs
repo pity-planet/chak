@@ -204,3 +204,122 @@ impl Drop for Beacon {
         let _ = self.0.Stop();
     }
 }
+
+pub fn internet() -> Option<bool> {
+    use windows::Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation};
+    let profiles = NetworkInformation::GetConnectionProfiles().ok()?;
+    let mut complete = true;
+    for p in profiles {
+        match p.GetNetworkConnectivityLevel() {
+            Ok(NetworkConnectivityLevel::InternetAccess) => return Some(true),
+            Err(_) => complete = false,
+            _ => {}
+        }
+    }
+    complete.then_some(false)
+}
+
+pub fn saving() -> bool {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut status = SYSTEM_POWER_STATUS::default();
+    // SAFETY: Windows writes one structure into local storage.
+    unsafe { GetSystemPowerStatus(&mut status) }.is_ok() && (status.ACLineStatus == 0 || status.SystemStatusFlag == 1)
+}
+
+pub fn rest() -> bool {
+    raise(w!(r"Global\ChakAirRest"))
+}
+pub fn wake() {
+    raise(w!(r"Global\ChakAirWake"));
+}
+
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use windows::Devices::Bluetooth::Advertisement::BluetoothLEAdvertisementReceivedEventArgs as Received;
+use windows::Devices::Bluetooth::Advertisement::{
+    BluetoothLEAdvertisementWatcher as Watcher, BluetoothLEAdvertisementWatcherStatus as Status,
+    BluetoothLEScanningMode,
+};
+
+// Ignore unrelated Apple advertisements. An unfamiliar AirDrop layout means
+// this session cannot rely on the scanner to wake us.
+fn sharing_signal(bytes: &[u8]) -> Option<bool> {
+    if bytes.first() != Some(&5) {
+        return Some(false);
+    }
+    (bytes.len() == 20 && bytes[1] == 18 && bytes[10] == 1).then_some(true)
+}
+
+#[test]
+fn sharing_filter() {
+    assert_eq!(sharing_signal(&[0x10, 4]), Some(false));
+    assert_eq!(sharing_signal(&[5, 18]), None);
+    let mut valid = [0; 20];
+    valid[..2].copy_from_slice(&[5, 18]);
+    valid[10] = 1;
+    assert_eq!(sharing_signal(&valid), Some(true));
+    valid[10] = 2;
+    assert_eq!(sharing_signal(&valid), None);
+}
+
+pub struct Sharing(Watcher, i64, Arc<AtomicBool>, Arc<AtomicBool>);
+impl Sharing {
+    pub fn listen() -> Option<Self> {
+        use windows::Foundation::TypedEventHandler;
+        use windows::Storage::Streams::DataReader;
+        let watcher = Watcher::new().ok()?;
+        watcher.SetScanningMode(BluetoothLEScanningMode::Passive).ok()?;
+        let seen = Arc::new(AtomicBool::new(false));
+        let signal = seen.clone();
+        let reliable = Arc::new(AtomicBool::new(true));
+        let trusted = reliable.clone();
+        let worker = std::thread::current();
+        let token = watcher
+            .Received(&TypedEventHandler::<Watcher, Received>::new(move |_, args| {
+                let Some(args) = args.as_ref() else { return Ok(()) };
+                for item in args.Advertisement()?.GetManufacturerDataByCompanyId(0x004c)? {
+                    let data = item.Data()?;
+                    let mut bytes = [0; 20];
+                    let size = data.Length()? as usize;
+                    let len = size.min(bytes.len());
+                    DataReader::FromBuffer(&data)?.ReadBytes(&mut bytes[..len])?;
+                    match sharing_signal(&bytes[..len]).filter(|_| size == len || bytes[0] != 5) {
+                        Some(true) => {
+                            if !signal.swap(true, Ordering::AcqRel) {
+                                worker.unpark();
+                            }
+                        }
+                        None => {
+                            if trusted.swap(false, Ordering::AcqRel) {
+                                worker.unpark();
+                            }
+                        }
+                        Some(false) => {}
+                    }
+                }
+                Ok(())
+            }))
+            .ok()?;
+        let scan = Self(watcher, token, seen, reliable);
+        scan.0.Start().ok()?;
+        Some(scan)
+    }
+    pub fn reliable(&self) -> bool {
+        self.3.load(Ordering::Acquire)
+    }
+    pub fn sharing(&self) -> Option<bool> {
+        (self.0.Status().ok()? == Status::Started).then(|| self.2.swap(false, Ordering::AcqRel))
+    }
+}
+impl Drop for Sharing {
+    fn drop(&mut self) {
+        let _ = self.0.RemoveReceived(self.1);
+        let _ = self.0.Stop();
+    }
+}
+
+pub fn offline() {
+    raise(w!(r"Global\ChakAirOffline"));
+}
