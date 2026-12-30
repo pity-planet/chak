@@ -29,10 +29,13 @@ fn handle(app: &AppHandle) -> Option<isize> {
 }
 /// The page is made ahead of time, so that the first press shows something as well.
 pub fn prepare(app: &AppHandle) {
-    if app.get_webview_window(LABEL).is_some() {
+    prepare_overlay(app, LABEL);
+}
+fn prepare_overlay(app: &AppHandle, label: &'static str) {
+    if app.get_webview_window(label).is_some() {
         return;
     }
-    let made = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html#hud".into()))
+    let made = WebviewWindowBuilder::new(app, label, WebviewUrl::App(format!("index.html#{label}").into()))
         .title("Sign")
         .decorations(false)
         .transparent(true)
@@ -46,8 +49,12 @@ pub fn prepare(app: &AppHandle) {
         .on_navigation(crate::shell::own_page)
         .build();
     if let Ok(w) = made {
-        let _ = w.set_ignore_cursor_events(true);
-        if let Some(h) = handle(app) {
+        if w.set_ignore_cursor_events(true).is_err() {
+            let _ = w.destroy();
+            return;
+        }
+        if let Ok(hwnd) = w.hwnd() {
+            let h = hwnd.0 as isize;
             let _ = app.run_on_main_thread(move || overlay::bare(h));
         }
     }
@@ -92,6 +99,32 @@ pub fn register(r: &mut Router, handle_: &AppHandle) {
     r.register(read("hud.now"), |_, args| {
         parse_args::<NoArgs>(args)?;
         Ok(NOW.lock().unwrap_or_else(PoisonError::into_inner).clone())
+    });
+    let app = handle_.clone();
+    r.register(write("tour.greeting"), move |_, args| {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Greeting {
+            show: bool,
+        }
+        if parse_args::<Greeting>(args)?.show {
+            let d = crate::slide::display_in_use(&app)?;
+            let screen = d.frame;
+            prepare_overlay(&app, "greeting");
+            if let Some(hwnd) = app.get_webview_window("greeting").and_then(|w| w.hwnd().ok()) {
+                let h = hwnd.0 as isize;
+                let w = (640. * d.scale).min(screen.w);
+                let height = (180. * d.scale).min(screen.h);
+                overlay::put(
+                    h,
+                    Rect::new(screen.x + (screen.w - w) / 2., screen.y + (screen.h - height) / 2., w, height),
+                )?;
+                overlay::show(h)?;
+            }
+        } else if let Some(w) = app.get_webview_window("greeting") {
+            let _ = w.destroy();
+        }
+        Ok(Value::Null)
     });
     // As a key for the brightness, for a chord of the person's own.
     let h = handle_.clone();

@@ -3,6 +3,7 @@
       while there are no numbers. The shape at the edge of the screen shows the same. */
   import { onMount } from "svelte";
   import { call, subscribe, type Spend } from "./lib/api";
+  import { usageRows } from "./lib/usageRows";
   import Toggle from "./settings/Toggle.svelte";
   import { light } from "./look/light.svelte";
 
@@ -81,9 +82,16 @@
     {#each plans.filter(p => !hidden.includes(p.id)) as p (p.id)}
       <div class="card" role="group" aria-label={p.name} {@attach light(() => glow(p))}>
         <div class="line"><b class="grow">{p.id === "codex" ? "GPT (Codex)" : p.name}</b>{#if win && full}<button class="btn" type="button" onclick={() => hide(p.id,true)}>숨기기</button>{/if}{#if p.age}<small>{p.age}</small>{/if}</div>
-        {#each p.windows.filter((w) => w !== null) as w (w.name)}
-          <div class="window"><span>{w.name} <strong>{Math.round(w.used)}%</strong></span><small>{w.reset}</small>
-            <i role="meter" aria-label={`${p.name} ${w.name} 사용량`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(w.used)} aria-valuetext={`${Math.round(w.used)}% ${w.reset}`}><b style:width={`${w.used}%`}></b></i></div>
+        {#each usageRows(win && p.id === "claude", p.windows) as row (row.name)}
+          {const w = $derived(row.value)}
+          {#if w}
+            <div class="window"><span>{w.name} <strong>{Math.round(w.used)}%</strong></span><small>{w.reset}</small>
+              <i role="meter" aria-label={`${p.name} ${w.name} 사용량`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(w.used)} aria-valuetext={`${Math.round(w.used)}% ${w.reset}`}><b style:width={`${w.used}%`}></b></i></div>
+          {:else}
+            <div class="window"><span>{row.name}</span><small>아직 받지 못했습니다</small>
+              <button class="btn" onclick={() => usage("claude")}>사용량 보기</button>
+            </div>
+          {/if}
         {/each}
         {#if win}
           {#if p.tokens != null}<strong>{p.tokens.toLocaleString("ko-KR")} 토큰</strong>{/if}
@@ -103,7 +111,7 @@
             <small>Claude Code 사용량을 조금 씁니다</small>
           {/if}
           <p>{p.id === "gemini" ? "이 PC의 Gemini CLI 대화별 토큰 합계입니다. 웹·앱 사용은 제외합니다." : p.id === "codex" ? "이 PC의 Codex 기록과 CLI가 알려 준 한도입니다." : "이 PC의 Claude Code 상태 표시줄에서 받습니다."}</p>
-          {#if p.windows.some(Boolean) || p.tokens != null}<button class="btn" onclick={() => usage(p.id)}>{p.id === "gemini" ? "API 사용량 페이지" : "공식 사용량"}</button>{/if}
+          {#if (p.id !== "claude" || p.windows.every(Boolean)) && (p.windows.some(Boolean) || p.tokens != null)}<button class="btn" onclick={() => usage(p.id)}>{p.id === "gemini" ? "API 사용량 페이지" : "공식 사용량"}</button>{/if}
         {:else if words(p)}<p role="status">{words(p)}</p>{/if}
         {#if !win}
         {#if p.state === "connect"}<button class="btn strong" type="button" aria-label="Claude 연결" onclick={connect}>연결</button>{/if}
@@ -140,6 +148,7 @@
 
 <style>
   .spend { display: grid; gap: 8px; margin: 8px 0; } .card { display: grid; gap: 10px; margin: 0; padding: 18px 20px; } section.card { margin: 8px 0; } .card > b, .line b { font-size: 17px; font-weight: 700; } .card .btn { justify-self: start; min-width: 96px; min-height: 36px; border-radius: 18px; }
+  .window button { grid-column: 1 / -1; justify-self: end; }
   .window { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 5px 10px; font-variant-numeric: tabular-nums; } .window strong { font-weight: 700; }
   .window i { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: color-mix(in srgb, currentColor 16%, transparent); overflow: hidden; } .window i b { display: block; height: 100%; border-radius: 3px; background: currentColor; }
   details { padding: 4px 20px 8px; border-radius: 20px; background: var(--surface); } .more { display: grid; gap: 12px; padding: 8px 0; } summary { min-height: 34px; align-content: center; font-weight: 600; } .seg { justify-self: start; } .group { margin-top: 8px; }

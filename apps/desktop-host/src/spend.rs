@@ -155,6 +155,10 @@ struct Need {
 fn plan(id: &'static str, s: [Option<Standing>; 2], need: Need, now: i64, offset: i32) -> Plan {
     let window = |i: usize| {
         let s = s[i]?;
+        // A reset is not a new Claude status-line report, even if no local use was seen.
+        if id == "claude" && s.over {
+            return None;
+        }
         let reset = match (s.over, s.resets_at) {
             (true, _) => "초기화됨".into(),
             (false, None) => String::new(),
@@ -863,6 +867,9 @@ mod tests {
         assert_eq!((p.windows[1].is_none(), p.age, p.hint), (true, None, None));
         // Without a figure there is only the way to get one.
         let claude = |figures, line| plan("claude", figures, claude_needs(line), now, 540);
+        let partial = claude([s(0., None, false, None), s(0., None, true, None)], StatusLine::Ours);
+        assert_eq!(partial.windows[0].as_ref().unwrap().used, 0.);
+        assert!(partial.windows[1].is_none());
         let none = claude([None, None], StatusLine::Ours);
         assert_eq!((none.hint.is_some(), none.state), (true, Some("wait")));
         // Figures of before say nothing about a connection that is gone, and one that stands needs no words.

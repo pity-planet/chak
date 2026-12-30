@@ -9,11 +9,13 @@
   import { DropLight, lit, type Aim } from "./look/lamp";
   import { body, center, column, covers, DEPTH, dotBody, list, REACH, ringsBody, SHEET, shape, sheetBody, SIZE } from "./look/meter";
   import { follow } from "./look/paint";
+  import { usageRows } from "./lib/usageRows";
   import Pix from "./look/Pix.svelte";
 
   const LIVELY: Spring = [300, 25], CALM: Spring = [210, 28], WIDE: Spring = [230, 26];
   /** How long the pointer may be away before everything goes back, and how old open figures may get. */
   const AWAY = 400, OLD = 60_000;
+  const usage = () => call("spend.probe", { codex: "claudeusage" }).catch(() => feedback = "사용량 페이지를 열지 못했습니다");
   let feedback = $state("");
   async function probe() {
     feedback = "확인 중…";
@@ -160,10 +162,20 @@
 {#snippet choice(title: string, names: readonly string[], chosen: number, pick: (i: number) => void)}
   <div class="choice"><span>{title}</span><div role="radiogroup" aria-label={title}>{#each names as n, i (n)}<button type="button" role="radio" aria-checked={i === chosen} onclick={() => pick(i)}>{n}</button>{/each}</div></div>
 {/snippet}
+{#snippet missing(name: string)}
+  <div class="missing"><span>{name}</span><small>아직 받지 못했습니다</small><button type="button" class="way" onclick={usage}>사용량 보기</button></div>
+{/snippet}
 {#snippet plan(p: MeterPlan)}
   <section aria-label={p.name}>
-    <header><b>{p.name}</b>{#if p.bars.length}<small>{p.note}</small>{/if}</header>
-    {#each p.bars as b (b.name)}<div class="bar"><span>{b.name}</span><strong>{b.value}</strong><small>{b.reset}</small><i><b style:width={`${Math.min(1, b.share) * 100}%`} style:background={rgb(p.color)}></b></i></div>{:else}{#if p.probe}<button type="button" class="way" onclick={probe}>사용량 보기</button><small role="status">{feedback || "사용량을 아주 조금 씁니다"}</small>{:else}<p>{p.note}</p>{/if}{/each}
+    <header><b>{p.name}</b>{#if p.probe}<button type="button" class="refresh" onclick={probe}>{feedback || "사용량 확인"}</button>{:else if p.bars.length}<small>{p.note}</small>{/if}</header>
+    {#each usageRows(p.name === "Claude", p.bars) as row (row.name)}
+      {const b = $derived(row.value)}
+      {#if b}
+        <div class="bar"><span>{b.name}</span><strong>{b.value}</strong><small>{b.reset}</small><i><b style:width={`${Math.min(1, b.share) * 100}%`} style:background={rgb(p.color)}></b></i></div>
+      {:else}
+        {@render missing(row.name)}
+      {/if}
+    {:else}<p>{p.note}</p>{/each}
   </section>
 {/snippet}
 
@@ -185,10 +197,17 @@
         {#key at}<div class="arm" role="status" style:left={`${x(DEPTH, REACH)}px`} style:top={`${b.at - b.thick / 2}px`}>
           <b>{arm.name}</b><span class={["pin", { on: pinned }]} aria-hidden="true"><Pix name="pin" size={11} /></span>
           {#if "figures" in arm.says}<div class="figures">{#each arm.says.figures as [value, caption] (caption)}<span><strong>{value}</strong><small>{caption}</small></span>{/each}</div>
-          {:else if arm.says.plan.bars.length}<em>{arm.says.plan.note}</em>{#each arm.says.plan.bars as p (p.name)}<div class="line"><small>{p.name}</small><strong>{p.value}</strong><small>{p.reset}</small></div>{/each}
-          {:else if arm.says.plan.probe}
-            <button type="button" class="way" onclick={probe}>사용량 보기</button>
-            <small role="status">{feedback || "사용량을 아주 조금 씁니다"}</small>
+          {:else if arm.says.plan.name === "Claude" || arm.says.plan.bars.length}
+            {const plan = $derived(arm.says.plan)}
+            {#if plan.probe}<button type="button" class="refresh" onclick={probe}>{feedback || "사용량 확인"}</button>{:else}<em>{plan.note}</em>{/if}
+            {#each usageRows(plan.name === "Claude", plan.bars) as row (row.name)}
+            {const p = $derived(row.value)}
+            {#if p}
+              <div class="line"><small>{p.name}</small><strong>{p.value}</strong><small>{p.reset}</small></div>
+            {:else}
+              {@render missing(row.name)}
+            {/if}
+          {/each}
           {:else}<p>{arm.says.plan.note}</p>{/if}
         </div>{/key}{/if}
     {:else if open === "sheet" && sheet}{const b = sheetBody()}
@@ -230,6 +249,11 @@
   .bar { display: grid; grid-template-columns: 34px 1fr auto; align-items: baseline; height: 35px; padding-top: 7px; font-size: 12px; line-height: 16px; } .bar span { opacity: 0.7; } .bar strong { font-size: 13px; } .bar small { font-size: 10.5px; opacity: 0.6; } .bar i { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: #ffffff26; } .bar i b { display: block; min-width: 4px; height: 100%; border-radius: 2px; }
   .low { position: absolute; inset: 278px 18px auto; display: grid; gap: 8px; } .when { position: absolute; inset: 58px 18px auto; }
   .choice { display: grid; grid-template-columns: 80px 1fr; align-items: center; font-size: 12px; font-weight: 500; } .choice div { display: flex; height: 28px; padding: 2px; border-radius: 14px; background: #ffffff17; } .choice button { flex: 1; border-radius: 12px; opacity: 0.6; } .choice button[aria-checked="true"] { background: #ffffff33; opacity: 1; }
+  .refresh { font-size: 11px; background: transparent; text-decoration: underline; }
+  .missing { display: flex; align-items: center; justify-content: space-between; height: 32px; font-size: 11px; }
+  .missing small { font-size: 10px; }
+  .missing .way { height: 22px; font-size: 11px; padding: 0 5px; }
+  .arm .missing { height: 24px; }
   .way { height: 28px; border-radius: 14px; background: #ffffff1f; font-size: 12px; font-weight: 500; } .short { position: absolute; top: 16px; right: 18px; width: 60px; }
   table { position: absolute; inset: 104px 18px auto; width: 236px; border-collapse: collapse; font-size: 12px; } th { font-weight: 500; text-align: left; } td, thead th:not(:first-child) { text-align: right; } tr { height: 22px; } thead th { font-size: 10.5px; font-weight: 400; opacity: 0.5; } tfoot tr { height: 30px; } tfoot :is(th, td) { border-top: 1px solid #ffffff24; font-weight: 700; } tbody th { max-width: 118px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .budget { position: absolute; inset: 330px 18px auto; display: grid; grid-template-columns: 1fr 28px 64px 28px; align-items: center; height: 28px; font-size: 12px; font-weight: 500; text-align: center; } .budget span { text-align: left; } .budget button { height: 28px; border-radius: 14px; background: #ffffff24; font-size: 16px; } .note { position: absolute; left: 18px; top: 377px; font-size: 10px; opacity: 0.5; }

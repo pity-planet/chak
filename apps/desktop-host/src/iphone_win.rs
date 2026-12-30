@@ -974,9 +974,14 @@ pub fn drive(app: &AppHandle, goal: To, computer: Option<&str>) -> AppResult<()>
     if computer.is_none() {
         say(app, About::Phone, "아이폰에 연결하는 중", "잠시만 기다리세요", 12.0);
     }
+    let back = if computer.is_some() {
+        "Ctrl+Alt+마침표(.)를 누르면 이 PC로 돌아옵니다"
+    } else {
+        "Ctrl과 Alt를 함께 누르면 이 PC로 돌아옵니다"
+    };
     let told = Arc::new(move |t: Told| {
         let (title, text, hold) = match t {
-            Told::Began => (format!("{who} 조작 중"), "Ctrl과 Alt를 함께 누르면 이 PC로 돌아옵니다", 5.0),
+            Told::Began => (format!("{who} 조작 중"), back, 5.0),
             Told::Ended => ("이 PC로 돌아왔습니다".into(), "마우스와 키보드가 다시 이 PC를 조작합니다", 2.0),
             Told::Lost => ("연결이 끊겼습니다".into(), "마우스와 키보드가 이 PC로 돌아왔습니다", 4.0),
             Told::Refused => (format!("{who} 조작을 시작하지 못했습니다"), near, 5.0),

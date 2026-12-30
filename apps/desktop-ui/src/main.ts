@@ -28,6 +28,7 @@ const PAGES = {
   rim: () => import("./Rim.svelte"),
   nub: () => import("./Nub.svelte"),
   menu: () => import("./Popup.svelte"),
+  greeting: () => import("./Greeting.svelte"),
   hud: () => import("./Hud.svelte"),
   meter: () => import("./Meter.svelte"),
   main: () => import("./App.svelte"),

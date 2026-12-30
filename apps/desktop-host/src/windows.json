@@ -1,4 +1,7 @@
 {
+  "greeting": [
+    "settings.get"
+  ],
   "main": [
     "activity.clear",
     "activity.list",
@@ -236,6 +239,7 @@
     "timer.view",
     "today.wish",
     "touch.tick",
+    "tour.greeting",
     "update.check",
     "update.install",
     "usage.clear",

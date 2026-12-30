@@ -206,8 +206,8 @@
       snap("left_half", "현재 창을 왼쪽 절반으로"), snap("right_half", "현재 창을 오른쪽 절반으로"), snap("maximize", "현재 창을 화면에 가득 채우기"), snap("center", "현재 창을 가운데로"),
       { id: "restore", group: "창", label: "현재 창을 원래 위치로", run: async () => { await call("window.restore", { id: null }); } },
       ...(canFloat ? [
-        { id: "over-attach", group: "창", label: "현재 앱을 Slide Over로 열기", run: async () => { await call("over.attach", { id: null }); return ""; } },
-        { id: "over-toggle", group: "창", label: "Slide Over 보기/가리기", run: async () => { await call("palette.toggle", {}); await call("over.toggle", {}); return ""; } },
+        { id: "over-attach", pic: "beside" as const, group: "창", label: "현재 앱을 Slide Over로 열기", run: async () => { await call("over.attach", { id: null }); return ""; } },
+        { id: "over-toggle", pic: "beside" as const, group: "창", label: "Slide Over 보기/가리기", run: async () => { await call("palette.toggle", {}); await call("over.toggle", {}); return ""; } },
       ] : []),
       { id: "slide", group: "창", label: "옆 패널 열기", run: async () => { await call("slide.toggle", { page: "windows" }); return ""; } },
       { id: "dock", group: "창", label: "모든 앱 보기", run: async () => { await call("slide.toggle", { page: "dock" }); return ""; } },
@@ -329,7 +329,7 @@
   <Give found={giving} close={() => { giving = undefined; queueMicrotask(() => input?.focus()); }} />
 {/if}
 {#snippet besideButton(item: Item)}
-  <button type="button" class="beside" aria-label={item.label + " Slide Over로 열기"} onclick={(e) => { e.stopPropagation(); void run(item, true); }}>Slide Over</button>
+  <button type="button" class="beside" aria-label={item.label + " Slide Over로 열기"} onclick={(e) => { e.stopPropagation(); void run(item, true); }} title="Slide Over로 열기"><Pix name="beside" size={13} /></button>
 {/snippet}
 <div class="palette" inert={!!giving} role="presentation" onmousedown={(e) => { if (e.target !== input) e.preventDefault(); }}>
   <div class={["head", { windows: !MAC }]}><input bind:this={input} bind:value={query} onkeydown={onKey} type="text" placeholder={look === "files" ? "파일 이름" : look === "phone" ? "아이폰 알림 검색" : "검색"} spellcheck="false" autocomplete="off"

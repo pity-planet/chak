@@ -27,7 +27,7 @@ const DEEDS: readonly (readonly [string, string, Pic, string])[] = [
   ["center", "창 가운데", "center", "창"],
   ["back", "창 되돌리기", "undo", "창"],
   ["over", "Slide Over 열기", "beside", "창"],
-  ["over_add", "Slide Over로", "layouts", "창"],
+  ["over_add", "Slide Over로", "beside", "창"],
   ["memo", "새 메모", "notes", "도구"],
   ["timer_5", "타이머 5분", "timer", "도구"],
   ["timer_10", "타이머 10분", "timer", "도구"],

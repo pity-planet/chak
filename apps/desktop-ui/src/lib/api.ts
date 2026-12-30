@@ -878,6 +878,7 @@ interface Commands {
   "meter.tell": [MeterTell, null];
   "meter.grab": [{ x: number; y: number }, null];
   "brightness.step": [{ up: boolean }, null];
+  "tour.greeting": [{ show: boolean }, null];
   "hud.now": [Record<string, never>, HudSign | null];
   "menu.flow": [Record<string, never>, MenuFlow | null];
   "menu.size": [{ turn: number; size: { w: number; h: number; sub: readonly [number, number, number] | null } }, null];

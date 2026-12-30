@@ -254,6 +254,10 @@ mod tests {
     }
     #[test]
     fn a_status_line_gives_four_numbers() {
+        for (key, expected) in [("five_hour", [Some(0.), None]), ("seven_day", [None, Some(0.)])] {
+            let partial = json!({"rate_limits":{(key):{"used_percentage":0}}});
+            assert_eq!(used(&Limits::from_status_line(&partial, NOW), NOW), expected);
+        }
         let whole = json!({ "session_id": "x", "cwd": "/secret", "rate_limits": {
             "five_hour": { "used_percentage": 23.5, "resets_at": NOW + 60 },
             "seven_day": { "used_percentage": 41, "resets_at": NOW + 600 } } });
