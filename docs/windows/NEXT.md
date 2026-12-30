@@ -1,0 +1,2 @@
+- 111 저장 단추·폴더 열기·오류 설명·기본 꺼짐 ‘찍으면 바로 저장’ 추가. shot::tests 12개 통과(시험용 빈 웹 자산 목록). 실제 창·구역·전체 선택과 그린 뒤 저장은 Windows에서 확인 필요. apps/desktop-ui/src/Shot.svelte:258, apps/desktop-host/src/shot_win.rs:78, shot.rs:673.
+- 112 최대화 즉시 표시·전체 화면 300ms 대기·숨은 포인터 제외·맨 위 표시 구현. veil::tests 6개 통과. 영상·게임·다중 모니터와 다른 가장자리 기능을 함께 켠 동작은 실기 확인 필요. crates/platform-windows/src/veil.rs:371,384,593.

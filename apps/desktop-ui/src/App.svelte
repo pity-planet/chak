@@ -95,6 +95,10 @@
   });
 
   /** Runs a user action and shows the host's own reason when it is refused. */
+  let autoShot = $state(false);
+  $effect(() => {
+    if (!mac && page === "shot") void act(async () => { autoShot = await call("shot.auto", {}); });
+  });
   const act: Act = async (work, done = "") => {
     notice = "";
     bad = false;
@@ -292,6 +296,11 @@
             {:else}
               {const load = $derived(BODIES[page])}
               {#if load}<Lazy {load} props={{ act }} />{/if}
+              {#if !mac && page === "shot"}
+                <div class="group"><div class="row"><span class="grow">찍으면 바로 저장</span>
+                  <Switch checked={autoShot} label="찍으면 바로 저장" onchange={(enabled) => act(async () => { autoShot = await call("shot.auto", { enabled }); })} />
+                </div></div>
+              {/if}
               {#if here.keys}<h2>단축키</h2><Lazy load={() => import("./settings/Hotkeys.svelte")} props={{ act, only: here.keys }} />{/if}
             {/if}
           {/if}

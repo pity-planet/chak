@@ -24,7 +24,7 @@ pub(super) fn text(s: &Shot) -> AppResult<String> {
 pub(super) fn folder(h: &AppHandle) -> AppResult<PathBuf> {
     let fail = || AppError::internal("스크린샷을 저장하지 못했습니다. 사진 폴더를 확인하세요.");
     let dir = h.path().picture_dir().map_err(|_| fail())?.join("Screenshots");
-    std::fs::create_dir_all(&dir).map_err(|_| fail())?;
+    std::fs::create_dir_all(&dir).map_err(|e| AppError::internal(format!("Screenshots 폴더를 만들지 못했습니다. ({e})")))?;
     Ok(dir)
 }
 
@@ -74,7 +74,10 @@ fn take(h: &AppHandle, whole: bool, round: u64) -> AppResult<()> {
         }
         held.last += 1;
         let id = held.last;
-        let picture = Shot { id, room, file, drawn: false, done: Arc::default(), size, scale, screen };
+        let mut picture = Shot { id, room, file, drawn: false, automatic: None, done: Arc::default(), size, scale, screen };
+        if app.store().setting("shot_auto")?.as_deref() == Some("1") {
+            picture.automatic = Some(super::save(h, &picture).map(drop).map_err(|e| e.message.to_string()));
+        }
         canvas(&picture);
         held.page.push(picture);
         id

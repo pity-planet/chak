@@ -11,7 +11,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::{w, Owned, BOOL, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -279,6 +279,7 @@ impl Turn {
 }
 
 struct Seen {
+    edge_since: Option<Instant>,
     h: HWND,
     turn: Turn,
     /// Looks since Explorer took the room.
@@ -300,6 +301,7 @@ fn run(stop: &AtomicBool, want: Want) {
             for h in all {
                 if !seen.iter().any(|s| s.h == h) {
                     seen.push(Seen {
+                        edge_since: None,
                         h,
                         turn: Turn { shown: !want.hides, count: 0 },
                         taken: 0,
@@ -356,6 +358,29 @@ fn beside(screen: RECT, bar: RECT, at: Side) -> RECT {
         Side::Bottom => RECT { bottom: bar.top, ..screen },
     }
 }
+fn covers(screen: RECT, window: RECT, maximized: bool) -> bool {
+    !maximized
+        && window.left <= screen.left
+        && window.top <= screen.top
+        && window.right >= screen.right
+        && window.bottom >= screen.bottom
+}
+
+// Only the monitor with the pointer can start a reveal. The thin bar and
+// other edge windows may own the hit, so use physical coordinates throughout.
+fn reveal(turn: Turn, edge: bool, held: bool, visible: bool, full: bool, elapsed: Duration) -> Turn {
+    if !visible {
+        return Turn::default();
+    }
+    if held || edge && (!full || elapsed >= Duration::from_millis(300)) {
+        return Turn { shown: true, count: 0 };
+    }
+    if full || !turn.shown {
+        return Turn::default();
+    }
+    turn.next(false, false)
+}
+
 fn hide(s: &mut Seen, names: &mut Names, still: bool, (bar, screen, at): (RECT, RECT, Side)) {
     let mut p = POINT::default();
     // SAFETY: a live output; the handles are only asked about.
@@ -365,13 +390,35 @@ fn hide(s: &mut Seen, names: &mut Names, still: bool, (bar, screen, at): (RECT, 
         }
         (GetForegroundWindow(), GetAncestor(WindowFromPoint(p), GA_ROOT))
     };
-    let held = front == s.h
-        || names.opens(front)
-        || s.turn.shown && (inside(p, bar) || inside(p, screen) && names.is_part(under, s.h));
+    let here = inside(p, screen);
+    let edge = at_edge(p, screen, at);
+    let mut cursor = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
+    let mut bounds = RECT::default();
+    // SAFETY: initialized output buffers, foreground handle used only for queries.
+    let (visible, full) = unsafe {
+        let visible = GetCursorInfo(&mut cursor).is_ok() && cursor.flags == CURSOR_SHOWING;
+        let full = here && front != s.h && GetWindowRect(front, &mut bounds).is_ok()
+            && covers(screen, bounds, IsZoomed(front).as_bool());
+        (visible, full)
+    };
+    let elapsed = if visible && edge && full {
+        s.edge_since.get_or_insert_with(Instant::now).elapsed()
+    } else {
+        s.edge_since = None;
+        Duration::ZERO
+    };
+    let held = here && (front == s.h || names.opens(front)
+        || s.turn.shown && (inside(p, bar) || names.is_part(under, s.h)));
     let was = s.turn;
-    s.turn = was.next(at_edge(p, screen, at), held);
+    s.turn = reveal(was, edge, held, visible, full, elapsed);
+    if s.turn.shown && (!was.shown || inside(p, bar) && under != s.h && full) {
+        // SAFETY: raise Explorer's bar without moving it or taking focus.
+        unsafe {
+            let _ = SetWindowPos(s.h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
     if s.turn.shown != was.shown {
-        fade(s, still);
+        fade(s, still || full || !visible);
     // SAFETY: only asks for the style.
     } else if !s.turn.shown && unsafe { GetWindowLongPtrW(s.h, GWL_EXSTYLE) } & CLEAR != CLEAR {
         veil(s.h, 0);
@@ -541,6 +588,25 @@ mod tests {
         assert!(!at_edge(POINT { x: 5, y: 900 }, SCREEN, Side::Left));
         assert!(!at_edge(POINT { x: -1, y: 900 }, SCREEN, Side::Left), "that is the screen beside it");
         assert!(at_edge(POINT { x: 2879, y: 9 }, SCREEN, Side::Right));
+    }
+    #[test]
+    fn fullscreen_waits_only_on_its_own_screen_and_requires_a_pointer() {
+        let start = Turn::default();
+        let wait = |ms| Duration::from_millis(ms);
+        assert!(!covers(SCREEN, SCREEN, true));
+        assert!(covers(SCREEN, SCREEN, false));
+        assert!(!covers(SCREEN, RECT { left: 1, ..SCREEN }, false));
+        assert!(reveal(start, true, false, true, false, wait(0)).shown);
+        assert!(!reveal(start, true, false, true, true, wait(299)).shown);
+        let shown = reveal(start, true, false, true, true, wait(300));
+        assert!(shown.shown);
+        assert!(reveal(shown, false, true, true, true, wait(0)).shown);
+        assert!(!reveal(shown, false, false, true, true, wait(0)).shown);
+        assert!(!reveal(shown, true, true, false, true, wait(400)).shown);
+        let left = RECT { left: -1920, right: 0, ..SCREEN };
+        let point = POINT { x: -1920, y: 12 };
+        assert!(at_edge(point, left, Side::Left));
+        assert!(!at_edge(point, SCREEN, Side::Left));
     }
     #[test]
     fn comes_and_goes() {

@@ -527,8 +527,10 @@ export interface Job {
 }
 
 interface Commands {
-  "shot.image": [{ id?: number }, { id: number; url: string; width: number; height: number; scale: number }];
-  "shot.apply": [{ id: number; png: string }, { id: number }]; "shot.copy": [{ id: number }, Record<string, never>];
+  "shot.auto": [{ enabled?: boolean }, boolean];
+  "shot.folder": [Record<string, never>, Record<string, never>];
+  "shot.image": [{ id?: number }, { saved: boolean; failure: string | null; id: number; url: string; width: number; height: number; scale: number }];
+  "shot.apply": [{ id: number; png: string }, { id: number; copied: boolean }]; "shot.copy": [{ id: number }, Record<string, never>];
   "shot.save": [{ id: number }, { name: string }]; "shot.text": [{ id: number }, { text: string }];
   "shot.start": [{ mode: "area" | "screen" }, Record<string, never>]; "shot.close": [{ id: number }, Record<string, never>];
   "media.status": [Record<string, never>, AmbientState];
