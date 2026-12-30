@@ -36,7 +36,7 @@ __declspec(dllexport) Video *video_open(void) {
 }
 
 __declspec(dllexport) int video_feed(Video *v, const unsigned char *p, int n, unsigned char *out, int side) {
-    if (!v || !p || !out || n <= 0 || side <= 0 || side > 4096) return -1;
+    if (!v || !p || !out || n > 16 * 1024 * 1024 || n <= 0 || side <= 0 || side > 4096) return -1;
     AVPacket *packet = av_packet_alloc();
     if (!packet || av_new_packet(packet, n) < 0) {
         av_packet_free(&packet);

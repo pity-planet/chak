@@ -304,7 +304,7 @@ fn came(app: &AppHandle, said: mirror::Said) {
                         match distance(run, loss, visible) {
                             Distance::Warn if !warned => {
                                 warned = true;
-                                say(&h, About::Phone, "아이폰 연결이 약합니다", "아이폰을 가까이 두세요", 4.);
+                                say(&h, About::Phone, "아이폰 연결이 약합니다.", "아이폰을 가까이 두세요.", 4.);
                             }
                             Distance::Release => {
                                 let _ = a.platform.close_window(id);
@@ -350,20 +350,41 @@ fn came(app: &AppHandle, said: mirror::Said) {
         mirror::Said::Carried(load) => {
             use mirror::Load;
             let (title, text) = match &load {
-                Load::Text => ("아이폰에서 복사한 글을 가져왔습니다", "Ctrl+V로 붙여넣으세요"),
-                Load::Picture => ("아이폰에서 복사한 사진을 가져왔습니다", "Ctrl+V로 붙여넣으세요"),
-                Load::File(name) => ("아이폰에서 파일을 받아 다운로드 폴더에 두었습니다", name.as_str()),
-                Load::Copied => ("아이폰에 사진을 붙였습니다", "안 보이면 붙일 곳을 누르고 Ctrl+V"),
-                Load::Gone => ("아이폰으로 보냈습니다", "아이폰의 파일 앱 › 다운로드에 있습니다"),
-                Load::Nothing => ("옮기지 못했습니다", "아이폰의 잠금을 풀고 다시 하세요"),
+                Load::Text => ("아이폰에서 복사한 글을 가져왔습니다.", "Ctrl+V로 붙여넣으세요."),
+                Load::Picture => ("아이폰에서 복사한 사진을 가져왔습니다.", "Ctrl+V로 붙여넣으세요."),
+                Load::File(name) => ("아이폰에서 파일을 받아 다운로드 폴더에 두었습니다.", name.as_str()),
+                Load::Copied => ("아이폰에 사진을 붙였습니다.", "붙일 곳을 누르고 Ctrl+V를 누르세요."),
+                Load::Gone => ("아이폰으로 보냈습니다.", "아이폰의 파일 앱 › 다운로드에 있습니다."),
+                Load::Nothing => ("옮기지 못했습니다.", "아이폰의 잠금을 풀고 다시 하세요."),
             };
             return say(app, About::Phone, title, text, 4.0);
+        }
+        mirror::Said::Locked => {
+            return say(app, About::Phone, "아이폰이 잠겨 있습니다.", "아이폰의 잠금을 푸세요.", 12.0)
+        }
+        mirror::Said::DeveloperOff => {
+            return say(
+                app,
+                About::Phone,
+                "개발자 모드가 꺼져 있습니다.",
+                "아이폰 설정 › 개인정보 보호 및 보안에서 개발자 모드를 켜세요.",
+                12.0,
+            )
+        }
+        mirror::Said::NotFound => {
+            return say(
+                app,
+                About::Phone,
+                "아이폰을 찾지 못했습니다.",
+                "아이폰과 PC가 같은 Wi-Fi에 연결됐는지 확인하세요.",
+                12.0,
+            )
         }
         mirror::Said::VideoFailed => {
             return say(
                 app,
                 About::Phone,
-                "아이폰 영상을 재생하지 못했습니다",
+                "아이폰 영상을 재생하지 못했습니다.",
                 "설정 › 아이폰에서 아이폰 화면 재생 부품과 그래픽 장치를 다시 검사하세요.",
                 12.0,
             );
@@ -372,18 +393,18 @@ fn came(app: &AppHandle, said: mirror::Said) {
             return say(
                 app,
                 About::Phone,
-                "아이폰 개발용 이미지 설치 실패",
-                "인터넷 연결과 아이폰 개발자 모드를 확인한 뒤 다시 여세요.",
+                "아이폰 개발용 이미지를 설치하지 못했습니다.",
+                "설정 › 아이폰에서 개발용 이미지를 다시 받으세요.",
                 12.0,
             );
         }
-        mirror::Said::PairFailed => return pair_prompt(app, "아이폰에서 페어링이 해제됐습니다"),
+        mirror::Said::PairFailed => return pair_prompt(app, "아이폰이 페어링 확인을 거절했습니다."),
         mirror::Said::Reached(there) => {
             if !there {
                 let note = Note {
                     about: About::Phone,
-                    title: "연결하지 못했습니다".into(),
-                    text: "아이폰과 이 PC를 같은 Wi-Fi에 연결하세요".into(),
+                    title: "연결하지 못했습니다.".into(),
+                    text: "아이폰 화면을 켜세요.".into(),
                     buttons: vec![("다시", "iphone.open", json!({}))],
                     hold: Some(12.0),
                     page: "today",
@@ -396,8 +417,8 @@ fn came(app: &AppHandle, said: mirror::Said) {
             let found = way.is_some();
             keep(app, |p| (p.reach, p.asked) = (way.or(p.reach.take()), true));
             let (title, text) = match found {
-                true => ("다음부터 저절로 연결합니다", "검색이나 알림에서 아이폰을 열면 됩니다"),
-                false => ("화면 미러링 단추를 찾지 못했습니다", "아이폰에서 직접 눌러 연결할 수 있습니다"),
+                true => ("다음부터 저절로 연결합니다.", "검색이나 알림에서 아이폰을 열면 됩니다."),
+                false => ("화면 미러링 단추를 찾지 못했습니다.", "아이폰에서 직접 눌러 연결할 수 있습니다."),
             };
             return say(app, About::Phone, title, text, 6.0);
         }
@@ -485,11 +506,11 @@ pub fn resize(app: &AppHandle, larger: bool) -> AppResult<()> {
 fn by_hand(app: &AppHandle) {
     let tablet = prefs(&app.state::<Arc<App>>()).is_tablet();
     let title = if tablet {
-        "아이패드에서 화면 미러링을 누르세요"
+        "아이패드에서 화면 미러링을 누르세요."
     } else {
-        "아이폰에서 화면 미러링을 누르세요"
+        "아이폰에서 화면 미러링을 누르세요."
     };
-    say(app, About::Phone, title, "제어 센터 › 화면 미러링 › .wildchak", 9.0);
+    say(app, About::Phone, title, "제어 센터에서 화면 미러링을 열고 기기를 선택하세요.", 9.0);
 }
 /// The network of this computer for phones and tablets, with the code their camera reads to join it.
 fn direct() -> AppResult<Value> {
@@ -527,7 +548,7 @@ fn offer(app: &AppHandle) {
     let note = Note {
         about: About::Phone,
         title: "다음부터 저절로 연결할까요?".into(),
-        text: "화면이 5초쯤 스스로 움직입니다".into(),
+        text: "화면이 5초쯤 스스로 움직입니다.".into(),
         buttons: vec![("좋아요", "iphone.learn", json!({})), ("나중에", "iphone.later", json!({}))],
         hold: Some(20.0),
         page: "today",
@@ -542,7 +563,7 @@ fn pair_prompt(app: &AppHandle, title: &str) {
         Note {
             about: About::Phone,
             title: title.into(),
-            text: "케이블로 아이폰을 연결하세요".into(),
+            text: "케이블로 아이폰을 연결하세요.".into(),
             buttons: vec![("시작", "near.pair", json!({}))],
             hold: Some(20.0),
             page: "today",
@@ -562,7 +583,7 @@ fn open(app: &AppHandle) -> AppResult<()> {
         && !prefs(&a).is_tablet()
         && matches!(mirror::keys(), Ok(k) if k.as_ref().is_none_or(|k| !k.paired()))
     {
-        pair_prompt(app, "이 PC는 아직 페어링하지 않았습니다");
+        pair_prompt(app, "이 PC는 아직 페어링하지 않았습니다.");
         return Ok(());
     }
     if !near && !mirror::receiver_there() {
@@ -575,7 +596,7 @@ fn open(app: &AppHandle) -> AppResult<()> {
     }
     refresh_screen(app, &a);
     if near {
-        say(app, About::Phone, "연결하는 중", "아이폰 화면을 켜고 가까이 두세요", 6.0);
+        say(app, About::Phone, "아이폰", "아이폰 화면을 켜세요.", 6.0);
         mirror::open();
         return Ok(());
     }
@@ -583,7 +604,7 @@ fn open(app: &AppHandle) -> AppResult<()> {
         by_hand(app);
         return Ok(());
     };
-    say(app, About::Phone, "연결하는 중", "아이폰 화면을 켜고 가까이 두세요", 12.0);
+    say(app, About::Phone, "아이폰", "아이폰 화면을 켜고 가까이 두세요.", 12.0);
     mirror::reach(&way);
     Ok(())
 }
@@ -665,7 +686,7 @@ fn code(n: &Notice) -> Option<String> {
 fn words(n: &Notice, open: bool) -> (String, String) {
     let app = if n.name.is_empty() { "아이폰" } else { &n.name };
     if !open {
-        return (app.to_owned(), if n.rings { "전화가 왔습니다" } else { "새 알림" }.to_owned());
+        return (app.to_owned(), if n.rings { "전화가 왔습니다." } else { "알림이 도착했습니다." }.to_owned());
     }
     let text = n.text.split_whitespace().collect::<Vec<_>>().join(" ");
     if n.title.is_empty() || n.title == app {
@@ -897,6 +918,14 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         Ok(view(&h))
     });
     let h = handle.clone();
+    r.register(write("iphone.disconnect"), move |_, args| {
+        parse_args::<NoArgs>(args)?;
+        if let Some(id) = mirror::id() {
+            h.state::<Arc<App>>().platform.close_window(&id)?;
+        }
+        Ok(Value::Null)
+    });
+    let h = handle.clone();
     r.register(CommandSpec { sources: UI_AND_HOTKEY, ..write("iphone.open") }, move |_, args| {
         parse_args::<NoArgs>(args)?;
         open(&h).map(|()| Value::Null)
@@ -923,7 +952,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
     r.register(write("iphone.learn"), move |_, args| {
         parse_args::<NoArgs>(args)?;
         keep(&h, |p| p.asked = true);
-        say(&h, About::Phone, "아이폰을 만지지 마세요", "화면 미러링 단추를 찾고 있습니다", 7.0);
+        say(&h, About::Phone, "아이폰을 만지지 마세요.", "화면 미러링 단추를 찾고 있습니다.", 7.0);
         mirror::learn();
         Ok(Value::Null)
     });
@@ -998,18 +1027,14 @@ pub fn drive(app: &AppHandle, goal: To, computer: Option<&str>) -> AppResult<()>
         "아이폰에서 Bluetooth를 켜고 이 PC 가까이에 두세요."
     };
     if computer.is_none() {
-        say(app, About::Phone, "아이폰에 연결하고 있습니다.", "잠시만 기다리세요.", 12.0);
+        say(app, About::Phone, "아이폰에 연결하고 있습니다.", "잠시만 기다려 주세요.", 12.0);
     }
-    let back = if computer.is_some() {
-        "Ctrl+Alt+마침표를 누르면 이 PC로 돌아옵니다."
-    } else {
-        "Ctrl과 Alt를 함께 누르면 이 PC로 돌아옵니다."
-    };
+    let back = "Ctrl+Alt+마침표(숫자판 점 포함)를 누르면 이 PC로 돌아옵니다.";
     let told = Arc::new(move |t: Told| {
         let (title, text, hold) = match t {
             Told::Began => (format!("{who} 기기를 조작하고 있습니다."), back, 5.0),
-            Told::Ended => ("이 PC로 돌아왔습니다".into(), "이 PC에서 마우스와 키보드를 사용할 수 있습니다.", 2.0),
-            Told::Lost => ("연결이 끊겼습니다".into(), "이 PC에서 마우스와 키보드를 사용할 수 있습니다.", 4.0),
+            Told::Ended => ("이 PC로 돌아왔습니다.".into(), "이 PC에서 마우스와 키보드를 사용할 수 있습니다.", 2.0),
+            Told::Lost => ("연결이 끊겼습니다.".into(), "이 PC에서 마우스와 키보드를 사용할 수 있습니다.", 4.0),
             Told::Refused => (format!("{who} 기기를 조작할 수 없습니다."), near, 5.0),
         };
         say(&h, if matches!(t, Told::Began | Told::Ended) { About::Phone } else { About::Trouble }, &title, text, hold);
@@ -1054,7 +1079,7 @@ mod fake {
             std::thread::sleep(Duration::from_secs(1));
             say(News::Notice(Box::new(Notice {
                 silent: true,
-                ..n(4, "메시지", "가상은행", "[가상은행] 인증번호 482913 을 입력하세요")
+                ..n(4, "메시지", "가상은행", "[가상은행] 인증번호 482913 을 입력하세요.")
             })));
             std::thread::sleep(Duration::from_secs(9));
             let call = Notice {
@@ -1101,11 +1126,11 @@ mod tests {
             no: None,
         };
         for (text, want) in [
-            ("[은행] 인증번호 482913 을 입력하세요", Some("482913")),
+            ("[은행] 인증번호 482913 을 입력하세요.", Some("482913")),
             ("인증번호[0072] 유효시간 3분", Some("0072")),
             ("Your verification code is 55021.", Some("55021")),
             ("인증 문의 02-1234-5678, 번호 991204", Some("991204")),
-            ("12000원이 결제되었습니다", None),
+            ("12000원이 결제되었습니다.", None),
             ("인증이 끝났습니다. 2026년 12월 29일 1,200,000원", None),
             ("내일 1530에 봐", None),
         ] {
@@ -1128,7 +1153,7 @@ mod tests {
             no: None,
         };
         assert_eq!(words(&n, true), ("지민".into(), "메시지 · 안녕 내일 봐".into()));
-        assert_eq!(words(&n, false), ("메시지".into(), "새 알림".into()));
+        assert_eq!(words(&n, false), ("메시지".into(), "알림이 도착했습니다.".into()));
         assert_eq!(words(&Notice { title: "메시지".into(), ..n }, true), ("메시지".into(), "안녕 내일 봐".into()));
     }
 }

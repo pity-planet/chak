@@ -247,6 +247,7 @@ fn take(video: HWND) {
     }
 }
 fn lose() {
+    VIEW.store(0, std::sync::atomic::Ordering::Release);
     let (me, pictures, shown) = g(|g| {
         g.video.set(HWND::default());
         (g.me.get(), g.pictures.take(), g.shown.take())
@@ -284,7 +285,14 @@ fn home(me: HWND) -> Rect {
     let (w, h) = (w.round(), h.round());
     Rect::new((a.x + a.w - w - 48.0 * k).round(), (a.y + (a.h - h) / 2.0).round(), w, h)
 }
+static VIEW: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+pub(super) fn visible() -> bool {
+    let h = HWND(VIEW.load(std::sync::atomic::Ordering::Acquire) as _);
+    // SAFETY: read-only queries for the viewer, never the offscreen source.
+    h.is_invalid() || unsafe { IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() }
+}
 fn settle(me: HWND) {
+    VIEW.store(me.0 as isize, std::sync::atomic::Ordering::Release);
     let video = g(|g| g.video.get());
     let on_side = look(video).and_then(|l| lies(&l)).unwrap_or(false);
     g(|g| {
@@ -1177,6 +1185,9 @@ pub fn run(device: Option<String>, pace: f64, caps: bool) {
             hands::News::NotCarried => say("carried nothing"),
             hands::News::VideoFailed => say("video-failed"),
             hands::News::Fading => say("fading"),
+            hands::News::Locked => say("locked"),
+            hands::News::DeveloperOff => say("developer-off"),
+            hands::News::NotFound => say("not-found"),
             hands::News::PairFailed => say("pair-failed"),
             hands::News::ImageFailed => say("image-failed"),
             hands::News::Reached(there) => say(if there { "reached 1" } else { "reached 0" }),

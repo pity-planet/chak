@@ -24,6 +24,7 @@ const BUDGETS: [f64; 12] = [0.0, 5.0, 10.0, 20.0, 30.0, 50.0, 80.0, 120.0, 200.0
 #[serde(default, deny_unknown_fields)]
 struct Prefs {
     on: bool,
+    alerts: bool,
     edge: Edge,
     /// Where on the edge, as a share of the usable height.
     height: f64,
@@ -34,7 +35,7 @@ struct Prefs {
 }
 impl Default for Prefs {
     fn default() -> Self {
-        Self { on: cfg!(windows), edge: Edge::Right, height: 0.5, period: 0, show: 0, budget: 0.0 }
+        Self { alerts: true, on: cfg!(windows), edge: Edge::Right, height: 0.5, period: 0, show: 0, budget: 0.0 }
     }
 }
 impl Prefs {
@@ -45,6 +46,8 @@ impl Prefs {
 
 #[derive(Default)]
 pub struct Spend {
+    #[cfg(windows)]
+    history: Mutex<[Option<Limits>; 2]>,
     book: Mutex<Book>,
     #[cfg(windows)]
     codex: Mutex<Codex>,
@@ -240,11 +243,18 @@ fn codex_plan(app: &AppHandle, records: Limits, now: i64, offset: i32, retry: bo
     use crate::codex_win::Failure;
     let spend = app.state::<Spend>();
     let shown = visible(app);
+    let alerts = load(&app.state::<Arc<App>>()).alerts;
     let mut cache = spend.codex.lock().unwrap_or_else(PoisonError::into_inner);
     let limits = records.newest(cache.limits);
-    let stale = stale_codex(limits, now);
+    let expired = [limits.five, limits.week].into_iter().flatten()
+        .filter_map(|w| w.resets_at.filter(|&end| w.used > 60. && w.at < end && end <= now))
+        .max();
     let due = cache.attempted.is_none_or(|t| t.elapsed().as_secs() >= 600);
-    if shown && !cache.busy && stale && (due || retry) {
+    let check = alerts && expired.is_some_and(|end| {
+        cache.attempted.is_none_or(|t| t.elapsed().as_secs() > (now - end) as u64)
+    });
+    let stale = check || stale_codex(limits, now);
+    if shown && !cache.busy && stale && (due || retry || check) {
         cache.busy = true;
         cache.attempted = Some(std::time::Instant::now());
         let h = app.clone();
@@ -273,15 +283,19 @@ fn codex_plan(app: &AppHandle, records: Limits, now: i64, offset: i32, retry: bo
             Some(Failure::Missing) => "Codex가 없습니다. 공식 설치 안내를 확인하세요.",
             Some(Failure::Login) => "Codex에 로그인하세요.",
             Some(Failure::Retry) => "사용량을 확인하지 못했습니다. 설정에서 사용량 보기를 누르세요.",
-            None => "사용량 정보를 기다리고 있습니다.",
+            None => "사용량을 확인하고 있습니다.",
         }
     };
+    let busy = cache.busy;
+    let failure = cache.failure;
+    drop(cache);
+    observe(app, 0, limits, now);
     let mut result = plan("codex", limits.standing(now, None), Need { state: "use", hint }, now, offset);
-    if stale && (cache.busy || cache.failure.is_some()) {
+    if stale && (busy || failure.is_some()) {
         result.hint = Some(hint);
         result.state = Some("use");
-        if !cache.busy {
-            result.action = Some(match cache.failure {
+        if !busy {
+            result.action = Some(match failure {
                 Some(Failure::Missing) => "install",
                 Some(Failure::Login) => "login",
                 _ => "retry",
@@ -314,6 +328,10 @@ pub fn hear(app: &AppHandle, news: Limits) {
         return;
     }
     let old = told(&state);
+    // An earlier status line is not proof of an early reset. The existing merge keeps
+    // the high figure for the same period, so compare the incoming sample before that merge.
+    #[cfg(windows)]
+    observe(app, 1, news, crate::focus::unix());
     let new = old.hear(news);
     // The status line is drawn for every answer; the same figures again only say that they still hold.
     let at = |l: &Limits| l.five.iter().chain(&l.week).map(|w| w.at).max().unwrap_or(0);
@@ -343,10 +361,13 @@ fn count_up(app: &AppHandle, p: &Prefs) -> AppResult<(Vec<Plan>, Vec<Line>)> {
     let spend = app.state::<Spend>();
     let mut book = spend.book.lock().unwrap_or_else(PoisonError::into_inner);
     book.refresh(&roots, now, &|| state.is_paused());
-    let claude = told(&state).newest(book.claude_refused()).standing(now, book.claude_used_at());
+    let figures = told(&state).newest(book.claude_refused());
+    let claude = figures.standing(now, book.claude_used_at());
     let records = book.codex_limits();
     let report = book.report(p.days(), now, offset);
     drop(book);
+    #[cfg(windows)]
+    observe(app, 1, figures, now);
     #[cfg(windows)]
     let codex = codex_plan(app, records, now, offset, false);
     #[cfg(not(windows))]
@@ -668,6 +689,65 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
 #[cfg(windows)]
 mod probe;
 
+#[cfg(any(test, windows))]
+fn reset_seen(old: ol_spend::limits::Window, new: ol_spend::limits::Window, now: i64, claude: bool) -> bool {
+    if !old.used.is_finite() || !new.used.is_finite() || old.used <= 60.0 || old.at > new.at || now < new.at {
+        return false;
+    }
+    let crossed = old.resets_at.is_some_and(|end| {
+        old.at < end && end <= now && (claude || new.at >= end)
+    });
+    let early = new.at > old.at && new.used <= 20.0 && old.used - new.used >= 50.0;
+    crossed || early
+}
+
+#[cfg(windows)]
+fn observe(app: &AppHandle, index: usize, limits: Limits, now: i64) {
+    let state = app.state::<Arc<App>>();
+    let prefs = load(&state);
+    if state.demo || !active(prefs.on, state.is_enabled(ModuleId::Agent), state.is_paused()) {
+        return;
+    }
+    let spend = app.state::<Spend>();
+    let mut history = spend.history.lock().unwrap_or_else(PoisonError::into_inner);
+    let prev = history[index].unwrap_or_default();
+    let mut next = prev.newest(limits);
+    let mut names = Vec::new();
+    for (before, after, name) in [(prev.five, &mut next.five, "5시간"), (prev.week, &mut next.week, "주간")] {
+        let (Some(old), Some(fresh)) = (before, *after) else { continue };
+        if reset_seen(old, fresh, now, index == 1) {
+            if fresh.at == old.at {
+                // Consume a scheduled Claude reset even while the status line is silent.
+                *after = Some(ol_spend::limits::Window { used: 0., at: now, resets_at: None });
+            }
+            names.push(name);
+        }
+    }
+    history[index] = Some(next);
+    drop(history);
+    if prefs.alerts && !names.is_empty() && crate::meter::can_notify(app) {
+        state.bus.publish("meter.changed", None, json!({ "reset": names, "assistant": (if index == 0 { "Codex" } else { "Claude" }) }));
+    }
+}
+
+#[test]
+fn resets_require_high_usage_and_confirmation() {
+    use ol_spend::limits::Window;
+    let old = Window { used: 61., resets_at: Some(1000), at: 800 };
+    assert!(!reset_seen(old, old, 999, true));
+    assert!(reset_seen(old, old, 1000, true));
+    assert!(!reset_seen(old, old, 1000, false));
+    assert!(!reset_seen(old, Window { at: 700, used: 0., ..old }, 1000, false));
+    assert!(!reset_seen(old, Window { at: 900, used: 0., ..old }, 899, true));
+    assert!(reset_seen(old, Window { at: 1001, ..old }, 1001, false));
+    let early = Window { at: 900, used: 3., ..old };
+    assert!(reset_seen(old, early, 900, false));
+    assert!(!reset_seen(early, early, 901, false));
+    assert!(!reset_seen(old, Window { used: f64::NAN, ..early }, 1000, false));
+    assert!(!reset_seen(Window { used: 60., ..old }, early, 900, false));
+    assert!(!reset_seen(old, Window { used: 55., ..early }, 900, true));
+}
+
 #[cfg(windows)]
 fn agy() -> Option<std::path::PathBuf> {
     std::env::var_os("LOCALAPPDATA")
@@ -739,19 +819,11 @@ fn watch(app: &AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(60));
         if !visible(&h) {
+            *h.state::<Spend>().history.lock().unwrap_or_else(PoisonError::into_inner) = [None; 2];
             h.state::<Spend>().watching.store(false, Ordering::Release);
             break;
         }
-        let spend = h.state::<Spend>();
-        let due = spend
-            .codex
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .attempted
-            .is_none_or(|t| t.elapsed().as_secs() >= 600);
-        if due {
-            shape::paint(&h);
-        }
+        shape::paint(&h);
     });
 }
 pub fn register(r: &mut Router, handle: &AppHandle) {
@@ -863,6 +935,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             #[cfg(windows)]
             {
                 let spend = h.state::<Spend>();
+                *spend.history.lock().unwrap_or_else(PoisonError::into_inner) = [None; 2];
                 let mut cache = spend.codex.lock().unwrap_or_else(PoisonError::into_inner);
                 cache.limits = Limits::default();
                 cache.failure = None;
@@ -956,7 +1029,7 @@ mod tests {
         // As version 0.2.0 wrote it: percent was the first choice, and there was no height.
         let old = r#"{"on":true,"edge":"left","period":1,"show":0,"budget":20.0}"#;
         let p: Prefs = serde_json::from_str(old).unwrap();
-        assert_eq!(p, Prefs { on: true, edge: Edge::Left, height: 0.5, period: 1, show: 0, budget: 20.0 });
+        assert_eq!(p, Prefs { alerts: true, on: true, edge: Edge::Left, height: 0.5, period: 1, show: 0, budget: 20.0 });
         let new = serde_json::to_string(&Prefs { height: 0.12, ..p }).unwrap();
         assert_eq!(serde_json::from_str::<Prefs>(&new).unwrap().height, 0.12);
     }
@@ -972,8 +1045,8 @@ mod tests {
             540,
         );
         let [five, week] = p.windows.map(Option::unwrap);
-        assert_eq!((five.name, five.used, five.reset.as_str()), ("5시간", 47.0, "2시간 10분 뒤 초기화됩니다."));
-        assert_eq!((week.name, week.used, week.reset.as_str()), ("주간", 91.0, "토요일 오전 10시 초기화됩니다."));
+        assert_eq!((five.name, five.used, five.reset.as_str()), ("5시간", 47.0, "2시간 10분 뒤에 초기화됩니다."));
+        assert_eq!((week.name, week.used, week.reset.as_str()), ("주간", 91.0, "토요일 오전 10시에 초기화됩니다."));
         assert_eq!((p.age.as_deref(), p.hint, p.state), (Some("25분 전 기준"), None, None));
         // Over: nothing used, and no age for a figure that is no longer shown.
         let p = plan("codex", [s(0.0, None, true, None), None], CODEX_NEEDS, now, 540);

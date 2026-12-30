@@ -11,7 +11,8 @@
   let s = $state<Iphone | null>(null);
   let pad = $state.raw<PadState | null>(null);
   let direct = $state.raw<DirectState | null>(null);
-  let near = $state.raw<NearState | null>(null);
+  type PhoneList = NearState & { phones?: [string, string][] };
+  let near = $state.raw<PhoneList | null>(null);
   let drop = $state.raw<AirDrop | null>(null);
   let pairing=$state(false);
   let saving = $state(false), problem = $state("");
@@ -53,11 +54,31 @@
 
 {#if s}
   {#if near}
+    {#if near.phones && near.phones.length > 1}
+      <label class="row">
+        <span class="grow">화면을 열 아이폰</span>
+        <select class="btn" disabled={near.waits} value={near.phones[0]?.[0]}
+          onchange={(event) => {
+            const select = event.currentTarget;
+            const slot = select.value;
+            select.value = near?.phones?.[0]?.[0] ?? "";
+            act(async () => {
+              // @ts-expect-error Windows adds a device selector to the shared setup command.
+              await call("near.setup", { action: { select: slot } });
+              near = await call("near.get", {});
+            });
+          }}>
+          {#each near.phones as [slot, label], index (slot)}
+            <option value={slot}>{label} · {slot.slice(0, 4)}{index === 0 ? " (선택됨)" : ""}</option>
+          {/each}
+        </select>
+      </label>
+    {/if}
     <PhoneSetup paired={near.paired} refresh={() => { void call("iphone.get", {}).then((v) => (s = v), () => {}); }} />
     <h2>무선으로 바로 연결 (iOS 27 이상)</h2>
     <div class="group">
       {#if near.issue}<div class="row" role="alert">{near.issue}</div>{/if}
-      <div class="row"><span class="grow">{near.pin ? "아이폰에 이 숫자를 넣으세요" : near.paired ? "아이폰을 페어링했습니다" : "이 PC는 아직 페어링하지 않았습니다"}<span class="note">{near.pin ? "아이폰에 나온 칸에 넣으면 끝납니다" : near.waits ? "Apple 기기 앱을 연 채 아이폰을 케이블로 한 번만 꽂고, 아이폰에서 ‘신뢰’를 누르세요. 페어링이 끝날 때까지 케이블을 꽂아 두세요" : near.paired ? "같은 네트워크에서 아이폰 잠금을 풀고 아래 ‘열기’를 누르세요" : "아이폰 화면을 켜고 가까이 두세요"}</span></span>
+      <div class="row"><span class="grow">{near.pin ? "아이폰에 이 숫자를 넣으세요" : near.paired ? "아이폰을 페어링했습니다" : "이 PC는 아직 페어링하지 않았습니다"}<span class="note">{near.pin ? "아이폰에 나온 칸에 넣으면 끝납니다" : near.issue ? "" : near.waits ? "케이블을 그대로 두세요" : near.paired ? "아래 ‘열기’를 누르세요" : "아이폰을 케이블로 연결하세요"}</span></span>
         {#if near.pin}<b class="pin">{near.pin}</b>{:else if near.waits}<State tone="wait" text="아이폰을 기다리는 중" />{:else}<button class={["btn", { strong: !near.paired }]} type="button" onclick={() => act(async () => { near = await call("near.pair", {}); })}>{near.paired ? "다시 페어링 시작" : "시작"}</button>{/if}</div>
     </div>
   {/if}
@@ -83,7 +104,7 @@
       {#if s.receiver && s.screen}<State tone={s.seen ? "good" : "wait"} text={s.seen ? (s.hands ? "화면과 조작 연결됨" : "화면 연결됨") : "기다리는 중"} />{/if}
       <Switch checked={s.screen && s.receiver} disabled={!s.receiver} label="아이폰 화면 받기" describedby="why-screen" onchange={(screen) => set({ screen })} /></div>
       <div class="row"><span class="grow">이 모니터의 아이폰 크기</span><button class="btn" type="button" onclick={() => set({ actual: true })}>실물 크기로</button></div>
-    <div class="row"><span class="grow">아이폰 열기<span class="note">{s.receiver ? "마우스를 아이폰 화면에 올리면 아이폰을, 밖으로 빼면 PC를 씁니다" : "Ctrl과 Alt를 함께 누르면 PC로 돌아옵니다"}</span></span><button class="btn strong" type="button" onclick={() => act(async () => { await call("iphone.open", {}); })}>열기</button></div>
+    <div class="row"><span class="grow">아이폰 열기<span class="note">{s.receiver ? "마우스를 아이폰 화면에 올리면 아이폰을, 밖으로 빼면 PC를 씁니다." : "Ctrl+Alt+마침표(숫자판 점 포함)를 누르면 PC로 돌아옵니다."}</span></span><button class="btn strong" type="button" onclick={() => act(async () => { await call("iphone.open", {}); })}>열기</button></div>
     {#if s.receiver && !near?.paired}<div class="row"><span class="grow">저절로 연결<span class="note">{s.reach ? "아이폰을 열면 Chak이 화면 미러링을 대신 누릅니다. 아이폰의 잠금이 풀려 있어야 합니다" : s.seen ? "아이폰이 5초쯤 스스로 움직이며 화면 미러링 단추를 찾습니다" : "처음 한 번은 아이폰에서 직접 연결하세요. 그다음 여기서 켤 수 있습니다"}</span></span><button class="btn" type="button" disabled={!s.seen || !s.hands} onclick={() => act(async () => { await call("iphone.learn", {}); })}>{s.reach ? "다시 찾기" : "켜기"}</button></div>{/if}
     {#if near?.paired}<div class="row"><span class="grow">파일과 복사<span class="note">파일을 아이폰 화면에 놓으면 아이폰으로 갑니다. 아이폰에서 꾹 누른 것을 창 밖으로 끌면 PC로 옵니다. 복사한 것은 양쪽에서 바로 붙여넣을 수 있습니다</span></span></div>
     {:else}<div class="row"><span class="grow">아이폰에서 할 일<span class="note">마우스를 쓰려면 설정 › 손쉬운 사용 › 터치 › AssistiveTouch를 켜세요. 키보드는 바로 됩니다</span></span></div>{/if}

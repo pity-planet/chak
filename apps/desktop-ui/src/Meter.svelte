@@ -39,12 +39,34 @@
   const x = (away: number, wide: number) => (left ? away : SIZE[0] - away - wide);
   const rgb = (c: readonly number[]) => `rgb(${c.map((n) => Math.round(n * 255)).join(" ")})`;
 
+  type Refill = { assistant: "Codex" | "Claude"; reset: string[] };
+  let toast = $state<Refill | null>(null);
+  let expire = 0;
+  const top = $derived(Math.max(4, Math.min(SIZE[1] - 68, dot - 32)));
+  function bubble(next: Refill | null) {
+    clearTimeout(expire);
+    toast = next;
+    if (next) expire = window.setTimeout(() => bubble(null), 4000);
+    if (stage && place) {
+      draw();
+      cover(now);
+    }
+  }
+  function announce(value: MeterView | Refill) {
+    if ("reset" in value) {
+      if (place && open === "dot" && !hand && !document.hidden) bubble(value);
+    } else {
+      if (!value.place && toast) bubble(null);
+      take(value);
+    }
+  }
+
   function draw() {
     const t = seconds();
     if (!form) return;
     now = body(form.now(t)[0]);
     const going = form.moving(t);
-    stage.style.clipPath = hand ? `circle(19px at ${hand.x}px ${hand.y}px)` : now.depth < 0.3 ? "inset(50%)" : css([shape(now, left)]).replace(/"\)$/, `${open === "dot" ? "" : disc()}")`);
+    stage.style.clipPath = toast ? `inset(${top}px ${left ? 24 : 0}px ${SIZE[1] - top - 64}px ${left ? 0 : 24}px round 16px)` : hand ? `circle(19px at ${hand.x}px ${hand.y}px)` : now.depth < 0.3 ? "inset(50%)" : css([shape(now, left)]).replace(/"\)$/, `${open === "dot" ? "" : disc()}")`);
     light?.step(Math.min(0.05, Math.max(0.001, t - last)));
     last = t;
     if(!hand)cover(now);
@@ -86,7 +108,8 @@
   }
   function cover(b: ReturnType<typeof dotBody>) {
     const boxes: [number, number, number, number][] = [];
-    if (open !== "dot") {
+    if (toast) boxes.push([x(0, 276), top, 276, 64]);
+    else if (open !== "dot") {
       const deep = Math.ceil(b.depth);
       // The hollows reach further along the edge than the form itself.
       boxes.push([x(0,deep),b.from,deep,b.to-b.from]);
@@ -97,6 +120,7 @@
     if(!pending && JSON.stringify(boxes)!==previous)void regions();
   }
   function go(to: typeof open, i: number | null = null, pin = false) {
+    if (toast) bubble(null);
     const was = open;
     epoch++;clearTimeout(leave);leave=0;
     [open, at, pinned] = [to, i, pin];
@@ -109,7 +133,7 @@
   const ask = () => { asked = performance.now(); tell({ what: "opened" }); };
   const tell = (e: MeterTell) => void call("meter.tell", e).catch(() => {});
   function look(e: PointerEvent) {
-    if (hand || !place) return;
+    if (hand || !place || toast) return;
     epoch++; clearTimeout(leave); leave=0;
     if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 5) {
       const onButton = (e.target as Element).closest("button");
@@ -177,9 +201,9 @@
   onMount(() => {
     const paint = follow(["motion", "contrast", "palette", "theme"]);
     const load = () => void call("meter.now", {}).then(take, () => {});
-    const end = subscribe(({ type, payload }) => { if (type === "spend.login") feedback = "터미널에서 로그인하면 사용량을 표시합니다."; else if (type === "meter.changed") take(payload as MeterView); }, load);
+    const end = subscribe(({ type, payload }) => { if (type === "spend.login") feedback = "터미널에서 로그인하면 이어서 보여 줍니다."; else if (type === "meter.changed") announce(payload as MeterView | Refill); }, load);
     void end.then(load);
-    return () => { paint(); cancelAnimationFrame(frame); clearTimeout(leave); void end.then((f) => f()); };
+    return () => { clearTimeout(expire); paint(); cancelAnimationFrame(frame); clearTimeout(leave); void end.then((f) => f()); };
   });
   const arm = $derived(at === null ? null : (rings[at] ?? null));
   const PERIODS = ["오늘", "7일", "30일"], SHOWS = ["한도", "금액", "토큰"], EDGES = ["왼쪽", "오른쪽"];
@@ -206,7 +230,7 @@
       {:else}
         {@render missing(row.name)}
       {/if}
-    {:else}<p>{p.probe && feedback ? feedback : p.note}</p>{/each}
+    {:else}<p role="status">{p.probe && feedback ? feedback : p.note}</p>{/each}
   </section>
 {/snippet}
 
@@ -214,6 +238,12 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class={["stage", { left }]} bind:this={stage} onpointerenter={look} onpointermove={look} onpointerleave={gone} onpointerdown={(e) => { if (e.button === 0) press = { x: e.clientX, y: e.clientY }; }}>
   {#if hand}<span class="drop" style:left={`${hand.x}px`} style:top={`${hand.y}px`}>{@render sparkle(14)}</span>
+  {:else if place && toast}
+    <span class="nub on" style:left={`${x(2.75, 3.5)}px`} style:top={`${dot - 1.75}px`}></span>
+    <button type="button" aria-live="polite" onpointerdown={(e) => e.stopPropagation()} class={["refill", { warm: toast.assistant === "Claude" }]} style:left={x(15, 255) + "px"} style:top={top + "px"} style:--tip={Math.max(2, Math.min(44, dot - top - 9)) + "px"} onclick={() => { go("sheet"); ask(); }}>
+      <b>{toast.assistant}를 다시 사용할 수 있습니다.</b>
+      <small>{toast.reset.join(" 및 ")} 사용량이 초기화되었습니다.</small>
+    </button>
   {:else if place}
     <span class={["nub", { on: open === "dot" }]} style:left={`${x(2.75, 3.5)}px`} style:top={`${dot - 1.75}px`}></span>
     {#if open === "rings"}
@@ -239,6 +269,10 @@
               {@render missing(row.name)}
             {/if}
           {/each}
+          {:else if arm.says.plan.probe}
+
+            <button type="button" class="way" onclick={probe}>사용량 보기</button>
+            <small role="status">{feedback || "사용량을 확인하면 한도가 조금 줄어듭니다."}</small>
           {:else}<p role="status">{feedback || arm.says.plan.note}</p>{/if}
         </div>{/key}{/if}
     {:else if open === "sheet" && sheet}{const b = sheetBody()}
@@ -261,6 +295,14 @@
 </div>
 
 <style>
+  .stage:has(.refill) { background: transparent; }
+  .stage:has(.refill) :global(canvas) { visibility: hidden; }
+  .refill { box-sizing: border-box; cursor: pointer; position: absolute; display: grid; align-content: center; text-align: left; gap: 4px; height: 64px; width: 255px; padding: 0 16px; border-radius: 18px; color: white; background: #5940a6; font: 14px Pretendard, sans-serif; }
+  .refill.warm { background: #a34331; }
+  .refill::after { content: ""; position: absolute; right: -14px; top: var(--tip); border-block: 9px solid transparent; border-left: 16px solid #5940a6; }
+  .warm::after { border-left-color: #a34331; }
+  .left .refill::after { right: auto; left: -14px; transform: scaleX(-1); }
+  .refill small { font-size: 12px; opacity: .9; }
   .stage { position: fixed; inset: 0; overflow: hidden; clip-path: inset(50%); background: #000; color: #fff; }
   .stage :global(.glow) { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   button { padding: 0; border: 0; background: none; color: inherit; font: inherit; }

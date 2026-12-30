@@ -5,13 +5,14 @@ import type { Hue } from "./light";
 import type { Pic } from "./Pix.svelte";
 import type { Shape } from "./Viz.svelte";
 
-export type CardId = "clock" | "alarm" | "battery" | "weather" | "schedule" | "checks" | "habits" | "days" | "pomodoro" | "timer" | "usage" | "notes" | "pager" | "calc";
+export type CardId = "clock" | "alarm" | "battery" | "weather" | "schedule" | "checks" | "habits" | "days" | "pomodoro" | "timer" | "usage" | "notes" | "pager" | "iphone" | "calc";
 /** What a card says at a glance. `figure` is drawn in dots, so it holds figures only. */
 export interface Glance { name: string; sub: string; field: Hue; pic: Pic; figure?: string; unit?: string; words?: string; foot: string; right?: string; shape?: Shape }
 
 /** The cards of the page 오늘, in their order. */
-export const ROW: readonly CardId[] = ["timer", "pomodoro", "schedule", "checks", "notes", "habits", "days", "alarm", "calc", "weather", "clock", "usage", "pager", "battery"];
-export const NAMES: Record<CardId, string> = { clock: "시계", alarm: "알람", battery: "배터리", weather: "날씨", schedule: "일정", checks: "할 일", habits: "습관", days: "D-day", timer: "타이머", pomodoro: "뽀모도로", usage: "사용 시간", notes: "메모", pager: "알림", calc: "계산기" };
+const windows = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows");
+export const ROW: readonly CardId[] = ["timer", "pomodoro", "schedule", "checks", "notes", ...(windows ? ["iphone" as const] : []), "habits", "days", "alarm", "calc", "weather", "clock", "usage", "pager", "battery"];
+export const NAMES: Record<CardId, string> = { iphone: "아이폰", clock: "시계", alarm: "알람", battery: "배터리", weather: "날씨", schedule: "일정", checks: "할 일", habits: "습관", days: "D-day", timer: "타이머", pomodoro: "뽀모도로", usage: "사용 시간", notes: "메모", pager: "알림", calc: "계산기" };
 
 export interface Facts {
   now: Date;
@@ -104,6 +105,8 @@ export function glance(id: CardId, f: Facts): Glance {
     case "usage":
       if (!t.usage) return { ...base("violet", "usage", "꺼짐"), words: "사용 시간 기록 켜기", foot: "" };
       return { ...base("violet", "usage", "오늘"), figure: `${Math.floor(t.usage.total / 3600)}:${two(Math.floor(t.usage.total / 60) % 60)}`, foot: t.usage.apps[0]?.name ?? "", right: `최장 휴식 ${span(t.usage.longestBreak)}`, shape: { kind: "bars", values: t.usage.hours, now: now.getHours() } };
+    case "iphone":
+      return { ...base("sky", "phone", ""), words: "아이폰", foot: "" };
     case "notes":
       return { ...base("sun", "notes", `${f.notes.length}개`), words: f.notes[0]?.text.trim() || "메모 추가", foot: f.notes[0] ? new Date(f.notes[0].updatedAt).toLocaleDateString("ko-KR", { month: "long", day: "numeric" }) : "" };
     case "pager":

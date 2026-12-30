@@ -249,7 +249,7 @@ impl Shares {
                 && !me.told_large.swap(true, Ordering::SeqCst)
             {
                 // Said once: who copies large files here all day does not want to hear it every time.
-                let why = "500MB가 넘는 파일은 저절로 넘기지 않습니다. 설정의 ‘기기 함께 쓰기’에서 보내세요";
+                let why = "500MB가 넘는 파일은 저절로 넘기지 않습니다. 설정의 ‘기기 함께 쓰기’에서 보내세요.";
                 crate::alarm::trouble(&me.handle, "복사한 파일이 너무 큽니다", why);
             }
         });

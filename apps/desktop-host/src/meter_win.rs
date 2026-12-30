@@ -93,6 +93,14 @@ fn handle(app: &AppHandle) -> Option<isize> {
     app.get_webview_window(LABEL)?.hwnd().ok().map(|h| h.0 as isize)
 }
 /// Where it stands, and what it says. Without a place there is nothing to be seen.
+pub fn can_notify(app: &AppHandle) -> bool {
+    !app.state::<Arc<App>>().platform.is_locked()
+        && !ol_platform_windows::dock::full()
+        && held(&UP).is_some()
+        && app.get_webview_window(LABEL).is_some_and(|w| w.is_visible().unwrap_or(false))
+        && ol_platform_windows::meter::can_notify()
+}
+
 fn view() -> Value {
     let f = held(&FIGURES).clone();
     let place = held(&UP).as_ref().map(|u| json!({ "side": u.edge, "dot": u.dot(), "scale":u.k, "reduce": u.reduce }));

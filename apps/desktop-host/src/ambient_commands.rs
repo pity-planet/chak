@@ -137,6 +137,20 @@ impl Known {
         t
     }
 }
+#[derive(Clone)]
+struct Played {
+    seq: u64,
+    song: Track,
+    cover: Option<String>,
+}
+
+fn playback_order(previous: &[Played], seq: u64, song: &Track) -> Vec<Played> {
+    // Returning to a track uses its picture immediately. Keep separate plays even when artwork is identical.
+    let cover = previous.iter().filter(|p| same(&p.song, song)).find_map(|p| p.cover.clone());
+    let current = Played { seq, song: song.clone(), cover };
+    std::iter::once(current).chain(previous.iter().take(4).cloned()).collect()
+}
+
 fn same(a: &Track, b: &Track) -> bool {
     (&a.title, &a.artist, &a.album) == (&b.title, &b.artist, &b.album)
 }
@@ -146,6 +160,9 @@ struct Now {
     tracks: BTreeMap<u8, Known>,
     current: Option<PlayerId>,
     cover: Option<String>,
+    // Reserve places at playback time. Only this session keeps artwork.
+    recent: Vec<Played>,
+    play_id: u64,
     liked: Option<bool>,
     photo: Option<String>,
 }
@@ -350,6 +367,8 @@ impl Ambient {
             n.tracks.insert(slot(id), Known { id, track, at: Instant::now() });
             n.current = Some(PlayerId::AppleMusic);
             n.cover = picture.ok();
+            n.play_id += 1;
+            n.recent = vec![Played { seq: n.play_id, song: n.tracks[&slot(id)].track.clone(), cover: n.cover.clone() }];
             n.liked = Some(true);
         }
         self.announce();
@@ -365,7 +384,10 @@ impl Ambient {
 
     /// The playing track, or else the one heard of last.
     fn current(&self) -> Option<(PlayerId, Track)> {
-        let n = self.now();
+        Self::current_in(&self.now())
+    }
+
+    fn current_in(n: &Now) -> Option<(PlayerId, Track)> {
         let playing = n.tracks.values().find(|k| k.track.state == PlayState::Playing);
         playing.or_else(|| n.current.and_then(|c| n.tracks.get(&slot(c)))).map(|k| (k.id, k.track()))
     }
@@ -373,9 +395,9 @@ impl Ambient {
     pub fn state(&self) -> Value {
         let prefs = self.prefs();
         let season = if prefs.season == Season::Auto { season_of(month_now()) } else { prefs.season };
-        let current = self.current();
-        let player = current.as_ref().map(|c| c.0).or(prefs.connected.first().copied());
         let n = self.now();
+        let current = Self::current_in(&n);
+        let player = current.as_ref().map(|c| c.0).or(prefs.connected.first().copied());
         json!({
             "prefs": {
                 "on": prefs.on, "scene": prefs.scene, "framing": prefs.framing, "display": prefs.display,
@@ -387,6 +409,7 @@ impl Ambient {
             "player": current.as_ref().map(|c| c.0),
             "track": current.map(|c| c.1),
             "cover": n.cover,
+            "covers": (prefs.scene == Scene::Cards).then(|| n.recent.iter().skip(1).map(|p| &p.cover).collect::<Vec<_>>()),
             "today": self.today(),
             "liked": n.liked,
             // Only this player takes a favourite or a song for a playlist from others.
@@ -441,6 +464,13 @@ impl Ambient {
         let unplaced = track.position.is_none();
         let changed = {
             let mut n = self.now();
+            // A background player's pause or metadata update is not a new play.
+            if track.state != PlayState::Playing && Self::current_in(&n).is_some_and(|(source, playing)| {
+                source != id && playing.state == PlayState::Playing
+            }) {
+                n.tracks.insert(slot(id), Known { id, track, at: Instant::now() });
+                return;
+            }
             let old = n.tracks.get(&slot(id));
             let other = n.current != Some(id) || old.is_none_or(|o| !same(&o.track, &track));
             // Players repeat themselves; the same news twice is no news. Another place in the song is.
@@ -459,7 +489,11 @@ impl Ambient {
             n.tracks.insert(slot(id), Known { id, track: track.clone(), at: Instant::now() });
             n.current = Some(id);
             if other {
-                (n.cover, n.liked) = (None, None);
+                n.play_id += 1;
+                let play = n.play_id;
+                n.recent = playback_order(&n.recent, play, &track);
+                n.cover = n.recent[0].cover.clone();
+                n.liked = None;
             }
             other
         };
@@ -532,9 +566,12 @@ impl Ambient {
     /// it was.
     fn fetch_extras(self: &Arc<Self>, id: PlayerId, unplaced: bool) {
         let me = self.clone();
-        let turn = self.asking.fetch_add(1, Ordering::SeqCst) + 1;
+        let (play, song, turn) = {
+            let n = self.now();
+            let Some((_, song)) = Self::current_in(&n).filter(|c| c.0 == id) else { return };
+            (n.play_id, song, self.asking.fetch_add(1, Ordering::SeqCst) + 1)
+        };
         std::thread::spawn(move || {
-            let Some((_, song)) = me.current().filter(|c| c.0 == id) else { return };
             // The song may have moved on while we were asking.
             let still = |me: &Self| {
                 me.asking.load(Ordering::SeqCst) == turn
@@ -542,7 +579,10 @@ impl Ambient {
             };
             let tell = |change: &mut dyn FnMut(&mut Now)| {
                 if still(&me) {
-                    change(&mut me.now());
+                    let mut n = me.now();
+                    if n.play_id != play { return; }
+                    change(&mut n);
+                    drop(n);
                     me.announce();
                 }
             };
@@ -552,14 +592,28 @@ impl Ambient {
             // The picture of a streamed song comes a little after the song.
             for wait in [0, 2] {
                 std::thread::sleep(Duration::from_secs(wait));
+                // A delayed response may still fill its own slot. Do not start another read for an old song.
                 if !still(&me) {
                     return;
                 }
                 let Ok(Some(bytes)) = me.players.artwork(id) else { continue };
+                if me.current().is_none_or(|(player, track)| player != id || !same(&track, &song)) {
+                    return;
+                }
                 let image = image::load_from_memory(&bytes).ok();
                 let cover = image.and_then(|image| picture_url(Picture { image, icc: None, exif: None }, 640).ok());
-                tell(&mut |n| n.cover = cover.clone());
-                break;
+                if let Some(url) = cover {
+                    let mut n = me.now();
+                    if let Some(entry) = n.recent.iter_mut().find(|p| p.seq == play) {
+                        entry.cover = Some(url.clone());
+                        if n.play_id == play {
+                            n.cover = Some(url);
+                        }
+                    }
+                    drop(n);
+                    me.announce();
+                    break;
+                }
             }
             if !still(&me) {
                 return;
@@ -1080,6 +1134,10 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         let m = me(&h);
         let mut s = m.state();
         s["players"] = json!(m.players.list());
+        #[cfg(windows)]
+        if s["player"] == "system" {
+            s["sourceApp"] = json!(ol_platform_windows::WinPlayers::source());
+        }
         Ok(s)
     });
     let h = handle.clone();
@@ -1415,6 +1473,21 @@ mod tests {
     fn song(title: &str, state: PlayState, seconds: f64) -> Track {
         Track { state, title: title.into(), seconds: Some(seconds), ..Track::default() }
     }
+    #[test]
+    fn delayed_pictures_keep_their_place() {
+        let mut first = song("A", PlayState::Playing, 180.);
+        first.album = "one".into();
+        let mut other = song("B", PlayState::Playing, 180.);
+        other.album = "one".into();
+        let mut rows = playback_order(&playback_order(&[], 1, &first), 2, &other);
+        rows[1].cover = Some("first".into());
+        assert!(rows[0].cover.is_none());
+        let back = playback_order(&rows, 3, &first);
+        assert_eq!(back[0].cover.as_deref(), Some("first"));
+        assert_eq!(back[1].song.title, "B");
+        assert_eq!(back[2].seq, 1);
+    }
+
     #[test]
     fn a_song_counts_after_half_a_minute_or_half_of_it() {
         use PlayState::{Paused, Playing};

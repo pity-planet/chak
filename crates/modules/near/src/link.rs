@@ -19,6 +19,22 @@ fn at<E: std::fmt::Debug>(what: &'static str) -> impl FnOnce(E) -> Fault {
     move |e| format!("{what}: {e:?}")
 }
 
+pub(crate) fn device_fault(e: IdeviceError) -> Fault {
+    match e {
+        IdeviceError::DeviceLocked | IdeviceError::PasswordProtected => "locked".into(),
+        IdeviceError::DeveloperModeNotEnabled => "developer-off".into(),
+        _ => "service interrupted".into(),
+    }
+}
+
+#[test]
+fn observed_errors_only() {
+    assert_eq!(device_fault(IdeviceError::DeviceLocked), "locked");
+    assert_eq!(device_fault(IdeviceError::PasswordProtected), "locked");
+    assert_eq!(device_fault(IdeviceError::DeveloperModeNotEnabled), "developer-off");
+    assert_eq!(device_fault(IdeviceError::PairingDialogResponsePending), "service interrupted");
+}
+
 /// Where the phone is, if it shows itself within that time. It has another name each time; the key tells which it is.
 pub async fn find(keys: &Keys, time: Duration) -> Option<SocketAddr> {
     let irk = keys.file().alt_irk()?.to_vec();
@@ -59,14 +75,14 @@ impl Way {
         let _ = c.set_nodelay(true);
         let mut file = keys.file().clone();
         let mut pair = RemotePairingClient::new(RpPairingSocket::new(c), "chak");
-        pair.attempt_pair_verify().await.map_err(at("greet"))?;
+        pair.attempt_pair_verify().await.map_err(device_fault)?;
         pair.validate_pairing(&mut file).await.map_err(|e| match e {
             IdeviceError::RemotePairing(idevice::remote_pairing::errors::RemotePairingError::PairVerifyFailed) => {
                 "pair-refused".to_string()
             }
-            _ => "validation interrupted".to_string(),
+            other => device_fault(other),
         })?;
-        let port = pair.create_tcp_listener().await.map_err(at("ask"))?;
+        let port = pair.create_tcp_listener().await.map_err(device_fault)?;
         let c = TcpStream::connect(SocketAddr::new(to.ip(), port)).await.map_err(at("line"))?;
         let _ = c.set_nodelay(true);
         let tunnel = connect_tls_psk_tunnel_native(c, pair.encryption_key()).await.map_err(at("key"))?;
@@ -87,7 +103,10 @@ impl Way {
         if way.has(SCREEN) {
             return Ok(way);
         }
-        crate::image::put(&mut way, dir).await.map_err(|e| format!("developer-image: {e}"))?;
+        crate::image::put(&mut way, dir).await.map_err(|e| match e.as_str() {
+            "locked" | "developer-off" => e,
+            _ => "developer-image: failed".to_owned(),
+        })?;
         // It takes a moment until all of it is offered.
         for _ in 0..20 {
             drop(way);
@@ -101,7 +120,7 @@ impl Way {
     }
     /// One of the services it offers.
     pub async fn service<S: idevice::RsdService>(&mut self) -> Result<S, Fault> {
-        S::connect_rsd(&mut self.line, &mut self.offers).await.map_err(at("service"))
+        S::connect_rsd(&mut self.line, &mut self.offers).await.map_err(device_fault)
     }
     /// All it says it can do, each with the service it belongs to.
     pub fn features(&self) -> Vec<String> {
@@ -130,7 +149,7 @@ impl Way {
     }
     /// Asks the service of the screen without beginning it.
     pub(crate) async fn display(&mut self) -> Result<show::DisplayServiceClient<Box<dyn idevice::ReadWrite>>, Fault> {
-        self.offers.connect(&mut self.line).await.map_err(at("display"))
+        self.offers.connect(&mut self.line).await.map_err(device_fault)
     }
     /// Begins the screen. The pictures come at the place that is returned.
     pub async fn screen(&mut self) -> Result<Screen, Fault> {
@@ -140,7 +159,7 @@ impl Way {
     pub async fn screen_of(&mut self, display: i64) -> Result<Screen, Fault> {
         let at_here = self.line.bind_udp(0).await.map_err(at("place"))?;
         let mut client: show::DisplayServiceClient<Box<dyn idevice::ReadWrite>> =
-            self.offers.connect(&mut self.line).await.map_err(at("display"))?;
+            self.offers.connect(&mut self.line).await.map_err(device_fault)?;
         let ssrc = rand();
         let session = number();
         let info = show::CallInfoBlob {
@@ -156,7 +175,7 @@ impl Way {
         let (host, peer) = (self.line.host_ip().to_string(), self.line.peer_ip().to_string());
         let ask =
             show::build_start_video_parameters(&host, at_here.local_port(), &peer, 0, offer, 140, display, session);
-        let answer = client.start_media_stream(ask).await.map_err(at("start"))?;
+        let answer = client.start_media_stream(ask).await.map_err(device_fault)?;
         let port = port_of(&answer);
         Ok(Screen {
             line: at_here,
@@ -237,9 +256,19 @@ impl Screen {
     }
     /// The next picture, whole, as HEVC with its marks. Nothing when none has come for a moment.
     pub async fn next(&mut self) -> Result<Option<Vec<u8>>, Fault> {
+        self.receive(false).await
+    }
+    pub(crate) async fn receive(&mut self, ready_only: bool) -> Result<Option<Vec<u8>>, Fault> {
+        use futures_util::FutureExt;
         loop {
             self.tell().await;
-            let got = tokio::time::timeout(Duration::from_millis(50), self.line.recv()).await;
+            // Same cancellation point as the idle timeout. Never wait to fill a batch.
+            let got = if ready_only {
+                let Some(packet) = self.line.recv().now_or_never() else { return Ok(None) };
+                Ok(packet)
+            } else {
+                tokio::time::timeout(Duration::from_millis(50), self.line.recv()).await
+            };
             let d = match got {
                 Err(_) => {
                     if self.heard.elapsed() > Duration::from_secs(6) {
@@ -277,6 +306,7 @@ impl Screen {
             if p.marker {
                 let (ts, out) = (p.timestamp, self.hevc.take_output());
                 if !out.is_empty() {
+                    crate::latency::assembled();
                     self.count.pictures += 1;
                     if let Some(to) = self.peer {
                         let _ = self.line.send_to(to, show::build_frame_ack(self.ssrc, ts)).await;

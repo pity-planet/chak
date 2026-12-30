@@ -67,6 +67,9 @@ pub enum News {
     Reached(bool),
     VideoFailed,
     ImageFailed,
+    Locked,
+    DeveloperOff,
+    NotFound,
     PairFailed,
     Carried(Heard),
     /// It did not go: the phone did not open the page, or nothing was copied.
@@ -1084,7 +1087,7 @@ pub fn run(from: &Receiver<Do>, device: Option<&str>, pace: f64, tell: impl Fn(N
                 // All the way there first: a press belongs to its place.
                 loop {
                     let way_was_known = way.known();
-                    let wait = if way_was_known { BEAT } else { ARRIVE };
+                    let wait = if way_was_known { Duration::from_millis(4) } else { ARRIVE };
                     let Some((dx, dy)) = way.next(to, rested) else { break };
                     rested = !way_was_known;
                     let at = Instant::now();

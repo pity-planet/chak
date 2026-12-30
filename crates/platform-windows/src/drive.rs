@@ -1,11 +1,12 @@
-//! Return from a computer with Ctrl+Alt+period, or from a phone with Ctrl+Alt.
-//! While input is forwarded, Windows sees none of it. What is typed is handed on and forgotten.
+//! The mouse and the keyboard of this computer go to a phone or to another computer until Control, Alt and period are pressed
+//! together. While they do,
+//! nothing of them reaches Windows. What is typed is handed on and forgotten.
 
 pub mod far;
 pub mod keys;
 
 use crate::iphone::hid::Hid;
-use keys::{Held, Key, Say, Whose};
+use keys::{Held, Say, Whose};
 use ol_core::{AppError, AppResult, ErrorCode};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -121,8 +122,7 @@ impl Hands {
         let held = |scan| self.down.contains(&(scan, false)) || self.down.contains(&(scan, true));
         let chord = held(0x1d) && held(0x38);
         // Consume before HID translation. Extended 53 is Delete.
-        if self.whose != Whose::Phone
-            && chord
+        if chord
             && !up
             && ((!extended && matches!(e.scanCode, 0x34 | 0x53)) || matches!(e.vkCode, 0xbe | 0x6e))
         {
@@ -132,9 +132,6 @@ impl Hands {
         let Some(key) = keys::at(e.scanCode, extended, e.vkCode as u16, self.caps, self.whose) else { return true };
         for s in self.held.next(key, up) {
             let _ = self.to.send(Out::Say(s));
-        }
-        if self.whose == Whose::Phone && chord && !matches!(key, Key::Language | Key::Plain(0x90)) {
-            self.leaving = true;
         }
 
         true
@@ -465,14 +462,11 @@ mod tests {
             (Whose::Tablet, 0x34, 0xbe),
             (Whose::Windows, 0, 0xbe),
             (Whose::Windows, 0, 0x6e),
-            (Whose::Phone, 0, 0),
+            (Whose::Phone, 0x34, 0xbe),
         ] {
             let (to, from) = channel();
             let mut hands = Hands::new(to, 1., false, whose);
-            let mut keys = vec![0x38, 0x1d];
-            if whose != Whose::Phone {
-                keys.push(scan);
-            }
+            let keys = [0x38, 0x1d, scan];
             for &code in &keys {
                 assert!(!hands.leaving);
                 assert!(hands.key(&KBDLLHOOKSTRUCT {
@@ -492,27 +486,24 @@ mod tests {
     }
     #[test]
     fn local_escape_waits_for_release_even_with_an_unmapped_key() {
-        let (to, from) = channel();
-        let mut hands = Hands::new(to, 1., false, Whose::Windows);
-        let key = |scan, flags| KBDLLHOOKSTRUCT { scanCode: scan, flags, ..Default::default() };
-        let plain = KBDLLHOOKSTRUCT::default().flags;
-        assert!(!hands.key(&key(0x1d, LLKHF_UP)));
-        assert!(hands.key(&key(0x1d, plain)));
-        assert!(hands.key(&key(0x38, plain)));
-        assert!(!hands.leaving);
-        for modifiers in [1, 5] {
-            assert!(matches!(from.try_recv(), Ok(Out::Say(Say::Keys([m, 0, 0, 0, 0, 0, 0, 0]))) if m == modifiers));
+        for (whose, dot) in [(Whose::Windows, 0x34), (Whose::Windows, 0x53), (Whose::Phone, 0x34), (Whose::Phone, 0x53)] {
+            let (to, from) = channel();
+            let mut hands = Hands::new(to, 1., false, whose);
+            let key = |scan, flags| KBDLLHOOKSTRUCT { scanCode: scan, flags, ..Default::default() };
+            let plain = KBDLLHOOKSTRUCT::default().flags;
+            assert!(!hands.key(&key(0x1d, LLKHF_UP)));
+            assert!(hands.key(&key(0x1d, plain)));
+            assert!(hands.key(&key(0x38, plain)));
+            assert!(!hands.leaving);
+            assert!(hands.key(&key(dot, plain)));
+            assert!(hands.leaving);
+            assert!(hands.key(&key(dot, LLKHF_UP)));
+            assert!(hands.key(&key(0xff, plain)));
+            assert!(hands.key(&key(0x38, LLKHF_UP)));
+            assert!(hands.key(&key(0x1d, LLKHF_UP)));
+            assert!(!from.try_iter().any(|out| matches!(out, Out::End)));
+            assert!(hands.key(&key(0xff, LLKHF_UP)));
+            assert!(matches!(from.try_recv(), Ok(Out::End)));
         }
-        assert!(hands.key(&key(0x34, plain)));
-        assert!(hands.key(&key(0x34, plain)));
-        assert!(hands.leaving);
-        assert!(hands.key(&key(0x34, LLKHF_UP)));
-        assert!(from.try_recv().is_err());
-        assert!(hands.key(&key(0xff, plain)));
-        assert!(hands.key(&key(0x38, LLKHF_UP)));
-        assert!(hands.key(&key(0x1d, LLKHF_UP)));
-        assert!(!from.try_iter().any(|out| matches!(out, Out::End)));
-        assert!(hands.key(&key(0xff, LLKHF_UP)));
-        assert!(matches!(from.try_recv(), Ok(Out::End)));
     }
 }

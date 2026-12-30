@@ -5157,7 +5157,7 @@ fn gallery(app: &tauri::AppHandle) -> bool {
                 (
                     "shelf-1",
                     "round",
-                    json!(["gauges", "line", "clock", "week", "photo", "line", "media", "line", "dock"]),
+                    json!(["battery", "memory", "line", "clock", "week", "photo", "line", "media", "line", "dock"]),
                 ),
                 ("shelf-2", "led", json!(["clock", "weather", "line", "today", "focus", "sound", "line", "media"])),
                 ("shelf-3", "plain", json!(["today", "cpu", "memory", "network", "heat", "busy", "line", "dock"])),

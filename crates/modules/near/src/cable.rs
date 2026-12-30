@@ -31,6 +31,27 @@ pub enum Step {
 fn text(v: Option<plist::Value>) -> String {
     v.and_then(|v| v.as_string().map(str::to_owned)).unwrap_or_default()
 }
+/// Keep the identifiers inside the pairing worker.
+pub fn attached() -> Option<Vec<String>> {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+    rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            let mut mux = UsbmuxdAddr::default().connect(1).await.ok()?;
+            Some(
+                mux.get_devices()
+                    .await
+                    .ok()?
+                    .into_iter()
+                    .filter(|d| d.connection_type == Connection::Usb)
+                    .map(|d| d.udid)
+                    .collect(),
+            )
+        })
+        .await
+        .ok()
+        .flatten()
+    })
+}
 /// Waits so long for a phone at the cable, and pairs with it for the air.
 pub fn once(keys: &mut Keys, name: &str, time: Duration, step: impl Fn(Step)) -> AppResult<Phone> {
     wait_for(keys, name, time, step, false)
@@ -47,6 +68,28 @@ fn eligible(model: &str, version: &str, tablet: bool) -> bool {
     }
 }
 fn wait_for(keys: &mut Keys, name: &str, time: Duration, step: impl Fn(Step), tablet: bool) -> AppResult<Phone> {
+    matching_kind(keys, name, &std::sync::atomic::AtomicBool::new(false), time, step, tablet, |_| true)
+}
+/// Pair only devices accepted by the caller. Keep the USB identity local.
+pub fn matching(
+    keys: &mut Keys,
+    name: &str,
+    finished: &std::sync::atomic::AtomicBool,
+    time: Duration,
+    step: impl Fn(Step),
+    accept: impl Fn(&str) -> bool,
+) -> AppResult<Phone> {
+    matching_kind(keys, name, finished, time, step, false, accept)
+}
+fn matching_kind(
+    keys: &mut Keys,
+    name: &str,
+    finished: &std::sync::atomic::AtomicBool,
+    time: Duration,
+    step: impl Fn(Step),
+    tablet: bool,
+    accept: impl Fn(&str) -> bool,
+) -> AppResult<Phone> {
     let no = |_: String| {
         AppError::new(ErrorCode::Internal, "케이블로 아이폰을 페어링하지 못했습니다. 케이블을 뺐다가 다시 꽂으세요.")
     };
@@ -59,9 +102,10 @@ fn wait_for(keys: &mut Keys, name: &str, time: Duration, step: impl Fn(Step), ta
         let all = async {
             // The program of Apple comes and goes; the direct way is only tried when it is not there.
             loop {
-                match asked(keys, name, tablet, &step).await {
+                match asked(keys, name, tablet, &step, &accept).await {
                     Ok(Some(p)) => return Some(p),
                     Ok(None) => {}
+                    Err(IdeviceError::DeviceLocked | IdeviceError::PasswordProtected) => step(Step::Unlock),
                     Err(IdeviceError::Socket(_)) => break,
                     Err(_) => {}
                 }
@@ -74,37 +118,51 @@ fn wait_for(keys: &mut Keys, name: &str, time: Duration, step: impl Fn(Step), ta
                     _ => continue,
                 };
                 eprintln!("near: something is at the cable");
+                if !accept(device.udid().unwrap_or_default()) {
+                    continue;
+                }
                 match one(&device, keys, name, &step, tablet).await {
                     Ok(Some(p)) => return Some(p),
                     Ok(None) => eprintln!("near: no phone"),
+                    Err(IdeviceError::DeviceLocked | IdeviceError::PasswordProtected) => step(Step::Unlock),
                     Err(_) => {}
                 }
             }
             None
         };
-        match tokio::time::timeout(time, all).await {
+        let result = tokio::select! {
+            r = tokio::time::timeout(time, all) => r,
+            _ = crate::pair::cancelled(finished) => return Err(no(String::new())),
+        };
+        match result {
             Ok(Some(p)) => Ok(p),
             Ok(None) => Err(no("nothing more comes".into())),
-            Err(_) => Err(AppError::new(ErrorCode::NotFound, "아이폰이 케이블로 연결되지 않았습니다. 다시 하세요.")),
+            Err(_) => Err(AppError::new(ErrorCode::NotFound, "페어링 시간이 지났습니다. 케이블을 다시 연결하세요.")),
         }
     })
 }
 /// By the program of Apple, while it runs.
-async fn asked(keys: &mut Keys, name: &str, tablet: bool, step: &impl Fn(Step)) -> Result<Option<Phone>, IdeviceError> {
+async fn asked(
+    keys: &mut Keys,
+    name: &str,
+    tablet: bool,
+    step: &impl Fn(Step),
+    accept: &impl Fn(&str) -> bool,
+) -> Result<Option<Phone>, IdeviceError> {
     let at = UsbmuxdAddr::default();
     let mut mux = at.connect(1).await?;
     for d in mux.get_devices().await? {
-        if d.connection_type != Connection::Usb {
+        if d.connection_type != Connection::Usb || !accept(&d.udid) {
             continue;
         }
         let way = d.to_provider(at.clone(), "chak");
         let mut lock = LockdownClient::connect(&way).await?;
-        let model = text(lock.get_value(Some("ProductType"), None).await.ok());
+        let model = text(Some(lock.get_value(Some("ProductType"), None).await?));
         let version = text(lock.get_value(Some("ProductVersion"), None).await.ok());
         if !eligible(&model, &version, tablet) {
             continue;
         }
-        eprintln!("near: {model} at the cable, with {}", text(lock.get_value(Some("ProductVersion"), None).await.ok()));
+        eprintln!("near: {model} at the cable, with {version}");
         if way.get_pairing_file().await.is_err() {
             let file = trusted(&way, name, step).await?;
             let bytes = file.serialize()?;
@@ -124,7 +182,7 @@ async fn trusted(way: &dyn IdeviceProvider, name: &str, step: &impl Fn(Step)) ->
         let now = match lock.pair_once(id.clone(), id.clone(), Some(name)).await {
             Ok(f) => return Ok(f),
             Err(IdeviceError::PairingDialogResponsePending) => Step::Trust,
-            Err(IdeviceError::PasswordProtected) => Step::Unlock,
+            Err(IdeviceError::PasswordProtected | IdeviceError::DeviceLocked) => Step::Unlock,
             Err(e) => return Err(e),
         };
         if told != Some(now) {
@@ -153,7 +211,7 @@ async fn one(
 ) -> Result<Option<Phone>, IdeviceError> {
     let mut way = RusbmuxProvider::new(device, "chak", None);
     let mut lock = LockdownClient::connect(&way).await?;
-    let model = text(lock.get_value(Some("ProductType"), None).await.ok());
+    let model = text(Some(lock.get_value(Some("ProductType"), None).await?));
     let version = text(lock.get_value(Some("ProductVersion"), None).await.ok());
     eprintln!("near: {model} with {version}");
     if !eligible(&model, &version, tablet) {
@@ -167,7 +225,7 @@ async fn one(
 /// Once, now, for whoever looks how it goes.
 pub fn try_now(keys: &mut Keys, name: &str) -> bool {
     let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return false };
-    match rt.block_on(asked(keys, name, false, &|s| eprintln!("near: {s:?}"))) {
+    match rt.block_on(asked(keys, name, false, &|s| eprintln!("near: {s:?}"), &|_| true)) {
         Ok(p) => {
             eprintln!("near: paired {:?}", p.as_ref().map(|p| &p.model));
             p.is_some()

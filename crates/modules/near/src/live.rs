@@ -70,11 +70,57 @@ fn fading_requires_three_consecutive_bad_windows() {
     assert_eq!(loss_run(2, 77, 4), 0);
 }
 
+const MAX_BATCH: usize = 4;
+fn deliver(batch: &[Vec<u8>], got: &mut impl FnMut(Got<'_>) -> bool) -> bool {
+    batch.iter().enumerate().all(|(i, data)| got(Got::Picture(data, i + 1 == batch.len())))
+}
+
+#[test]
+fn synthetic_burst() {
+    for limit in [1, MAX_BATCH] {
+        let mut decoded = 0;
+        let mut presents = 0;
+        let mut delays = Vec::new();
+        let input = vec![7u8; 256 * 256];
+        let mut surface = vec![0u8; input.len()];
+        let begin = Instant::now();
+        for _ in 0..120 {
+            let mut us = 0;
+            let frames: Vec<_> = (0..4).map(|i| vec![i; 256]).collect();
+            for batch in frames.chunks(limit) {
+                assert!(deliver(batch, &mut |event| {
+                    let Got::Picture(data, last) = event else { unreachable!() };
+                    assert_eq!(usize::from(data[0]), decoded % 4);
+                    decoded += 1;
+                    us += 1000;
+                    if last {
+                        // Repeatable CPU upload proxy. No GPU, driver, timer or device access.
+                        surface.copy_from_slice(std::hint::black_box(&input));
+                        std::hint::black_box(&surface);
+                        us += 4000;
+                        presents += 1;
+                    }
+                    true
+                }));
+            }
+            delays.push(us);
+        }
+        assert_eq!(decoded, 480);
+        assert_eq!(presents, 480 / limit);
+        assert_eq!(delays, vec![4000 + 16000 / limit; 120]);
+        println!(
+            "batch={limit} decoded={decoded} presents={presents} simulated_us={} copy_run_us={}",
+            delays[0],
+            begin.elapsed().as_micros()
+        );
+    }
+}
+
 pub enum Got<'a> {
     /// It can be used; which one it is, as Apple counts them, where, and how large its glass is, if it says so.
     Open(String, IpAddr, Option<Glass>),
     /// Whole, as HEVC with its marks.
-    Picture(&'a [u8]),
+    Picture(&'a [u8], bool),
     /// Nothing has changed for a moment.
     Quiet,
     Fading,
@@ -176,7 +222,7 @@ pub fn live(
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
     let rt = rt.map_err(|e| format!("begin: {e:?}"))?;
     let r = rt.block_on(async {
-        let to = crate::link::find(keys, Duration::from_secs(10)).await.ok_or("the phone does not show itself")?;
+        let to = crate::link::find(keys, Duration::from_secs(10)).await.ok_or("not-discovered")?;
         let mut way = Way::ready(keys, to, dir).await?;
         let (touch, touches) = unbounded_channel();
         let (board, boards) = unbounded_channel();
@@ -227,7 +273,7 @@ pub fn live(
         let mut interval = Instant::now();
         let mut before = (0, 0);
         let mut bad = 0;
-        let end = loop {
+        let end = 'stream: loop {
             let next = tokio::select! {
                 _ = &mut sort => break Ok(()),
                 p = screen.next() => p,
@@ -245,7 +291,20 @@ pub fn live(
                             break Ok(());
                         }
                     }
-                    if !got(p.as_deref().map_or(Got::Quiet, Got::Picture)) {
+                    if let Some(first) = p {
+                        let mut batch = vec![first];
+                        while batch.len() < MAX_BATCH {
+                            let frame = match screen.receive(true).await {
+                                Ok(Some(frame)) => frame,
+                                Ok(None) => break,
+                                Err(e) => break 'stream Err(e),
+                            };
+                            batch.push(frame);
+                        }
+                        if !deliver(&batch, &mut got) {
+                            break Ok(());
+                        }
+                    } else if !got(Got::Quiet) {
                         break Ok(());
                     }
                 }

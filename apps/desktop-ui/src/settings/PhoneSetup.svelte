@@ -3,6 +3,7 @@
   import { call, type PhoneSetup } from "../lib/api";
   let { paired, refresh }: { paired: boolean; refresh: () => void } = $props();
   let checks = $state.raw<PhoneSetup | null>(null);
+  let videoOffered=$state(false);
   let busy = $state(false);
   let message = $state("");
   let waiting = $state<"apple" | "receiver" | "installer" | null>(null);
@@ -23,6 +24,7 @@
       const state = await call("near.check", {});
       if (disposed) return;
       checks = state;
+      videoOffered = "videoOffered" in state && state.videoOffered === true;
       refresh();
       if (!target) {
         message = "";
@@ -40,7 +42,7 @@
             await call("near.setup", { action: "launch" });
             checks = { ...state, apple: "running" };
           }
-          message = "Apple 기기 앱을 확인했습니다. 케이블을 연결하고 페어링을 시작하세요.";
+          message = "Apple 기기 앱을 확인했습니다. 아이폰을 케이블로 연결하세요.";
         } else if (target === "receiver" && state.receiver) {
           stop();
           message = "수신기를 찾았습니다. 아래에서 화면 받기를 켜세요.";
@@ -61,13 +63,21 @@
     }
   }
 
-  async function setup(action: "apple" | "receiver" | "installer" | "features" | "image" | "launch") {
+  async function setup(action: "apple" | "receiver" | "installer" | "features" | "image" | "launch" | "video") {
     if (busy || waiting) return;
     busy = true;
     message = action === "receiver" ? "WinGet 창에서 설치 조건을 확인하세요. 취소하려면 설치 창을 닫으세요."
       : action === "image" ? "개발용 이미지 파일을 받고 있습니다. 인터넷 속도에 따라 몇 분 걸릴 수 있습니다."
       : action === "launch" ? "Apple 기기 앱을 여는 중입니다." : "설치 페이지를 여는 중입니다.";
     try {
+      if (action === "video") {
+        message = "재생 부품을 받아 확인하고 있습니다.";
+        // @ts-expect-error Windows extends the setup actions with the pinned decoder.
+        await call("near.setup", { action });
+        busy = false;
+        await check();
+        return;
+      }
       await call("near.setup", { action });
       if (disposed) return;
       if (action === "features") {
@@ -114,9 +124,9 @@
         <span class="grow">Apple 기기 · 첫 케이블 연결
           <span class="note">{({
             missing: "설치되지 않았습니다. 아이폰의 신뢰 요청과 페어링에 쓰는 무료 앱입니다.",
-            closed: "설치되어 있습니다. 페어링을 시작하면 Chak이 앱을 엽니다.",
+            closed: "설치되어 있습니다. Apple 기기 앱을 여세요.",
             starting: "앱은 실행 중이지만 USB 연결 서비스(27015)가 응답할 준비가 되지 않았습니다. 앱의 안내를 확인하고 다시 검사하세요.",
-            running: "실행 중입니다. 아이폰의 잠금을 풀고 ‘신뢰’를 누르세요.",
+            running: "아이폰을 케이블로 연결하세요.",
             broken: "앱 실행 파일을 찾지 못했습니다. 스토어에서 다시 설치하세요.",
             unknown: "설치 여부를 확인하지 못했습니다. 시작 메뉴에서 Apple 기기를 확인하세요.",
           })[checks.apple]}</span>
@@ -134,12 +144,18 @@
       <span class="grow">아이폰 화면 재생
         <span class="note">{({
           ready: "아이폰 영상을 재생할 디코더가 준비됐습니다.",
-          missing: "아이폰 화면 재생 부품을 찾지 못했습니다. 선택 부품이 포함된 설치본이 필요합니다.",
+          missing: "아이폰 화면 재생 부품이 필요합니다.",
           failed: "Windows 영상 기능이나 그래픽 장치를 초기화하지 못했습니다. Windows N이면 미디어 기능 팩을 확인하세요.",
           unknown: "디코더를 검사하지 못했습니다. 다시 검사하세요.",
         })[checks.video]}</span>
       </span>
-      {#if checks.video === "failed"}
+      {#if checks.video === "missing"}
+        {#if videoOffered}
+          <button class="btn" type="button" disabled={busy || !!waiting} onclick={() => setup("video")}>무료 부품 받기</button>
+        {:else}
+          <span class="note">이 릴리스에는 다운로드 주소 또는 검증값이 없습니다.</span>
+        {/if}
+      {:else if checks.video === "failed"}
         <button class="btn" type="button" disabled={busy || !!waiting} onclick={() => setup("features")}>Windows 기능 열기</button>
       {/if}
     </div>

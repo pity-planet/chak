@@ -87,7 +87,7 @@ pub fn watch(h: &AppHandle) {
                 &h,
                 Note {
                     about: About::Trouble,
-                    title: format!("Chak {} 업데이트가 있습니다", u.version),
+                    title: format!("Chak {} 업데이트가 있습니다.", u.version),
                     text: "설정 › 일반에서 바뀐 점을 확인하고 업데이트하세요.".into(),
                     buttons: Vec::new(),
                     hold: Some(9.0),

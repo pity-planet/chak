@@ -516,7 +516,7 @@ fn notice(app: &AppHandle, r: &Ringing) {
     let text = if timer {
         format!("{} 끝났습니다.", r.label)
     } else if late > 0 {
-        format!("{} · {late}분 늦게 알람이 울렸습니다.", r.label)
+        format!("{} · {late}분 전에 울릴 예정이었습니다.", r.label)
     } else {
         format!("{} 알람이 울렸습니다.", r.label.trim_end_matches("알람").trim()).trim().into()
     };

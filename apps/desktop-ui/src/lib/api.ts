@@ -105,7 +105,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = { theme: "dark", motion: "system", contrast: "system", palette: "neutral", textSize: "normal" };
 export interface PagerPage { id: number; source: string; text: string; at: string }
 export interface WeatherView {
-  weather: { place: string; temperature: number; feelsLike: number | null; humidity: number | null; high: number | null; low: number | null; rain: number | null; sky: string; sunrise: string | null; sunset: string | null; wind: number | null; windFrom: number | null; hours: number[]; atUnix: number };
+  weather: { forecast?: { day: string; sky: string; low: number; high: number }[]; hourly?: [string, number][]; place: string; temperature: number; feelsLike: number | null; humidity: number | null; high: number | null; low: number | null; rain: number | null; sky: string; sunrise: string | null; sunset: string | null; wind: number | null; windFrom: number | null; hours: number[]; atUnix: number };
   /** The service could not be reached; this is the last answer. */
   old: boolean;
 }
@@ -229,7 +229,7 @@ export interface PhoneSetup {
   receiver: boolean;
   cached: boolean;
 }
-export interface NearState { issue?: string | null; paired: boolean; waits: boolean; pin: string | null }
+export interface NearState { phones?: [string, string][]; issue?: string | null; paired: boolean; waits: boolean; pin: string | null }
 /** The network this computer makes for phones and tablets. Windows only. */
 export interface DirectState { on: boolean; guests: number; name: string; svg: string }
 /** Windows only. `air`: the Wi-Fi card lent to it, which takes the network away meanwhile; `left`: seconds until that ends by itself. */
@@ -276,7 +276,7 @@ export type TimerPlan =
   | { kind: "stopwatch" };
 /** How much of their plans the coding assistants used, and their tokens by model. */
 export interface Spend {
-  prefs: { on: boolean; edge: "left" | "right"; /** Share of the usable height, 0 at the top. */ height: number; period: number; show: number; budget: number };
+  prefs: { on: boolean; alerts: boolean; edge: "left" | "right"; /** Share of the usable height, 0 at the top. */ height: number; period: number; show: number; budget: number };
   /** The five hours and the week; null is not known. */
   plans: { id: string; name: string; windows: ({ name: string; used: number; reset: string } | null)[]; age: string | null; hint: string | null; /** What is missing for figures, or for new ones: a connection, the first use of it, or room beside a status line of the user's own. */ state: "connect" | "wait" | "theirs" | "use" | null }[];
   lines: { model: string; name: string; tokens: number; cost: number | null; claude: boolean; share: number }[];
@@ -445,6 +445,7 @@ export interface Link { id: string; label: string; url: string; path?: string }
 export type PlayerId = "apple_music" | "spotify" | "system";
 export interface Track { state: "playing" | "paused" | "stopped"; title: string; artist: string; album: string; year: number | null; seconds: number | null; position: number | null }
 export interface AmbientState {
+  sourceApp?: AppInfo | null;
   prefs: {
     on: boolean;
     scene: "glass" | "color" | "cards" | "pixels";
@@ -468,6 +469,7 @@ export interface AmbientState {
   tint: string;
   player: PlayerId | null;
   track: Track | null;
+  covers?: (string | null)[] | null;
   cover: string | null;
   /** Seconds of music today; null without a record. */
   today: number | null;
@@ -849,6 +851,7 @@ interface Commands {
   "slide.hide": [Record<string, never>, null];
   "iphone.get": [Record<string, never>, Iphone];
   "iphone.set": [{ actual?: boolean; on?: boolean; screen?: boolean; words?: boolean }, Iphone];
+  "iphone.disconnect": [Record<string, never>, null];
   "iphone.open": [Record<string, never>, null];
   "iphone.learn": [Record<string, never>, null];
   "near.check": [Record<string, never>, PhoneSetup];

@@ -106,11 +106,11 @@ fn take(app: &AppHandle, l: TcpListener, name: &str, radio: bool) -> Result<(), 
             }
             let names: Vec<_> =
                 all.iter().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
-            say(&g, "에어드롭으로 받았습니다".into(), named(&names), Vec::new(), 5.0);
+            say(&g, "에어드롭으로 받았습니다.".into(), named(&names), Vec::new(), 5.0);
         }
         Err(e) => {
             eprintln!("airdrop: {e}");
-            say(&g, "에어드롭을 받지 못했습니다".into(), "다시 보내 달라고 하세요".into(), Vec::new(), 6.0);
+            say(&g, "에어드롭을 받지 못했습니다.".into(), "다시 보내 달라고 하세요.".into(), Vec::new(), 6.0);
         }
     });
     let into = ol_platform_windows::mirror::downloads();
@@ -256,23 +256,23 @@ fn fly(app: &AppHandle, automatic: bool) -> AppResult<()> {
         told(&app);
         if state == "failed: missing firmware" || state == "failed: unsupported card" {
             let why = if state.ends_with("firmware") {
-                "카드 펌웨어가 없습니다"
+                "카드 펌웨어가 없습니다."
             } else {
-                "지원하지 않는 Wi-Fi 카드입니다"
+                "지원하지 않는 Wi-Fi 카드입니다."
             };
-            say(&app, why.into(), "기기 함께 쓰기나 케이블로 보내세요".into(), Vec::new(), 6.0);
+            say(&app, why.into(), "기기 함께 쓰기나 케이블로 보내세요.".into(), Vec::new(), 6.0);
         } else if state == "failed: net" {
             say(
                 &app,
-                "이 Wi-Fi 연결을 유지할 수 없었습니다".into(),
-                "인터넷이 다시 연결됐습니다".into(),
+                "이 Wi-Fi 연결을 유지할 수 없었습니다.".into(),
+                "인터넷이 다시 연결됐습니다.".into(),
                 Vec::new(),
                 6.0,
             );
         } else if state != "off" {
-            say(&app, "Wi-Fi를 복원하는 중입니다".into(), "잠시 후 연결을 확인하세요".into(), Vec::new(), 6.0);
+            say(&app, "Wi-Fi를 복원하는 중입니다.".into(), "잠시 후 연결을 확인하세요.".into(), Vec::new(), 6.0);
         } else if went.is_err() {
-            say(&app, "에어드롭을 켜지 못했습니다".into(), "원래 Wi-Fi로 돌아왔습니다".into(), Vec::new(), 6.0);
+            say(&app, "에어드롭을 켜지 못했습니다.".into(), "원래 Wi-Fi로 돌아왔습니다.".into(), Vec::new(), 6.0);
         }
     });
     Ok(())
@@ -371,7 +371,7 @@ fn stay(app: &AppHandle, previous: Option<std::time::SystemTime>) -> Result<(), 
                 warned = true;
                 say(
                     app,
-                    "에어드롭에서 이 PC를 찾을 수 없습니다".into(),
+                    "에어드롭에서 이 PC를 찾을 수 없습니다.".into(),
                     "Bluetooth와 무선 연결을 확인하세요. 다시 시도합니다.".into(),
                     Vec::new(),
                     6.0,
@@ -450,7 +450,7 @@ fn maintain(app: &AppHandle) {
         if tries == 3 {
             say(
                 app,
-                "에어드롭을 세 번 시도했습니다".into(),
+                "에어드롭을 세 번 시도했습니다.".into(),
                 "일반 Wi-Fi를 사용합니다. 필요할 때 다시 켜세요.".into(),
                 Vec::new(),
                 6.0,
@@ -460,7 +460,7 @@ fn maintain(app: &AppHandle) {
         if tries < 3 && helper::ready() && helper::wifi_connected() {
             tries += 1;
             if let Err(e) = fly(app, true) {
-                say(app, "에어드롭을 켜지 못했습니다".into(), e.message.to_string(), Vec::new(), 5.0);
+                say(app, "에어드롭을 켜지 못했습니다.".into(), e.message.to_string(), Vec::new(), 5.0);
             }
         }
     }

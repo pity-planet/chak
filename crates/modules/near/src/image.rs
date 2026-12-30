@@ -63,6 +63,9 @@ pub async fn put(way: &mut crate::link::Way, dir: &Path) -> Result<(), Fault> {
         Err(e) => Err(e),
     };
     let Err(e) = first else { return Ok(()) };
+    if matches!(e.as_str(), "locked" | "developer-off") {
+        return Err(e);
+    }
     // Perhaps there is a newer one for a newer phone.
     eprintln!("near: image: {e}");
     for p in PARTS {
@@ -74,6 +77,6 @@ impl crate::link::Way {
     async fn install(&mut self, a: &Cryptex1Assets) -> Result<(), Fault> {
         let (line, offers) = self.parts();
         let done = tokio::time::timeout(Duration::from_secs(120), install_ddi(line, offers, a)).await;
-        done.map_err(|_| "it takes too long".to_owned())?.map(|_| ()).map_err(|e| format!("install: {e:?}"))
+        done.map_err(|_| "it takes too long".to_owned())?.map(|_| ()).map_err(crate::link::device_fault)
     }
 }

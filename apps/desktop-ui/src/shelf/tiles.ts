@@ -10,19 +10,19 @@ export const lists = {
 export type ListTile = keyof typeof lists;
 export const TILES = [
   ["files", lists.files[0]], ["shots", lists.shots[0]], ["projects", lists.projects[0]], ["runs", lists.runs[0]],
-  ["over","Slide Over"], ["memo", "메모"], ["calc", "계산기"],  ["gauges", "배터리와 메모리"], ["battery", "배터리"], ["clock", "시계"], ["week", "이번 주"], ["weather", "날씨"], ["photo", "사진"], ["today", "오늘 일정"], ["focus", "타이머"], ["pomodoro", "뽀모도로"], ["sound", "배경 소리"], ["media", "음악"],
+  ["over","Slide Over"], ["memo", "메모"], ["calc", "계산기"],  ["gauges", "배터리와 메모리"], ["calendar", "달력"], ["battery", "배터리"], ["clock", "시계"], ["week", "이번 주"], ["weather", "날씨"], ["photo", "사진"], ["today", "오늘 일정"], ["focus", "타이머"], ["pomodoro", "뽀모도로"], ["sound", "배경 소리"], ["media", "음악"],
   ["cpu", "CPU 사용량"], ["memory", "메모리 사용량"], ["network", "네트워크 속도"], ["heat", "발열 상태"], ["busy", "CPU를 많이 쓰는 앱"], ["dock", WINDOWS ? "즐겨찾는 앱과 실행 중인 앱" : "macOS Dock의 앱과 휴지통"],
 ] as const;
 export type Tile = (typeof TILES)[number][0] | "line";
 /** The sign and the short name in the picture of the Dock, and how wide the tile stands there. */
 export const FACES: Record<Exclude<Tile, "line">, readonly [Pic, string, number]> = {
   files: ["stack", "파일", 64], shots: ["crop", "스크린샷", 64], projects: ["layouts", "프로젝트", 64], runs: ["play", "자동 실행", 64], over: ["beside", "Slide Over", 72], memo: ["notes", "메모", 64], calc: ["calc", "계산기", 64],
-  gauges: ["battery", "배터리·메모리", 92], battery: ["battery", "배터리", 50], clock: ["clock", "시계", 84], week: ["schedule", "이번 주", 92], weather: ["weather", "날씨", 56], photo: ["today", "사진", 56], today: ["list", "오늘 일정", 104], focus: ["timer", "타이머", 72], pomodoro: ["timer", "뽀모도로", 112], sound: ["volume", "배경 소리", 72], media: ["music", "음악", 120],
+  gauges: ["battery", "배터리·메모리", 92], calendar: ["schedule", "달력", 54], battery: ["battery", "배터리", 50], clock: ["clock", "시계", 84], week: ["schedule", "이번 주", 92], weather: ["weather", "날씨", 56], photo: ["today", "사진", 56], today: ["list", "오늘 일정", 104], focus: ["timer", "타이머", 72], pomodoro: ["timer", "뽀모도로", 112], sound: ["volume", "배경 소리", 72], media: ["music", "음악", 120],
   cpu: ["chip", "CPU", 64], memory: ["memory", "메모리", 64], network: ["usage", "네트워크", 72], heat: ["flame", "발열", 56], busy: ["search", "많이 쓰는 앱", 92], dock: ["dock", "앱과 휴지통", 150],
 };
 export const nameOf = (t: string) => (t === "line" ? "구분선" : (TILES.find(([id]) => id === t)?.[1] ?? t));
 /** Tiles that need the computer's load, which is only read while one of them is seen. */
-export const LOADED: readonly string[] = ["gauges", "cpu", "memory", "network", "heat", "busy"];
+export const LOADED: readonly string[] = ["cpu", "memory", "network", "heat", "busy"];
 export const HEAT = ["정상", "약간 높음", "높음", "매우 높음"] as const;
 
 export const bytes = (n: number) => (n < 1000 ? `${Math.round(n)} B` : n < 1e6 ? `${Math.round(n / 1e3)} KB` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${(n / 1e9).toFixed(1)} GB`);
