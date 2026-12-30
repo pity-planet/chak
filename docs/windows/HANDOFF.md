@@ -7,6 +7,7 @@
 너는 **Chak**(`.wildchak`)의 윈도우 버전을 이어서 개발한다. Tauri 2 + Rust + Svelte 5로 만든 가벼운 데스크톱 앱이고, 맥 버전이 먼저 있었다. 윈도우도 맥과 같은 모양과 흐름이어야 한다. 작업 브랜치는 `windows`다.
 
 ## 먼저 읽을 것
+0. `docs/windows/ROADMAP.md`: 무엇을 어떤 순서로 하는지
 1. `CLAUDE.md`: 전체 계약
 2. `docs/windows/REPORT.md`: 한 것, 직접 본 것, 확인 못 한 것
 3. `docs/windows/AIRDROP.md`: 에어드롭의 구조와 다음 일
