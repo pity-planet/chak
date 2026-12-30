@@ -5,6 +5,8 @@
 //! pointer: closing it makes Windows give every window a new size. And the room it takes is given back without telling
 //! anyone, since Explorer answers that message by taking the room again. It comes back over the windows, not beside them.
 
+use crate::push::{self, Owner, Place, Said, Zone};
+use ol_core::window::{Edge, Rect};
 use crate::{clock::Clock, displays::wide};
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
@@ -280,7 +282,7 @@ impl Turn {
 }
 
 struct Seen {
-    edge_since: Option<Instant>,
+    zone: Option<Zone>,
     h: HWND,
     turn: Turn,
     /// Looks since Explorer took the room.
@@ -302,7 +304,7 @@ fn run(stop: &AtomicBool, want: Want) {
             for h in all {
                 if !seen.iter().any(|s| s.h == h) {
                     seen.push(Seen {
-                        edge_since: None,
+                        zone: None,
                         h,
                         turn: Turn { shown: !want.hides, count: 0 },
                         taken: 0,
@@ -316,16 +318,33 @@ fn run(stop: &AtomicBool, want: Want) {
         for s in &mut seen {
             step(s, &mut names, want);
         }
+        if want.hides {
+            let mut edges = EDGES_FOR_BARS.lock().unwrap_or_else(PoisonError::into_inner);
+            let zones: Vec<_> = seen.iter().filter_map(|s| s.zone).collect();
+            if edges.zones != zones {
+                edges.zones = zones;
+                edges.publish();
+            }
+        }
         crate::overlay::pump();
         // One that stays has nobody to wait for.
         std::thread::sleep(if want.hides { LOOK } else { 3 * LOOK });
     }
+    if want.hides {
+        let mut edges = EDGES_FOR_BARS.lock().unwrap_or_else(PoisonError::into_inner);
+        edges.zones.clear();
+        edges.publish();
+    }
 }
 fn step(s: &mut Seen, names: &mut Names, want: Want) {
-    let Some((whole, m)) = places(s.h) else { return };
+    let Some((whole, m)) = places(s.h) else {
+        s.zone = None;
+        return;
+    };
     let at = side(whole, m.rcMonitor);
     // At the bottom Windows hides it itself.
     if at == Side::Bottom {
+        s.zone = None;
         return;
     }
     let upright = matches!(at, Side::Left | Side::Right);
@@ -344,7 +363,14 @@ fn step(s: &mut Seen, names: &mut Names, want: Want) {
         set_room(m.rcWork, free, Default::default());
     }
     if want.hides {
-        hide(s, names, want.still, (bar, m.rcMonitor, at));
+        let screen = crate::displays::rect(m.rcMonitor);
+        if s.zone.is_none_or(|z| z.screen != screen || zone(screen, at, z.scale) != Some(z)) {
+            // SAFETY: query the monitor of the live Explorer window.
+            let monitor = unsafe { MonitorFromWindow(s.h, MONITOR_DEFAULTTONEAREST) };
+            let scale = crate::displays::info(monitor).map_or(1., |d| d.scale.max(1.));
+            s.zone = zone(screen, at, scale);
+        }
+        hide(s, names, want.still, (bar, m.rcMonitor));
     }
     if thin {
         clock(s, bar, f64::from(whole.right - whole.left) / 48.0);
@@ -359,9 +385,64 @@ fn beside(screen: RECT, bar: RECT, at: Side) -> RECT {
         Side::Bottom => RECT { bottom: bar.top, ..screen },
     }
 }
-/// The taskbar owns the edge delay and the time spent over Explorer menus.
-/// Other edge windows on this monitor follow its actual transition.
-static BARS_UP: Mutex<Vec<(i32, i32, bool)>> = Mutex::new(Vec::new());
+// Explorer windows and companions share the actual transition, including the
+// interval between a push and Explorer being raised.
+#[derive(Default)]
+struct BarState {
+    origin: (i32, i32),
+    shown: bool,
+    requested: bool,
+}
+static BARS_UP: Mutex<Vec<BarState>> = Mutex::new(Vec::new());
+
+pub(crate) fn shown(screen: Rect) -> bool {
+    BARS_UP.lock().unwrap_or_else(PoisonError::into_inner).iter()
+        .any(|b| b.origin == (screen.x as i32, screen.y as i32) && b.shown)
+}
+
+fn zone(screen: Rect, side: Side, scale: f64) -> Option<Zone> {
+    let (place, area) = match side {
+        Side::Left => (Place::Side(Edge::Left), Rect::new(screen.x, screen.y, 1., screen.h - 1.)),
+        Side::Right => (Place::Side(Edge::Right), Rect::new(screen.x + screen.w - 2., screen.y, 1., screen.h - 1.)),
+        Side::Top => (Place::Top, Rect::new(screen.x, screen.y, screen.w - 1., 1.)),
+        Side::Bottom => return None,
+    };
+    Some(Zone { screen, area, place, scale, second: true, click: false, in_full: true })
+}
+
+struct Edges {
+    zones: Vec<Zone>,
+    second: bool,
+    click: bool,
+    listener: Option<push::Listener>,
+}
+static EDGES_FOR_BARS: Mutex<Edges> = Mutex::new(Edges {
+    zones: Vec::new(), second: true, click: false, listener: None,
+});
+
+impl Edges {
+    fn publish(&self) {
+        let Some(listener) = self.listener.clone() else { return };
+        let zones = self.zones.iter().map(|z| Zone { second: self.second, click: self.click, ..*z }).collect();
+        push::set(Owner::Taskbar, zones, Arc::new(move |z, said| {
+            if said == Said::Open {
+                let mut bars = BARS_UP.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(b) = bars.iter_mut().find(|b| b.origin == (z.screen.x as i32, z.screen.y as i32)) {
+                    b.requested = true;
+                }
+            }
+            listener(z, said);
+        }));
+    }
+}
+
+pub fn configure(second: bool, click: bool, listener: push::Listener) {
+    let mut edges = EDGES_FOR_BARS.lock().unwrap_or_else(PoisonError::into_inner);
+    edges.second = second;
+    edges.click = click;
+    edges.listener = Some(listener);
+    edges.publish();
+}
 static EDGES: Mutex<Vec<std::thread::Thread>> = Mutex::new(Vec::new());
 
 pub(crate) fn foreground_changed() {
@@ -425,7 +506,7 @@ pub fn accompany(hwnd: isize, fold: impl Fn() + Send + 'static) -> Option<Compan
             let mut bar = false;
             if full && visible && inside(pointer, screen) {
                 let shared = BARS_UP.lock().unwrap_or_else(PoisonError::into_inner).iter()
-                    .find(|(x, y, _)| (*x, *y) == (screen.left, screen.top)).map(|t| t.2);
+                    .find(|b| b.origin == (screen.left, screen.top)).map(|b| b.shown);
                 if let Some(up) = shared {
                     bar = up;
                 } else {
@@ -441,7 +522,7 @@ pub fn accompany(hwnd: isize, fold: impl Fn() + Send + 'static) -> Option<Compan
                     let edge = at_edge(pointer, screen, at);
                     let elapsed = if edge { since.get_or_insert_with(Instant::now).elapsed() }
                         else { since = None; Duration::ZERO };
-                    bar = reveal(Turn::default(), edge, taskbars.contains(&under), visible, full, elapsed).shown;
+                    bar = explorer_reveal(Turn::default(), edge, taskbars.contains(&under), visible, full, elapsed).shown;
                 }
             } else {
                 since = None;
@@ -478,9 +559,18 @@ fn covers(screen: RECT, window: RECT, maximized: bool) -> bool {
         && window.bottom >= screen.bottom
 }
 
-// Only the monitor with the pointer can start a reveal. The thin bar and
-// other edge windows may own the hit, so use physical coordinates throughout.
-fn reveal(turn: Turn, edge: bool, held: bool, visible: bool, full: bool, elapsed: Duration) -> Turn {
+fn reveal(turn: Turn, requested: bool, held: bool, visible: bool) -> Turn {
+    if !visible {
+        return Turn::default();
+    }
+    if requested || held {
+        return Turn { shown: true, count: 0 };
+    }
+    turn.next(false, false)
+}
+
+// Only used by companions when Explorer owns auto-hide.
+fn explorer_reveal(turn: Turn, edge: bool, held: bool, visible: bool, full: bool, elapsed: Duration) -> Turn {
     if !visible {
         return Turn::default();
     }
@@ -493,7 +583,7 @@ fn reveal(turn: Turn, edge: bool, held: bool, visible: bool, full: bool, elapsed
     turn.next(false, false)
 }
 
-fn hide(s: &mut Seen, names: &mut Names, still: bool, (bar, screen, at): (RECT, RECT, Side)) {
+fn hide(s: &mut Seen, names: &mut Names, still: bool, (bar, screen): (RECT, RECT)) {
     let mut p = POINT::default();
     // SAFETY: a live output; the handles are only asked about.
     let (front, under) = unsafe {
@@ -503,7 +593,6 @@ fn hide(s: &mut Seen, names: &mut Names, still: bool, (bar, screen, at): (RECT, 
         (GetForegroundWindow(), GetAncestor(WindowFromPoint(p), GA_ROOT))
     };
     let here = inside(p, screen);
-    let edge = at_edge(p, screen, at);
     let mut cursor = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
     let mut bounds = RECT::default();
     // SAFETY: initialized output buffers, foreground handle used only for queries.
@@ -513,23 +602,21 @@ fn hide(s: &mut Seen, names: &mut Names, still: bool, (bar, screen, at): (RECT, 
             && covers(screen, bounds, IsZoomed(front).as_bool());
         (visible, full)
     };
-    let elapsed = if visible && edge && full {
-        s.edge_since.get_or_insert_with(Instant::now).elapsed()
-    } else {
-        s.edge_since = None;
-        Duration::ZERO
-    };
     let held = here && (front == s.h || names.opens(front)
         || s.turn.shown && (inside(p, bar) || names.is_part(under, s.h)));
     let was = s.turn;
-    s.turn = reveal(was, edge, held, visible, full, elapsed);
     {
         let mut state = BARS_UP.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(row) = state.iter_mut().find(|r| (r.0, r.1) == (screen.left, screen.top)) {
-            row.2 = s.turn.shown;
-        } else {
-            state.push((screen.left, screen.top, s.turn.shown));
-        }
+        let origin = (screen.left, screen.top);
+        let row = match state.iter().position(|b| b.origin == origin) {
+            Some(i) => &mut state[i],
+            None => {
+                state.push(BarState { origin, ..Default::default() });
+                state.last_mut().unwrap()
+            }
+        };
+        s.turn = reveal(was, std::mem::take(&mut row.requested), held, visible);
+        row.shown = s.turn.shown;
     }
     if s.turn.shown && (!was.shown || inside(p, bar) && under != s.h && full) {
         // SAFETY: raise Explorer's bar without moving it or taking focus.
@@ -720,17 +807,23 @@ mod tests {
     #[test]
     fn fullscreen_waits_only_on_its_own_screen_and_requires_a_pointer() {
         let start = Turn::default();
-        let wait = |ms| Duration::from_millis(ms);
         assert!(!covers(SCREEN, SCREEN, true));
         assert!(covers(SCREEN, SCREEN, false));
         assert!(!covers(SCREEN, RECT { left: 1, ..SCREEN }, false));
-        assert!(reveal(start, true, false, true, false, wait(0)).shown);
-        assert!(!reveal(start, true, false, true, true, wait(299)).shown);
-        let shown = reveal(start, true, false, true, true, wait(300));
+        assert!(!reveal(start, false, false, true).shown);
+        let shown = reveal(start, true, false, true);
         assert!(shown.shown);
-        assert!(reveal(shown, false, true, true, true, wait(0)).shown);
-        assert!(!reveal(shown, false, false, true, true, wait(0)).shown);
-        assert!(!reveal(shown, true, true, false, true, wait(400)).shown);
+        assert_eq!(reveal(shown, false, true, true), shown);
+        assert!(!reveal(shown, true, true, false).shown);
+        assert!(reveal(start, false, true, true).shown);
+        let mut turn = shown;
+        for n in 1..=AWAY {
+            turn = reveal(turn, false, false, true);
+            assert_eq!(turn.shown, n < AWAY);
+        }
+        let screen = crate::displays::rect(SCREEN);
+        assert!(zone(screen, Side::Bottom, 1.).is_none());
+        assert_eq!(zone(screen, Side::Top, 2.).unwrap().area.h, 1.);
         let left = RECT { left: -1920, right: 0, ..SCREEN };
         let point = POINT { x: -1920, y: 12 };
         assert!(at_edge(point, left, Side::Left));

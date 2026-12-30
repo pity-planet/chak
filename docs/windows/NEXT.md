@@ -4,3 +4,4 @@
 - 111 자동 저장 기본 켜기, 편집 교체·완료·삭제·다시 저장 적용. 임시 PNG 시험 통과. 실제 사진 폴더 권한 오류와 휴지통 확인 필요. apps/desktop-host/src/shot.rs:448, apps/desktop-ui/src/Shot.svelte:254.
 - 113 Dock 두 목록과 저장 카드에 폴더에서 보기 적용. 파일 타일은 첫 파일의 상위 폴더 사용. 탐색기와 Finder에서 선택·누락 안내 확인 필요. apps/desktop-host/src/bar_win.rs:860, bar.rs:837, shot.rs:421.
 - 118 사용량 단추와 Slide Over 손잡이에 작업 표시줄의 전체 화면 판정 적용. veil 시험 7개 통과. 다중 화면에서 고정·포인터 숨김·복귀 확인 필요. crates/platform-windows/src/veil.rs:398, apps/desktop-host/src/meter_win.rs:119, rim_win.rs:178.
+- 120 Chak 자동 숨김 작업 표시줄에 공용 Push·Nub와 여는 방법 설정 연결, 관련 단위 시험 13개 통과. 남음 Windows 실기에서 Rim·Meter·붙인 타일 우선, 연속 밀기, 전체 화면·메뉴·다중 화면과 설정 동기화 확인. crates/platform-windows/src/push.rs:245, veil.rs:439, apps/desktop-host/src/slide_win.rs:502, apps/desktop-ui/src/settings/Taskbar.svelte:28.
