@@ -14,6 +14,29 @@
 
 공통 코드를 고칠 때마다 무엇을, 왜 바꿨고 맥에서 무엇을 볼지 적는다. 맥에서는 아직 아무것도 빌드하거나 확인하지 않았다.
 
+### 0.6.4 (2026-12-30, 합친 코드는 가지 `windows-next`에 0.6.5로 들어온다)
+
+| 바뀐 것 | 어디에 | 맥에서 볼 것 |
+|---|---|---|
+| **게임을 뺐다.** 모듈 9번은 비어 있고 저장된 자료와 DB 표는 그대로다 | `games/`, `module.rs`, `settings/index.ts` | **맥에도 적용된다.** 옛 설정이 있어도 앱이 켜지는지 |
+| **뽀모도로를 타이머에서 떼어 냈다.** 집중 기록은 이어받는다 | `Pomodoro.svelte`, `focus.rs`, `Progress.svelte`, `today/Cards.svelte` | **맥에도 적용된다.** 옛 기록과 두 카드가 함께 도는지 |
+| 타이머와 알람은 확인할 때까지 울린다. 1월에 ‘마우스로만 끄기’로 바뀐다(ISSUES 92) | `focus.rs`, `alarm.rs` | 되풀이 소리와 음량 키는 윈도우만. 맥의 소리는 따로 만든다 |
+| **메모 목록**, 고정, 찾기, 30일 ‘최근 삭제’ | `Tile.svelte`, `today/Notes.svelte`, `today/NoteList.svelte`, `crates/storage` | **맥에도 적용된다.** 쓰던 메모가 그대로인지 |
+| 모서리 반지름을 한 곳에서 읽는다. 글꼴 이름과 각진 모서리를 막는 시험 | `look/corner.json`, `look/design.test.mjs` | 맥은 시스템 글꼴을 따른다. ADR-041의 값과 같은지 |
+| 첫인사는 글꼴로만, 배경 없이 | `Welcome.svelte` | 맥에서 보일지, 투명 창으로 되는지 정한다 |
+| Slide Over의 그림을 하나로 | `Palette.svelte` 등 | **맥에도 적용된다.** |
+| 세 AI의 사용량. 5시간과 주간을 늘 함께 보인다. Gemini는 `agy usage` | `Spend.svelte`, `crates/modules/spend` | 한도를 묻는 실행은 윈도우만. 맥은 같은 명령을 부르는 부분을 만든다 |
+| 키 바꾸기 | 설정의 단축키 화면 | 윈도우만 |
+| 다른 컴퓨터 조종은 Ctrl+Alt+마침표로 끝낸다 | `crates/modules/share` | 맥이 조종을 받거나 보낼 때 같은 키(⌃⌥.)를 쓴다 |
+
+### 0.6.3 (2026-12-30)
+
+| 바뀐 것 | 어디에 | 맥에서 볼 것 |
+|---|---|---|
+| 첫인사와 ‘둘러보기’. 써 본 기능은 목록에서 빠진다 | `Welcome.svelte`, `App.svelte`, `settings/General.svelte` | **맥에도 적용된다.** 이미 쓰던 사람에게 나오지 않는지 |
+| 검색에서 고른 줄에 Slide Over 단추(⌥+Enter) | `Palette.svelte` | **맥에도 적용된다.** |
+| 앱 안에서 업데이트 | `settings/Update.svelte` | 윈도우만. 맥에서는 숨긴다. 같은 방식을 쓰려면 서명 열쇠와 주소를 따로 둔다 |
+
 ### 0.6.2 (2026-12-30)
 
 공통 화면은 바뀌지 않았다. `crates/modules/near`에 끝낼 때 다시 멈추게 하는 `settle`이 생겼다. 맥은 이 모듈을 쓰지 않는다.
