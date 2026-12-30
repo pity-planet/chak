@@ -86,7 +86,7 @@ export function hung(from: number, end: number, depth: number, drop: number, roo
 export interface Body { from: number; to: number; depth: number; at: number; thick: number; reach: number }
 /** The outline of a body and its arm as one line. The steps are the same for every body, so that one bends into the next. */
 export function limb({ from, to, depth: w, at, thick, reach }: Body, place: Place): Piece {
-  const e = Math.max(0, reach), f = Math.min(CORNER, w * 0.5), r = Math.min(CORNER, w * 0.5, Math.max(0, to - from) / 2);
+  const e = Math.max(0, reach), f = Math.min(CORNER, w / 2), r = Math.min(CORNER, w - f, Math.max(0, to - from) / 2);
   const hollow = Math.min(CORNER, e * 0.5), br = Math.min(CORNER, e * 0.5, thick / 2);
   // An arm close to an end takes the end along: the corner and the hollow between them shrink with the room there is.
   const inside = 1 - Math.min(1, e / (2 * CORNER)), left = (room: number) => Math.max(inside, Math.min(1, Math.max(0, room) / Math.max(1e-6, r + hollow)));

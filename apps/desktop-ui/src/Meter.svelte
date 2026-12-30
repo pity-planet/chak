@@ -128,14 +128,14 @@
     const before = v;
     v = next;
     if (!next.place) { [open, at, pinned] = ["dot", null, false]; form = null; if (stage) stage.style.clipPath = "inset(50%)"; return; }
-    const moved = !before?.place || before.place.side !== next.place.side || before.place.dot !== next.place.dot;
+    const moved = !before?.place || before.place.side !== next.place.side || before.place.dot !== next.place.dot || before.place.scale !== next.place.scale;
     if (hand || moved) {
       // Just let go: it opens only after the pointer has been away.
       calm = !!hand;
       hand = null;
       light?.canvas.remove(); light = null;
       [open, at, pinned] = ["dot", null, false];
-      form = new Form(list({ ...dotBody(next.place.dot), depth: 0 }));
+      form = new Form(list(before?.place ? dotBody(next.place.dot) : { ...dotBody(next.place.dot), depth: 0 }));
       go("dot");
       cover(dotBody(next.place.dot));
     } else if (open === "rings") {

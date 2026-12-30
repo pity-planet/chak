@@ -90,6 +90,27 @@ pub fn leave_row(app: &App) {
 }
 
 static TURN: AtomicU64 = AtomicU64::new(0);
+static AT_EDGE: Mutex<Option<(Rect, &'static str, f64)>> = Mutex::new(None);
+
+fn anchored(screen: Rect, side: &str, along: f64, k: f64) -> Rect {
+    let s = ol_platform_windows::attachment::visible_room(screen);
+    let (long, deep) = (LONG * k, DEEP * k);
+    match side {
+        "left" => Rect::new(s.x, along - long / 2., deep, long),
+        "right" => Rect::new(s.x + s.w - deep, along - long / 2., deep, long),
+        _ => Rect::new(along - long / 2., s.y, long, deep),
+    }
+}
+pub fn reanchor(app: &AppHandle, screens: &[ol_core::window::Display]) {
+    let Some((screen, side, along)) = *AT_EDGE.lock().unwrap_or_else(PoisonError::into_inner) else { return };
+    if let Some(h) = app.get_webview_window(LABEL).and_then(|w| w.hwnd().ok()) {
+        if let Some(d) = screens.iter().find(|d| d.frame == screen) {
+            let _ = overlay::put(h.0 as isize, anchored(screen, side, along, d.scale));
+        } else {
+            overlay::hide(h.0 as isize);
+        }
+    }
+}
 static NOW: Mutex<Value> = Mutex::new(Value::Null);
 
 fn side(p: Place) -> &'static str {
@@ -129,15 +150,10 @@ pub fn show(app: &AppHandle, z: &Zone, said: Said) {
     let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
     let share = match said {
         Said::Near { along, share } => {
-            let (long, deep) = (LONG * z.scale, DEEP * z.scale);
-            let s = &z.screen;
-            let at = match side(z.place) {
-                "left" => Rect::new(s.x, along - long / 2.0, deep, long),
-                "right" => Rect::new(s.x + s.w - deep, along - long / 2.0, deep, long),
-                _ => Rect::new(along - long / 2.0, s.y, long, deep),
-            };
+            let at = anchored(z.screen, side(z.place), along, z.scale);
             // It stays where it came out; the pointer may tremble along the edge meanwhile.
             if !app.get_webview_window(LABEL).is_some_and(|w| w.is_visible().unwrap_or(false)) {
+                *AT_EDGE.lock().unwrap_or_else(PoisonError::into_inner) = Some((z.screen, side(z.place), along));
                 let _ = overlay::put(h, at);
                 let _ = overlay::show(h);
             }
@@ -148,6 +164,7 @@ pub fn show(app: &AppHandle, z: &Zone, said: Said) {
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(600));
                 if TURN.load(Ordering::SeqCst) == turn && app.get_webview_window(LABEL).is_some() {
+                    *AT_EDGE.lock().unwrap_or_else(PoisonError::into_inner) = None;
                     overlay::hide(h);
                 }
             });

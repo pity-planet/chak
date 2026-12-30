@@ -1,9 +1,11 @@
 import { mount } from "svelte";
 import { repairQuickClicks } from "./lib/quick-click";
 import { enliven } from "./look/alive";
+import { CORNER } from "./look/drop";
 import "./app.css";
 import "#font.css";
 
+document.documentElement.style.setProperty("--corner", CORNER + "px");
 const target = document.getElementById("app");
 if (!target) throw new Error("missing mount point");
 

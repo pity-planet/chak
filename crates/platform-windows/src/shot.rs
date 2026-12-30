@@ -64,7 +64,8 @@ fn shade(d: Rect, r: Rect) -> Vec<Rect> {
     .collect()
 }
 
-fn choose(active: &impl Fn() -> bool) -> AppResult<Pick> {
+mod feedback;
+fn choose(smooth: bool, active: &impl Fn() -> bool) -> AppResult<Pick> {
     let displays = crate::displays::list()?;
     let targets = crate::selection::capture_windows();
     let mut shields = Vec::new();
@@ -74,7 +75,11 @@ fn choose(active: &impl Fn() -> bool) -> AppResult<Pick> {
     if shields.is_empty() {
         return Err(fail());
     }
-    let preview = crate::preview::Preview::default();
+    let cursor = feedback::Pointer::new()?;
+
+    let mut tint = None;
+    let mut began = Instant::now();
+    let mut announced = None;
     let mut dim = Vec::new();
     let mut caption = None;
     let start = Instant::now();
@@ -116,27 +121,41 @@ fn choose(active: &impl Fn() -> bool) -> AppResult<Pick> {
         };
         enter_ready |= !enter;
         if (enter_ready && enter) || (down.is_some() && !pressed) {
-            preview.show(None)?;
             return Ok(pick);
+        }
+
+        cursor.set(drag);
+        let key = (pick.window, drag, d.id.clone());
+        if announced.as_ref() != Some(&key) {
+            let title = if drag {
+                "영역"
+            } else if pick.window.is_some() {
+                "창"
+            } else {
+                "전체 화면"
+            };
+            feedback::announce(shields[0].0, title);
+            announced = Some(key);
         }
         if last != Some((pick.frame, drag, d.id.clone())) {
             last = Some((pick.frame, drag, d.id.clone()));
             dim.clear();
-            for screen in &displays {
-                for part in shade(screen.frame, pick.frame) {
-                    dim.push(overlay::popup(part, 4 | 0x100, 90, true, "")?);
+            caption = None;
+            tint = None;
+            if drag {
+                for screen in &displays {
+                    for part in shade(screen.frame, pick.frame) {
+                        dim.push(overlay::popup(part, 4 | 0x100, 64, true, "")?);
+                    }
                 }
-            }
-            preview.show(Some(pick.frame))?;
-            let label = if drag {
-                format!("{} × {} px", pick.frame.w, pick.frame.h)
+                caption = Some(feedback::pill(pick.frame, d, pos)?);
             } else {
-                "클릭하면 창 · 끌면 영역 · 바탕화면은 전체 · Enter로 찍기 · Esc로 취소".into()
-            };
-            let k = d.scale;
-            let width = ((if drag { 160.0 } else { 500.0 }) * k).min(d.frame.w);
-            let area = Rect::new(d.frame.x + (d.frame.w - width) / 2., d.frame.y + 18. * k, width, 34. * k);
-            caption = Some(overlay::popup(area, 0x201, 245, true, &label)?);
+                began = Instant::now();
+                tint = Some(feedback::highlight(pick.frame, d.scale, pick.window.is_some())?);
+            }
+        }
+        if let Some(highlight) = &tint {
+            highlight.fade(if smooth { began.elapsed().as_secs_f32() / 0.11 } else { 1. });
         }
     }
     drop(caption);
@@ -149,13 +168,17 @@ pub fn capture(whole: bool, active: impl Fn() -> bool) -> AppResult<(Vec<u8>, f6
 }
 
 pub fn capture_on_display(whole: bool, active: impl Fn() -> bool) -> AppResult<(Vec<u8>, f64, Rect)> {
+    capture_with_motion(whole, false, active)
+}
+pub fn capture_with_motion(whole: bool, reduce: bool, active: impl Fn() -> bool) -> AppResult<(Vec<u8>, f64, Rect)> {
     let _guard =
         CAPTURE.try_lock().map_err(|_| AppError::new(ErrorCode::Conflict, "이미 스크린샷을 찍고 있습니다."))?;
     // SAFETY: the caller dedicates this thread to capture.
     if unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }.0.is_null() {
         return Err(fail());
     }
-    let target = if whole { Pick { frame: overlay::display()?.frame, window: None } } else { choose(&active)? };
+    let smooth = !reduce && feedback::animations();
+    let target = if whole { Pick { frame: overlay::display()?.frame, window: None } } else { choose(smooth, &active)? };
     let r = target.frame;
     let display = crate::displays::list()?
         .into_iter()
@@ -223,7 +246,12 @@ pub fn capture_on_display(whole: bool, active: impl Fn() -> bool) -> AppResult<(
             encode(&factory, &source?, width as _, height as _).map_err(|_| fail())
         }
     })
-    .map(|png| (png, display.scale, display.frame))
+    .map(|png| {
+        if smooth {
+            feedback::flash(r);
+        }
+        (png, display.scale, display.frame)
+    })
 }
 fn encode(
     factory: &IWICImagingFactory,

@@ -36,7 +36,8 @@
   --go: cubic-bezier(0.2, 0.78, 0.2, 1);
   --panel-in: 240ms var(--go);
   --press: 90ms ease-out;
-  font: 13px/1.45 -apple-system, "Segoe UI Variable Text", "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  font: 13px/1.45 var(--ui-font);
+  --ui-font: -apple-system, "Apple SD Gothic Neo", sans-serif;
   color: var(--text);
   background: var(--shell);
   color-scheme: dark;
@@ -88,10 +89,6 @@
   --hover: #23252b14; --selected: #2460d8; --on-selected: #ffffff; --good: #156329; --wait: #8a4100; --bad: #a8231b; --lit: #2460d8; --focus: #2460d8; --mark: #c8321f; --on-mark: #ffffff; --neck: #23252b; --wheel: #eef0f4; --knob: #eef0f4; --pill: #ffd23f;
   color-scheme: light;
 }
-:root:not([data-palette="neutral"])[data-palette] { font-family: ui-monospace, "SF Mono", "Cascadia Mono", "Apple SD Gothic Neo", "Malgun Gothic", monospace; }
-/* Square, all of it. Round stay only the things that turn, and dots. */
-:root:not([data-palette="neutral"])[data-palette] :not(.wheel, .disc, .disc *, i, img, canvas) { border-radius: 0; }
-:root:not([data-palette="neutral"])[data-palette] :is(button, .plate, .face)::before, :root:not([data-palette="neutral"])[data-palette] .face::after, :root:not([data-palette="neutral"])[data-palette] [role="switch"] i { border-radius: 0; }
 :root[data-text="large"] { font-size: 14.5px; }
 :root[data-text="larger"] { font-size: 16px; }
 :root[data-contrast="high"] {
@@ -183,7 +180,7 @@ p {
 .group {
   background: var(--surface);
   border: 0;
-  border-radius: 20px;
+  border-radius: var(--corner);
 }
 :root[data-contrast="high"] .group, :root:not([data-palette="neutral"])[data-palette] .group { border: 1.5px solid var(--text); }
 .row {

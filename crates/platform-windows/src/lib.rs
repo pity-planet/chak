@@ -3,8 +3,12 @@ mod adapter;
 #[cfg(windows)]
 mod apps;
 #[cfg(windows)]
+pub mod attachment;
+#[cfg(windows)]
 mod displays;
 mod logic;
+#[cfg(windows)]
+mod typography;
 #[cfg(windows)]
 mod vault;
 #[cfg(windows)]

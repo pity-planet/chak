@@ -151,7 +151,7 @@
   .window button { grid-column: 1 / -1; justify-self: end; }
   .window { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 5px 10px; font-variant-numeric: tabular-nums; } .window strong { font-weight: 700; }
   .window i { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: color-mix(in srgb, currentColor 16%, transparent); overflow: hidden; } .window i b { display: block; height: 100%; border-radius: 3px; background: currentColor; }
-  details { padding: 4px 20px 8px; border-radius: 20px; background: var(--surface); } .more { display: grid; gap: 12px; padding: 8px 0; } summary { min-height: 34px; align-content: center; font-weight: 600; } .seg { justify-self: start; } .group { margin-top: 8px; }
+  details { padding: 4px 20px 8px; border-radius: var(--corner); background: var(--surface); } .more { display: grid; gap: 12px; padding: 8px 0; } summary { min-height: 34px; align-content: center; font-weight: 600; } .seg { justify-self: start; } .group { margin-top: 8px; }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; } th { font-weight: 600; text-align: left; } td { text-align: right; } thead th { color: var(--dim); font-size: 12px; font-weight: 500; } thead th + th { text-align: right; } :is(th, td) { padding: 5px 0; } tfoot :is(th, td) { border-top: 1px solid var(--line); font-weight: 700; }
   small { display: block; color: var(--dim); font-size: 11.5px; font-weight: 500; line-height: 1.4; } .line { display: flex; align-items: center; gap: 10px; } .grow { flex: 1; }
 </style>

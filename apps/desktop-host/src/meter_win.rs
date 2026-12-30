@@ -22,6 +22,7 @@ const MARGIN: f64 = NUB.1 / 2.0 + 4.0;
 const HAND: f64 = 24.0;
 
 struct Up {
+    monitor: String,
     area: Rect,
     k: f64,
     edge: Edge,
@@ -77,7 +78,7 @@ fn handle(app: &AppHandle) -> Option<isize> {
 /// Where it stands, and what it says. Without a place there is nothing to be seen.
 fn view() -> Value {
     let f = held(&FIGURES).clone();
-    let place = held(&UP).as_ref().map(|u| json!({ "side": u.edge, "dot": u.dot(), "reduce": u.reduce }));
+    let place = held(&UP).as_ref().map(|u| json!({ "side": u.edge, "dot": u.dot(), "scale":u.k, "reduce": u.reduce }));
     json!({ "turn": TURN.load(Ordering::SeqCst), "place": place, "rings": f.0, "sheet": f.1 })
 }
 fn tell(app: &AppHandle) {
@@ -113,15 +114,43 @@ fn stand(app: &AppHandle) {
     let Some((at, nub)) = held(&UP).as_ref().map(|u| (u.place().1, u.nub())) else { return };
     let _ = overlay::put(h, at);
     overlay::cut(h, &[nub]);
+    *held(&SPOTS) = vec![nub];
     let _ = overlay::show(h);
+    tell(app);
+}
+pub fn reanchor(app: &AppHandle, screens: &[ol_core::window::Display]) {
+    let Some(h) = handle(app) else { return };
+    let (place, nub, scale_changed) = {
+        let mut state = held(&UP);
+        let Some(u) = state.as_mut() else { return };
+        let Some(d) = screens.iter().find(|d| d.id == u.monitor).or_else(|| screens.iter().find(|d| d.primary)) else {
+            return;
+        };
+        if d.work_area == u.area && d.scale == u.k {
+            return;
+        }
+        let scale_changed = d.scale != u.k || u.area.y != d.work_area.y || u.area.h != d.work_area.h;
+        u.area = d.work_area;
+        u.k = d.scale;
+        (u.place().1, u.nub(), scale_changed)
+    };
+    let _ = overlay::put(h, place);
+    if scale_changed || held(&SPOTS).len() <= 1 {
+        overlay::cut(h, &[nub]);
+        *held(&SPOTS) = vec![nub];
+    }
     tell(app);
 }
 fn act(app: &AppHandle, what: Do) {
     match what {
         Do::Show { area, at: (edge, height), reduce, listener } => {
             let displays = app.state::<Arc<App>>().platform.list_displays().unwrap_or_default();
-            let k = displays.iter().find(|d| d.work_area == area).map_or(1.0, |d| d.scale);
-            *held(&UP) = Some(Up { area, k, edge, height, reduce, listener });
+            let Some(d) = displays.iter().find(|d| d.work_area == area).or_else(|| displays.iter().find(|d| d.primary))
+            else {
+                return;
+            };
+            let d = ol_platform_windows::attachment::attached(d.clone());
+            *held(&UP) = Some(Up { monitor: d.id, area: d.work_area, k: d.scale, edge, height, reduce, listener });
             stand(app);
         }
         Do::Style { reduce } => {
@@ -291,7 +320,15 @@ mod tests {
         let area = Rect::new(0.0, 0.0, 2880.0, 1700.0);
         for edge in [Edge::Left, Edge::Right] {
             for height in [0.0, 0.3, 0.5, 1.0] {
-                let u = Up { area, k: 2.0, edge, height, reduce: false, listener: Arc::new(|_| {}) };
+                let u = Up {
+                    monitor: String::new(),
+                    area,
+                    k: 2.0,
+                    edge,
+                    height,
+                    reduce: false,
+                    listener: Arc::new(|_| {}),
+                };
                 let (y, w) = u.place();
                 assert!(w.y >= 0.0 && w.y + w.h <= 1700.0 && (74.0..=1626.0).contains(&y), "{height}");
                 assert!((height_of(&area, 2.0, y) - height).abs() < 1e-9);

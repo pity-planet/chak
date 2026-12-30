@@ -219,14 +219,13 @@ fn handle(app: &AppHandle) -> Option<isize> {
 fn place(app: &AppHandle) -> AppResult<(Rect, f64, f64)> {
     let displays = app.state::<Arc<App>>().platform.list_displays()?;
     let d = displays.iter().find(|d| d.primary).ok_or_else(|| AppError::internal("연결된 화면을 찾지 못했습니다."))?;
-    let (k, room) = (d.scale, d.frame.w / d.scale - 16.0);
+    let d = ol_platform_windows::attachment::attached(d.clone());
+    let (k, room) = (d.scale, d.work_area.w / d.scale - 16.0);
     let (w, h) = *held(&app.state::<Bar>().size);
     let w = w.clamp(120.0, room - 2.0 * END) + 2.0 * END;
-    // A taskbar that stays below keeps its place; one that hides there does not count.
     let foot = d.work_area.y + d.work_area.h;
-    let foot = if d.frame.y + d.frame.h - foot > 1.0 { foot } else { d.frame.y + d.frame.h };
     let (w, h) = ((w * k).round(), (h * k).round());
-    Ok((Rect::new((d.frame.x + (d.frame.w - w) / 2.0).round(), foot - h, w, h), k, room - 2.0 * END))
+    Ok((Rect::new((d.work_area.x + (d.work_area.w - w) / 2.0).round(), foot - h, w, h), k, room - 2.0 * END))
 }
 fn put(h: isize, at: Rect, k: f64) -> AppResult<()> {
     overlay::put(h, at)?;
@@ -260,6 +259,14 @@ fn tell(app: &AppHandle, way: &str, at: Rect, k: f64, fresh: bool) {
 fn seen(app: &AppHandle, visible: bool) {
     if app.state::<Bar>().visible.swap(visible, Ordering::SeqCst) != visible {
         app.state::<Arc<App>>().bus.publish("shelf.visibility", None, json!({ "visible": visible }));
+    }
+}
+pub fn reanchor(app: &AppHandle) {
+    if app.state::<Bar>().visible.load(Ordering::SeqCst) {
+        if let (Some(h), Ok((at, k, _))) = (handle(app), place(app)) {
+            let _ = put(h, at, k);
+            tell(app, "come", at, k, false);
+        }
     }
 }
 fn rise(app: &AppHandle) -> AppResult<Rect> {

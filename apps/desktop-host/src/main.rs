@@ -372,6 +372,14 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
         iphone::begin_direct(handle);
         hud::listen(handle);
         meter::listen(handle);
+        let edges = handle.clone();
+        ol_platform_windows::attachment::watch(move |screens| {
+            meter::reanchor(&edges, &screens);
+            edges::reanchor(&edges, &screens);
+            bar::reanchor(&edges);
+            pip::reanchor(&edges);
+            over::reanchor(&edges);
+        });
         media_keys::listen(handle);
         let app = handle.clone();
         std::thread::spawn(move || {

@@ -252,7 +252,7 @@ fn letters(text: &[String; 3], w: i32, h: i32, k: f64) -> Option<Vec<u8>> {
                 CLIP_DEFAULT_PRECIS,
                 ANTIALIASED_QUALITY,
                 0,
-                w!("Segoe UI"),
+                crate::typography::face(),
             );
             let old = SelectObject(big.dc, font.into());
             let (top, bottom) = (y.round() as i32, (y + high * k).round() as i32);

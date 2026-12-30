@@ -7,7 +7,7 @@ import slide from "../Slide.svelte?raw";
 
 it("keeps the greeting in a separate page and the tour non-modal", () => {
   expect(greeting).toContain("<h1>안녕하세요</h1>");
-  expect(greeting).toContain("Pretendard Variable");
+  expect(greeting).toContain("var(--ui-font)");
   expect(greeting).toContain("prefers-reduced-motion");
   expect(greeting).not.toContain("<path");
   expect(welcome).toContain("dialog.show()");

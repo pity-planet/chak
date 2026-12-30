@@ -96,7 +96,7 @@ fn seat(p: &slide::Prefs, d: &Display) -> Rect {
     let (area, k) = (&d.work_area, d.scale);
     let wide = if p.over_wide { (area.w * 0.46).max((p.width + 80.0) * k) } else { p.width * k };
     let width = wide.min(area.w - 2.0 * GAP * k).round();
-    let x = if p.edge == Edge::Left { d.frame.x } else { d.frame.x + d.frame.w - width };
+    let x = if p.edge == Edge::Left { area.x } else { area.x + area.w - width };
     Rect::new(x, area.y + GAP * k, width, area.h - 2.0 * GAP * k)
 }
 /// The phone keeps its form, as large as in the hand or as large as the person made it, in the middle of the side.
@@ -110,7 +110,7 @@ fn seat_of(i: &Item, p: &slide::Prefs, d: &Display) -> Rect {
     let long = mirror::long_side(area.x + area.w / 2.0, area.y + area.h / 2.0, k, f64::MAX);
     let by = (room.0 / w).min(room.1 / h).min(long / w.max(h));
     let (w, h) = ((w * by).round(), (h * by).round());
-    let x = if p.edge == Edge::Left { d.frame.x } else { d.frame.x + d.frame.w - w };
+    let x = if p.edge == Edge::Left { area.x } else { area.x + area.w - w };
     Rect::new(x, (area.y + (area.h - h) / 2.0).round(), w, h)
 }
 /// As wide as the window really is, still at its edge.
@@ -222,7 +222,7 @@ fn bring_in(app: &AppHandle, slot: u32, keyboard: bool) -> AppResult<()> {
         park(app, &o)?;
     }
     let p = app.state::<Slide>().prefs();
-    let d = slide::display_in_use(app)?;
+    let d = ol_platform_windows::attachment::attached(slide::display_in_use(app)?);
     let service = app.state::<WindowService>();
     if mirror::is(&i.window) {
         mirror::set_size(crate::iphone::on_display(app, &d.id)?);
@@ -299,7 +299,7 @@ fn widen(app: &AppHandle) -> AppResult<()> {
     if mirror::is(&i.window) {
         return Ok(());
     }
-    let d = slide::display_in_use(app)?;
+    let d = ol_platform_windows::attachment::attached(slide::display_in_use(app)?);
     let mut wanted = seat(&p, &d);
     let now = o.app.platform.window(&i.window)?.bounds.w;
     if p.over_wide && wanted.w < now + 80.0 * d.scale {
@@ -417,6 +417,16 @@ pub fn phone_turned(app: &AppHandle) {
     let Some(slot) = phone(app) else { return };
     log(refit(app, slot));
 }
+pub fn reanchor(app: &AppHandle) {
+    let o = of(app);
+    let slot = {
+        let s = o.state();
+        s.current.filter(|_| s.shown && s.wanted)
+    };
+    if let Some(slot) = slot {
+        log(refit(app, slot));
+    }
+}
 fn refit(app: &AppHandle, slot: u32) -> AppResult<()> {
     let o = of(app);
     let _lock = o.moving.lock().unwrap_or_else(PoisonError::into_inner);
@@ -428,7 +438,7 @@ fn refit(app: &AppHandle, slot: u32) -> AppResult<()> {
         }
     }
     let i = o.item(slot)?;
-    let (p, d) = (app.state::<Slide>().prefs(), slide::display_in_use(app)?);
+    let (p, d) = (app.state::<Slide>().prefs(), ol_platform_windows::attachment::attached(slide::display_in_use(app)?));
     if mirror::is(&i.window) {
         mirror::set_size(crate::iphone::on_display(app, &d.id)?);
     }

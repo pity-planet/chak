@@ -196,11 +196,11 @@
     const pointed = wedges[aim];
     if (over) return { big: "놓기", small: "원본은 그대로", hint: "여기에 놓으세요", act: () => {} };
     if (pointed && inputs.length) return { big: pointed.label, small: pointed.off ?? "", hint: pointed.label, act: pointed.off ? () => {} : pointed.act };
-    if (folder !== null) return { big: `${inputs.length}개`, small: "추가하기", hint: "폴더에서 찾은 파일입니다. 하위 폴더와 숨김 파일은 제외했습니다. 누르면 추가합니다.", act: () => void act(async () => { if (folder !== null) receive(await call("files.confirm_folder", { folder })); }) };
-    if (going) return { big: share === null ? "···" : `${Math.round(share * 100)}%`, small: "취소", hint: `${going.title}${share === null ? "" : ` ${Math.round(share * 100)}%`}. 누르면 취소합니다.`, act: () => void act(() => call("jobs.cancel", { job: going.id })) };
-    if (inputs.length) return { big: only ? "" : `${inputs.length}개`, small: only?.name ?? size(total), hint: `${only?.name ?? `파일 ${inputs.length}개`} · ${size(total)}. 누르면 목록을 비웁니다.`, act: () => void act(() => call("files.clear", {})) };
+    if (folder !== null) return { big: `${inputs.length}개`, small: "추가하기", hint: "하위 폴더와 숨김 파일 제외", act: () => void act(async () => { if (folder !== null) receive(await call("files.confirm_folder", { folder })); }) };
+    if (going) return { big: share === null ? "···" : `${Math.round(share * 100)}%`, small: "취소", hint: `${going.title}${share === null ? "" : ` ${Math.round(share * 100)}%`}. 취소`, act: () => void act(() => call("jobs.cancel", { job: going.id })) };
+    if (inputs.length) return { big: only ? "" : `${inputs.length}개`, small: only?.name ?? size(total), hint: `${only?.name ?? `파일 ${inputs.length}개`} · ${size(total)}. 목록 비우기`, act: () => void act(() => call("files.clear", {})) };
     if (last) return { big: last.status === "succeeded" ? "완료" : last.status === "partial" ? "일부 완료" : "실패", small: last.result ? "폴더에서 보기" : "자세히", hint: outcome(last), act: () => { if (last.result) void act(() => call("jobs.reveal", { job: last.id })); else { asList = true; unfold(true); } } };
-    return { big: "", small: "파일 놓기", hint: "파일을 끌어다 놓거나 눌러서 선택하세요", act: () => void act(() => call("files.pick", {})) };
+    return { big: "", small: "파일 놓기", hint: "파일 선택", act: () => void act(() => call("files.pick", {})) };
   });
   onMount(() => {
     void act(async () => {

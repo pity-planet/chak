@@ -160,7 +160,7 @@
   ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; list-style: none; }
   /* The Dock as it comes out of the lower edge: black, round above. Its light lies on a plate of its own, so that nothing
      that is pulled out of it is cut off. */
-  .stage { position: relative; z-index: 1; color: #fff; --focus: #fff; } .glass { position: absolute; inset: 0; border-radius: 21px 21px 0 0; }
+  .stage { position: relative; z-index: 1; color: #fff; --focus: #fff; } .glass { position: absolute; inset: 0; border-radius: var(--corner) var(--corner) 0 0; }
   .list { position: relative; min-height: 68px; padding: 8px; }
   .none { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
   .pool { position: relative; padding: 12px 8px 0; }

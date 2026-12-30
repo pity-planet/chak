@@ -1,10 +1,10 @@
 /** The measures of the usage shape at the edge of the screen, as `meter.rs` on the Mac has them. Lengths along the edge and
     away from it, in points of a stage of 300 x 520. */
-import { END, limb, type Body, type Piece } from "./drop";
+import { CORNER, END, limb, type Body, type Piece } from "./drop";
 
 export const SIZE = [300, 520] as const, MIDDLE = SIZE[1] / 2, DEPTH = 58, ROW = 82, RING = 18, REACH = 218, SHEET = [272, 408] as const;
 
-export const dotBody = (at: number): Body => ({ from: at - 19, to: at + 19, depth: 9, at, thick: 24, reach: 0 });
+export const dotBody = (at: number): Body => ({ from: at - CORNER, to: at + CORNER, depth: CORNER / 2, at, thick: 24, reach: 0 });
 /** The column beside a dot, moved as far as it needs to stay on the stage with what hangs below it. */
 export function column(n: number, dot: number): [number, number] {
   const length = Math.max(1, n) * ROW + 12, from = Math.max(END, Math.min(dot - length / 2, SIZE[1] - length - 54));

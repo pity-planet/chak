@@ -162,7 +162,8 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
         return Ok(());
     }
     let h = build(app)?;
-    let displays = state.platform.list_displays()?;
+    let displays: Vec<_> =
+        state.platform.list_displays()?.into_iter().map(ol_platform_windows::attachment::attached).collect();
     let main =
         displays.iter().find(|d| d.primary).ok_or_else(|| AppError::internal("연결된 화면을 찾지 못했습니다."))?;
     let size = SIZES[p.size.min(SIZES.len() - 1)];
@@ -189,10 +190,17 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
 }
 /// Close to a side of the screen the card hangs on it, without a gap. Elsewhere it stays where it was put.
 fn settled((x, y): (f64, f64), (w, h): (f64, f64), d: &Display) -> Up {
-    let (k, a, f) = (d.scale, &d.work_area, &d.frame);
+    let (k, a, f) = (d.scale, &d.work_area, &d.work_area);
     let (w, h, near, room) = (w * k, h * k, 30.0 * k, 34.0 * k);
     // Up and down it leaves room for its hollows.
     let y = y.clamp(a.y + room, (a.y + a.h - h - room).max(a.y + room));
+    let x = if x <= d.frame.x + near {
+        f.x
+    } else if x + w >= d.frame.x + d.frame.w - near {
+        f.x + f.w - w
+    } else {
+        x
+    };
     let x = x.clamp(f.x, (f.x + f.w - w).max(f.x));
     let (x, side) = if x - f.x < near {
         (f.x, Some("left"))
@@ -202,6 +210,12 @@ fn settled((x, y): (f64, f64), (w, h): (f64, f64), d: &Display) -> Up {
         (x, None)
     };
     Up { at: Rect::new(x, y, w, h), side, k }
+}
+
+pub fn reanchor(app: &AppHandle) {
+    if talk().up.is_some_and(|u| u.side.is_some()) {
+        let _ = refresh(app);
+    }
 }
 
 pub fn register(r: &mut Router, handle_: &AppHandle) {
