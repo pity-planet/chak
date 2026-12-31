@@ -54,7 +54,7 @@ impl Up {
         if self.how.phone {
             ol_platform_windows::mirror::radius(self.card.w, self.card.h)
         } else {
-            8.0 * self.k
+            (8.0 * self.k).min(self.card.w.min(self.card.h) / 2.)
         }
     }
     fn window(&self) -> Rect {
@@ -75,7 +75,7 @@ impl Up {
         // As high as its buttons need, but never beyond the form.
         let most = w.h / k / 2.0 - 14.0;
         let (half, reach) = open.map_or(REST, |half| ((half + OVER).clamp(REST.0, most.max(REST.0)), OPEN));
-        let (half, reach) = ((half + 14.0) * k, reach * k);
+        let (half, reach) = (((half + 14.0) * k).min(w.h / 2.), reach * k);
         let handle = if self.edge == Edge::Right { from - reach } else { c.x + c.w + rim };
         let mut all = vec![
             Spot::Box(Rect::new(from, 0.0, wide, c.y + 1.0)),

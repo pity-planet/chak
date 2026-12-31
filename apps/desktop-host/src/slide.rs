@@ -242,26 +242,32 @@ enum Place {
 }
 
 // Logical widths include the page tabs and the two content insets.
-fn drawer(page: &str) -> (f64, f64) {
+fn drawer(page: &str) -> (f64, f64, f64) {
     match page {
-        "today" => (384., 432.),
-        "windows" => (360., 400.),
-        "dock" => (360., 384.),
-        "layouts" => (384., 448.),
-        "progress" => (400., 456.),
-        "pomodoro" => (384., 416.),
-        "recall" => (360., 408.),
-        _ => (320., 384.),
+        "today" => (384., 432., 640.),
+        "windows" => (360., 400., 560.),
+        "dock" => (360., 384., 560.),
+        "layouts" => (384., 448., 640.),
+        "progress" => (400., 456., 640.),
+        "pomodoro" => (384., 416., 520.),
+        "recall" => (360., 408., 600.),
+        _ => (320., 384., 512.),
     }
 }
 
 fn drawer_width(page: &str, saved: Option<f64>, available: f64) -> f64 {
-    let (min, normal) = drawer(page);
-    saved.filter(|w| w.is_finite()).unwrap_or(normal).clamp(min, WIDTH.1).min(available)
+    let (min, normal, max) = drawer(page);
+    saved.filter(|w| w.is_finite()).unwrap_or(normal).clamp(min, max).min(available)
 }
 
 #[test]
 fn drawer_bounds() {
+    for page in ["today", "windows", "dock", "layouts", "progress", "pomodoro", "recall"] {
+        let (min, normal, max) = drawer(page);
+        assert!(min <= normal && normal <= max && max <= WIDTH.1);
+        assert_eq!(drawer_width(page, Some(999.), 900.), max);
+        assert_eq!(drawer_width(page, Some(1.), 900.), min);
+    }
     assert_eq!(drawer_width("today", None, 800.), 432.);
     assert_eq!(drawer_width("progress", Some(320.), 800.), 400.);
     assert_eq!(drawer_width("dock", Some(502.), 800.), 502.);

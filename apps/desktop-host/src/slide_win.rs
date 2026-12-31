@@ -126,7 +126,20 @@ pub fn install(app: &AppHandle, w: &WebviewWindow) -> AppResult<()> {
     app.run_on_main_thread(move || overlay::bare(h)).map_err(ui)?;
     let app = app.clone();
     w.on_window_event(move |e| match e {
-        WindowEvent::Moved(_) | WindowEvent::Resized(_) => moved(&app),
+        WindowEvent::Resized(size) => {
+            let mut current = held(&UP);
+            if let Some(up) = current.as_mut().filter(|u| matches!(u.kind, Kind::Card | Kind::Sheet)) {
+                let (width, height) = (size.width as f64, size.height as f64);
+                if width > 0. && height > 0. && (up.at.w != width || up.at.h != height) {
+                    up.at.w = width;
+                    up.at.h = height;
+                    overlay::cut(h, &spots(up));
+                }
+            }
+            drop(current);
+            moved(&app);
+        }
+        WindowEvent::Moved(_) => moved(&app),
         WindowEvent::Focused(false) if !LEAVING.load(Ordering::SeqCst) => {
             let slide = app.state::<Slide>();
             let stays = match place_of(&slide.page()) {
@@ -276,11 +289,13 @@ pub fn show(
         Some(d) => d,
         None => display_in_use(app)?,
     };
-    if place == Place::Side && edge.is_none() {
-        let (min, _) = drawer(&app.state::<Slide>().page());
-        w.set_min_size(Some(tauri::LogicalSize::new(min.min(screen.work_area.w / screen.scale), 1.))).map_err(ui)?;
-    } else {
-        w.set_min_size(None::<tauri::LogicalSize<f64>>).map_err(ui)?;
+    w.set_min_size(None::<tauri::LogicalSize<f64>>).map_err(ui)?;
+    w.set_max_size(None::<tauri::LogicalSize<f64>>).map_err(ui)?;
+    if place == Place::Side {
+        let (min, _, max) = drawer(&app.state::<Slide>().page());
+        let available = room(&screen).w / screen.scale;
+        w.set_max_size(Some(tauri::LogicalSize::new(max.min(available), screen.frame.h / screen.scale))).map_err(ui)?;
+        w.set_min_size(Some(tauri::LogicalSize::new(min.min(available), 1.))).map_err(ui)?;
     }
     let up = Up { kind: Kind::of(place, edge), edge, at: to, screen };
     // Nothing is shown before its page is there: a clear window without one would only swallow clicks.
@@ -333,7 +348,9 @@ pub fn show(
         }
         sleep(SETTLED - NEARLY);
         if is_now(turn) {
-            overlay::cut(h, &spots(&up));
+            if let Some(current) = held(&UP).as_ref() {
+                overlay::cut(h, &spots(current));
+            }
         }
     });
     Ok(())

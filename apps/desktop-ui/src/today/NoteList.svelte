@@ -223,7 +223,7 @@
   {const isOpen = $derived(swipedId === n.id && swipedX < -10)}
   {const shift = $derived(rowOffset(n.id))}
   <div class={["row-wrap", { compact }]} data-note-row={n.id} style:--open={`${openWidth}px`}>
-    <div class="actions" aria-hidden={!isOpen} inert={!isOpen}>
+    <div class="actions" style:clip-path={`inset(0 0 0 ${Math.max(0, openWidth + shift)}px)`} aria-hidden={!isOpen} inert={!isOpen}>
       {#if trash}
         <button type="button" class="action restore" tabindex={isOpen ? 0 : -1} onclick={() => { closeSwipe(); onrestore(n); }}>복구</button>
         <button type="button" class="action delete" tabindex={isOpen ? 0 : -1} onclick={() => { closeSwipe(); onerase(n); }}>삭제</button>
@@ -337,13 +337,15 @@
   .compact .search input { min-height: 30px; height: 30px; font-size: 12px; }
   .clear-q { position: absolute; right: 5px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--text), transparent 84%); color: inherit; }
   .clear-q:hover { background: color-mix(in srgb, var(--text), transparent 72%); }
-  .scroll { display: grid; align-content: start; gap: 2px; flex: 1; min-height: 0; overflow-y: auto; margin: 0 -2px; padding: 0 2px; }
+  .scroll { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; align-content: start; gap: 2px; flex: 1; min-height: 0; overflow-y: auto; margin: 0 -2px; padding: 0 2px; }
   .section-label { padding: 6px 8px 2px; font-size: 11px; font-weight: 650; color: var(--dim); }
-  .row-wrap { position: relative; overflow: hidden; border-radius: 12px; touch-action: pan-y; }
+  .row-wrap { flex-shrink: 0; min-width: 0; min-height: 44px; position: relative; overflow: hidden; border-radius: 12px; touch-action: pan-y; }
   .actions { position: absolute; inset: 0 0 0 auto; display: flex; width: var(--open); }
   .action { flex: 1; min-width: 0; padding: 0 6px; border: 0; font-size: 12px; font-weight: 600; color: #fff; background: #ff453a; }
   .action.restore { background: #0a82ff; }
-  .entry { position: relative; z-index: 1; display: grid; gap: 2px; width: 100%; padding: 8px 10px; border: 0; border-radius: 12px; background: var(--shell); text-align: left; color: inherit; transition: transform 180ms var(--go), background-color 120ms; }
+  .actions { transition: clip-path 180ms var(--go); }
+  .row-wrap:has(.dragging) .actions { transition: none; }
+  .entry { min-height: 44px; grid-template-columns: minmax(0, 1fr); position: relative; z-index: 1; display: grid; gap: 2px; width: 100%; padding: 8px 10px; border: 0; border-radius: 12px; background: var(--shell); text-align: left; color: inherit; transition: transform 180ms var(--go), background-color 120ms; }
   .compact .entry { padding: 7px 9px; background: #1d1a14; }
   .entry.dragging { transition: none; }
   .entry:hover { background: var(--hover); }

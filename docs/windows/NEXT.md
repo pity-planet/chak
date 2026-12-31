@@ -48,3 +48,11 @@
 권한 | ambient.set·surface.show 추가, 오프라인 권한 시험 통과. 남은 외부 검증은 apps/desktop-host/src/windows.json:506, apps/desktop-ui/src/Ambient.svelte:111 참고.
 글꼴 | SongClock·Tune·Opening에 공통 글꼴 적용, 오프라인 글꼴 시험 통과. 남은 외부 검증은 apps/desktop-ui/src/look/design.test.mjs:17 참고.
 작업 표시줄 | Pick 이름 충돌 수정, 오프라인 타입 검사 통과. 전체 검증은 외부 스크립트에서 진행. apps/desktop-ui/src/settings/Taskbar.svelte:18 참고.
+
+## 0.6.7 · 2026-12-31
+- 136 7쪽×3 및 타이머 5·분리 3 Edge 넘침 0건. 실제 양쪽 드래그·DPI 이동 대기. slide_win.rs:129, slide.rs:245, Cards.svelte:190
+- 135 첫 배치·손잡이 수정. 앱 자체 하한까지 축소·놓기·다시 열기 대기. over_win.rs:96, rim_win.rs:77
+- 139 Edge 긴 메모 40개·밀기 통과. 실제 저장 메모 확인 대기. today/NoteList.svelte:225
+- 144 기존 배치 통합과 7일·날짜 및 클릭 시험 통과. 실제 달력 펼치기 대기. bar_win.rs:1047, Shelf.svelte:257
+- 137 PE·INF·ID·선택 수정. Claude의 x64 교체 및 설치 확인 대기. scripts/release-win.ps1:19, setup.rs:104, tap.rs:146
+- 138 상세 작업 목록에 없어 미착수. ISSUES.md:204

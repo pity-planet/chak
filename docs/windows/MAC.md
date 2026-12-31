@@ -294,3 +294,12 @@ Windows 전용 설정에 PhoneSetup.svelte와 near.check, near.setup 계약을 �
 - `crates/storage/src/lib.rs`
 
 - apps/desktop-ui/src/settings/Taskbar.svelte에서 선택 컴포넌트 이름을 EdgePick으로 바꿔 TypeScript Pick과의 충돌을 해소했습니다.
+
+
+## 0.6.7 · 서랍, 메모와 Dock 달력
+
+- 공통 버전 파일은 Cargo.toml, Cargo.lock, apps/desktop-host/tauri.conf.json입니다.
+- apps/desktop-host/src/slide.rs의 drawer는 최소·기본·최대 논리 너비를 돌려줍니다. Windows에서 제한과 저장값 보정에 씁니다.
+- apps/desktop-host/src/bar.rs는 두 Dock 배치 모두 week와 calendar를 먼저 나온 자리에 calendar 하나로 읽습니다. apps/desktop-ui/src/shelf/tiles.ts에서 이번 주 항목을 뺐고 apps/desktop-ui/src/Shelf.svelte는 남는 폭에 따라 7일과 날짜 하나를 전환합니다. 기존 달력 펼치기 명령을 씁니다.
+- apps/desktop-ui/src/today/Cards.svelte는 실제 그리드 너비에 맞춰 열 수를 정합니다. apps/desktop-ui/src/today/NoteList.svelte는 메모 한 줄에 44px 이상을 확보하고 민 거리만큼 삭제 영역을 보여 줍니다.
+- apps/desktop-ui/drawer-edge.mjs는 Windows용 Edge 시험입니다. Mac에서는 저장된 두 배치 전환과 드래그 순서, WebKit에서 zoom과 메모 밀기, 설정 창의 넓은 오늘 화면 확인이 남았습니다.

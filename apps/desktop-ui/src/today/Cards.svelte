@@ -187,7 +187,16 @@
 {/if}
 
 <style>
-  .day { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; } .wide { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; }
+  .day {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+    gap: 9px;
+  }
+  .wide { gap: 11px; }
+  .day > * { min-width: 0; }
+  .head b { flex: none; white-space: nowrap; }
+  .head span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .figure :global(svg), .hour :global(svg) { max-width: 100%; height: auto; }
   .hero, .say { grid-column: 1 / -1; } button { color: inherit; border: 0; background: none; }
   .hero { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 10px 12px; padding: 18px 18px 14px; } .wide .hero { padding: 22px 24px 18px; }
   .hour { justify-self: start; padding: 0; } .sky { display: grid; justify-items: end; gap: 2px; padding: 0; line-height: 1.15; } .sky b { font-size: 27px; font-weight: 450; font-variant-numeric: tabular-nums; } .wide .sky b { font-size: 34px; } .sky small { font-size: 12px; }
@@ -195,7 +204,7 @@
   .card { display: flex; flex-direction: column; min-height: 156px; padding: 4px 14px 12px; } .wide .card { min-height: 172px; }
   .card > * { position: relative; }
   .handset { display: flex; flex-direction: column; flex: 1; text-align: left; padding: 0; }
-  .handset .head { align-self: stretch; }
+  .handset .head { align-self: stretch; margin: 0; padding: 0; }
   .handset .note { overflow-wrap: anywhere; }
   .head { display: flex; align-items: center; gap: 7px; min-height: 38px; margin: 0 -14px; padding: 0 14px; text-align: left; } .head b { font-size: 14px; font-weight: 700; } .head span { flex: 1; font-size: 12.5px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; } .head :global(svg) { flex: none; opacity: 0.55; transition: translate 140ms, opacity 140ms; } .head:hover :global(svg) { translate: 2px 0; opacity: 1; }
   .figure { display: grid; flex: 1; place-items: center; margin: 0; } .foot { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

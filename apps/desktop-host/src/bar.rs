@@ -39,7 +39,7 @@ pub enum Kind {
 
 /// Every tile there is. The page draws them; the host only keeps which and in what order.
 const WIDGETS: &[&str] = &[
-    "over", "gauges", "calendar", "battery", "clock", "week", "weather", "photo", "today", "focus", "pomodoro",
+    "over", "gauges", "calendar", "battery", "clock", "weather", "photo", "today", "focus", "pomodoro",
     "sound", "media", "cpu", "memory", "network", "heat", "busy", "dock", "line", "memo", "calc", "files", "shots",
     "projects", "runs",
 ];
@@ -133,8 +133,8 @@ fn load_prefs(raw: Option<String>) -> Prefs {
     let value = raw.and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
     let legacy = value.as_ref().is_none_or(|v| v.get("keep").is_none());
     let mut p: Prefs = value.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
-    split_gauges(&mut p.widgets);
-    split_gauges(&mut p.other);
+    migrate_tiles(&mut p.widgets);
+    migrate_tiles(&mut p.other);
     if legacy && !p.on {
         p.select(true);
     }
@@ -932,7 +932,25 @@ fn only_six_newest_captures_in_the_folder() {
     }
 }
 
-fn split_gauges(tiles: &mut Vec<String>) {
+#[test]
+fn calendar_migration() {
+    for old in [vec!["week", "clock", "calendar"], vec!["calendar", "clock", "week"], vec!["week", "clock"]] {
+        let mut tiles: Vec<String> = old.into_iter().map(String::from).collect();
+        migrate_tiles(&mut tiles);
+        migrate_tiles(&mut tiles);
+        assert_eq!(tiles, ["calendar", "clock"]);
+    }
+}
+
+fn migrate_tiles(tiles: &mut Vec<String>) {
+    let mut seen = false;
+    tiles.retain_mut(|tile| {
+        if tile == "week" {
+            *tile = "calendar".into();
+        }
+        tile != "calendar" || !std::mem::replace(&mut seen, true)
+    });
+
     let Some(at) = tiles.iter().position(|t| t == "gauges") else { return };
     tiles.retain(|t| t != "gauges");
     for tile in ["memory", "battery"] {
@@ -945,7 +963,7 @@ fn split_gauges(tiles: &mut Vec<String>) {
 #[test]
 fn combined_tile_expands_once() {
     let mut tiles = ["memo", "gauges", "clock", "memory"].map(String::from).to_vec();
-    split_gauges(&mut tiles);
-    split_gauges(&mut tiles);
+    migrate_tiles(&mut tiles);
+    migrate_tiles(&mut tiles);
     assert_eq!(tiles, ["memo", "battery", "clock", "memory"]);
 }

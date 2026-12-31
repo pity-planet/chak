@@ -95,8 +95,9 @@ const GAP: f64 = 28.0;
 /// Where the card hangs. The wide one takes a little less than half of the screen.
 fn seat(p: &slide::Prefs, d: &Display) -> Rect {
     let (area, k) = (ol_platform_windows::veil::attached(d.frame, d.work_area), d.scale);
-    let wide = if p.over_wide { (area.w * 0.46).max((p.width + 80.0) * k) } else { p.width * k };
-    let width = wide.min(area.w - 2.0 * GAP * k).round();
+    // Drawer preferences belong to Chak. Use a share of the screen only on first placement.
+    let share = if p.over_wide { 0.46 } else { 0.30 };
+    let width = (area.w * share).round();
     let x = if p.edge == Edge::Left { area.x } else { area.x + area.w - width };
     Rect::new(x, area.y + GAP * k, width, area.h - 2.0 * GAP * k)
 }

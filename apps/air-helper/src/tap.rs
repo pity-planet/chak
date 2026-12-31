@@ -53,6 +53,10 @@ fn value(path: &HSTRING, name: PCWSTR) -> Done<String> {
     Ok(String::from_utf16_lossy(&buf).trim_end_matches('\0').to_owned())
 }
 
+fn component(v: &str) -> bool {
+    v.eq_ignore_ascii_case(r"root\tap0901") || v.eq_ignore_ascii_case("tap0901")
+}
+
 fn enumerate() -> Done<Vec<Tap>> {
     let class = w!("{4d36e972-e325-11ce-bfc1-08002be10318}");
     let flags = CM_GETIDLIST_FILTER_CLASS | CM_GETIDLIST_FILTER_PRESENT;
@@ -75,7 +79,7 @@ fn enumerate() -> Done<Vec<Tap>> {
             continue;
         }
         let path = HSTRING::from(format!(r"SYSTEM\CurrentControlSet\Control\Class\{driver}"));
-        if !value(&path, w!("ComponentId")).is_ok_and(|v| v.eq_ignore_ascii_case("tap0901")) {
+        if !value(&path, w!("ComponentId")).is_ok_and(|v| component(&v)) {
             continue;
         }
         let id = value(&path, w!("NetCfgInstanceId"))?;
@@ -138,17 +142,7 @@ fn configure(t: &Tap) -> Done {
 }
 
 // A hardware-ID-wide driver update could also rebind another application's TAP.
-// Register a distinct root node and install the best staged driver on just that node.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Source {
-    Inf,
-    Store,
-}
-
-fn select<T>(mut attempt: impl FnMut(Source) -> Done<T>) -> Done<T> {
-    attempt(Source::Inf).or_else(|first| attempt(Source::Store).map_err(|last| format!("{last}; {first}")))
-}
-
+// Restrict selection to our INF, including when older OEM packages are staged.
 fn install(set: HDEVINFO, info: &mut SP_DEVINFO_DATA) -> Done {
     // SAFETY: create owns the registered device and set until this call returns.
     // Keep the compatible list alive through DiInstallDevice.
@@ -156,31 +150,24 @@ fn install(set: HDEVINFO, info: &mut SP_DEVINFO_DATA) -> Done {
         let mut params =
             SP_DEVINSTALL_PARAMS_W { cbSize: size_of::<SP_DEVINSTALL_PARAMS_W>() as u32, ..Default::default() };
         SetupDiGetDeviceInstallParamsW(set, Some(info), &mut params).map_err(at("TAP parameters"))?;
-        let driver = select(|source| {
-            let mut options = params;
-            options.Flags &= !DI_ENUMSINGLEINF;
-            options.DriverPath.fill(0);
-            if source == Source::Inf {
-                let inf = HSTRING::from(home().join(r"tap\OemVista.inf").as_path());
-                if inf.len() >= options.DriverPath.len() {
-                    return Err("TAP INF path".into());
-                }
-                options.DriverPath[..inf.len()].copy_from_slice(&inf);
-                options.Flags |= DI_ENUMSINGLEINF;
-            }
-            SetupDiSetDeviceInstallParamsW(set, Some(info), &options).map_err(at("TAP parameters"))?;
-            let selected = (|| {
-                SetupDiBuildDriverInfoList(set, Some(info), SPDIT_COMPATDRIVER).map_err(at("TAP list"))?;
-                SetupDiCallClassInstaller(DIF_SELECTBESTCOMPATDRV, set, Some(info)).map_err(at("TAP select"))?;
-                let mut driver =
-                    SP_DRVINFO_DATA_V2_W { cbSize: size_of::<SP_DRVINFO_DATA_V2_W>() as u32, ..Default::default() };
-                SetupDiGetSelectedDriverW(set, Some(info), &mut driver).map_err(at("TAP selected"))?;
-                Ok(driver)
-            })();
-            if selected.is_err() {
-                let _ = SetupDiDestroyDriverInfoList(set, Some(info), SPDIT_COMPATDRIVER);
-            }
-            selected
+        let inf = HSTRING::from(home().join(r"tap\OemVista.inf").as_path());
+        if inf.len() >= params.DriverPath.len() {
+            return Err("TAP INF path".into());
+        }
+        params.DriverPath.fill(0);
+        params.DriverPath[..inf.len()].copy_from_slice(&inf);
+        params.Flags |= DI_ENUMSINGLEINF;
+        SetupDiSetDeviceInstallParamsW(set, Some(info), &params).map_err(at("TAP parameters"))?;
+        let driver: Done<_> = (|| {
+            SetupDiBuildDriverInfoList(set, Some(info), SPDIT_COMPATDRIVER).map_err(at("TAP list"))?;
+            SetupDiCallClassInstaller(DIF_SELECTBESTCOMPATDRV, set, Some(info)).map_err(at("TAP select"))?;
+            let mut driver =
+                SP_DRVINFO_DATA_V2_W { cbSize: size_of::<SP_DRVINFO_DATA_V2_W>() as u32, ..Default::default() };
+            SetupDiGetSelectedDriverW(set, Some(info), &mut driver).map_err(at("TAP selected"))?;
+            Ok(driver)
+        })();
+        let driver = driver.inspect_err(|_| {
+            let _ = SetupDiDestroyDriverInfoList(set, Some(info), SPDIT_COMPATDRIVER);
         })?;
         let result = DiInstallDevice(None, set, info, Some(&driver), DIINSTALLDEVICE_FLAGS(0), None);
         let _ = SetupDiDestroyDriverInfoList(set, Some(info), SPDIT_COMPATDRIVER);
@@ -190,20 +177,9 @@ fn install(set: HDEVINFO, info: &mut SP_DEVINFO_DATA) -> Done {
 
 #[test]
 fn tap_selection_order() {
-    use Source::*;
-    for (success, expected) in [(Some(Inf), vec![Inf]), (Some(Store), vec![Inf, Store]), (None, vec![Inf, Store])] {
-        let mut seen = Vec::new();
-        let result = select(|source| {
-            seen.push(source);
-            if Some(source) == success {
-                Ok(source)
-            } else {
-                Err("TAP select".into())
-            }
-        });
-        assert_eq!(seen, expected);
-        assert_eq!(result.ok(), success);
-    }
+    assert!(component(r"ROOT\TAP0901"));
+    assert!(component("tap0901"));
+    assert!(!component("tap0801"));
 }
 
 fn discard_pending(id: &str) -> Done {
@@ -243,7 +219,7 @@ fn create() -> Done<String> {
                 Some(&mut info),
             )
             .map_err(at("TAP create"))?;
-            let hardware: Vec<u8> = "tap0901\0\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let hardware: Vec<u8> = "root\\tap0901\0tap0901\0\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
             SetupDiSetDeviceRegistryPropertyW(set, &mut info, SPDRP_HARDWAREID, Some(&hardware))
                 .map_err(at("TAP hardware"))?;
             let mut id = [0u16; 260];

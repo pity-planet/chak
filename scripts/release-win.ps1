@@ -16,7 +16,28 @@ function New-WindowsUpdate([string]$version, [string]$notes, [string]$name, [str
 
 $root = (Get-Item "$PSScriptRoot\..").FullName
 $Target = (New-Item -ItemType Directory -Force -Path $Target).FullName
-if ($Parts) { $Parts = (Get-Item $Parts).FullName }
+function Test-TapPackage([string]$Dir) {
+    foreach ($file in Get-ChildItem -LiteralPath $Dir -File -ErrorAction Stop) {
+        if ($file.Extension -eq '.inf') {
+            if (!(Select-String -LiteralPath $file.FullName -Pattern '^[^;]*NTamd64' -Quiet)) {
+                throw "Missing NTamd64 in $file"
+            }
+        } elseif ($file.Extension -in '.sys','.exe') {
+            $bytes = [IO.File]::ReadAllBytes($file.FullName)
+            if ($bytes.Length -lt 64 -or [BitConverter]::ToUInt16($bytes,0) -ne 0x5a4d) { throw "Invalid TAP PE $file" }
+            $offset = [BitConverter]::ToUInt32($bytes,60)
+            if ($offset -lt 64 -or $offset -gt ($bytes.Length - 6) -or [BitConverter]::ToUInt32($bytes,$offset) -ne 0x4550) {
+                throw "Invalid TAP PE $file"
+            }
+            $machine = [BitConverter]::ToUInt16($bytes,($offset + 4))
+            if ($machine -ne 0x8664) { throw ("TAP {0} expected x64 0x8664, got 0x{1:X4}" -f $file,$machine) }
+        }
+    }
+}
+if ($Parts) {
+    $Parts = (Get-Item $Parts).FullName
+    Test-TapPackage "$Parts/tap"
+}
 if ($Mirror) { $Mirror = (Get-Item -LiteralPath $Mirror).FullName }
 $previous = @{}
 foreach ($key in 'CARGO_TARGET_DIR','CARGO_NET_OFFLINE','npm_config_offline','CI','RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','TAURI_SIGNING_PRIVATE_KEY') {
@@ -85,6 +106,7 @@ try {
             'licenses/iwxradio-GPL-2.0.txt','licenses/tap-windows.txt','licenses/winawdl.txt','licenses/wintun.txt') {
             if (!(Test-Path "$air/$file" -PathType Leaf)) { throw "Missing $file" }
         }
+        Test-TapPackage "$air/tap"
         Copy-Item "$Target\release\chak-air.exe" $air
         Copy-Item "$PSScriptRoot\NOTICE.txt","$PSScriptRoot\OWL-COPYING.txt" "$air\licenses"
         $resources["$air/"] = "airdrop/"

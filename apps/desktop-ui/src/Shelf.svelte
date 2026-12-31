@@ -48,6 +48,7 @@
   }
   let row = $state<HTMLElement>();
   let count = $state(0);
+  let compactCalendar = $state(false);
   let zoom = $state(1);
   let battery = $derived(day?.battery ?? null);
   /** The gauges are white as everything else in the Dock. A colour only says that something needs a look. */
@@ -245,6 +246,7 @@
   $effect(() => {
     if (!row || !p) return;
     void tiles;
+    void compactCalendar;
     const fit = () => {
       const el = row?.querySelector<HTMLElement>('[data-tile="files"]');
       const r = el && inWindow(el.getBoundingClientRect(), el.offsetWidth, zoom);
@@ -252,6 +254,11 @@
       quiet(call("shelf.fit", { ...(r ? {target:[r.x,r.y,r.w,r.h]} : {}), width: Math.max(60, w * zoom), height: 66 * zoom }), ({ room, visible }) => {
         // The shelf may have risen before the page began listening.
         if (!heardVisibility) seen(visible);
+        const full = w + (compactCalendar && row?.querySelector(".calendar") ? 132 : 0);
+        if (compactCalendar !== (full > room)) {
+          compactCalendar = full > room;
+          return;
+        }
         const z = Math.min(1, room / w);
         if (Math.abs(z - zoom) > 0.004) zoom = z;
       });
@@ -339,11 +346,11 @@
       {:else if t === "clock"}
         <button class={["tile", "clock", p?.clock, { lit, rings: alarm?.ringing }]} data-tile={t} type="button" title={clockNote || undefined} aria-expanded={unfolded === t} aria-label={`시계 ${hm(now)}${clockNote ? `, ${clockNote}` : ""}, 타이머와 알람 펼치기`} onclick={(e) => alarm?.ringing ? answer() : unfold(e, t)}><Level {...level} /><span class="face">{#if p?.clock === "led"}<Dots text={hm(now)} size={27} />{:else}<b>{hm(now)}</b>{/if}</span>{#if isSet.length && !alarm?.ringing}<span class={["set", { two: isSet.length > 1 }]}>{#each isSet as x (x.pic)}<span><Pix name={x.pic} size={isSet.length > 1 ? 11 : 14} /><em>{x.text}</em></span>{/each}</span>{/if}{#if alarm?.ringing}<strong>{alarm.ringing.label || "알람"}</strong>{/if}</button>
       {:else if t === "calendar"}
-        <button class="tile date" type="button" data-tile={t} aria-expanded={unfolded === t} aria-label={now.toLocaleDateString("ko-KR", { dateStyle: "full" })} onclick={(e) => unfold(e, t)}>
-          <span>{now.toLocaleDateString("ko-KR", { weekday: "short" })}</span><b>{now.getDate()}</b>
+        <button class="tile calendar" class:narrow={compactCalendar} type="button" data-tile={t} aria-expanded={unfolded === t} aria-label={now.toLocaleDateString("ko-KR", { dateStyle: "full" })} onclick={(e) => unfold(e, t)}>
+          {#if compactCalendar}<span class="date"><span>{now.toLocaleDateString("ko-KR", { weekday: "short" })}</span><b>{now.getDate()}</b></span>{:else}
+            <span class="days">{#each week as d, n (d.getDate())}<span class={{ today: n === 0 }}><small>{d.toLocaleDateString("ko-KR", { weekday: "narrow" })}</small><b>{d.getDate()}</b></span>{/each}</span>
+          {/if}
         </button>
-      {:else if t === "week"}
-        <button class="tile week" type="button" aria-label={`${now.toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "long" })}, 일정 열기`} onclick={() => open("schedule")}><p><b>{now.toLocaleDateString("ko-KR", { month: "long" })}</b>{#if weather}<span>{weather.weather.sky} {Math.round(weather.weather.temperature)}°</span>{/if}</p><span class="days">{#each week as d, n (d.getDate())}<span class={{ today: n === 0 }}><small>{d.toLocaleDateString("ko-KR", { weekday: "narrow" })}</small><b>{d.getDate()}</b></span>{/each}</span></button>
       {:else if t === "weather"}
         <button class="tile sky" type="button" aria-label={weather ? `날씨 ${weather.weather.sky} ${Math.round(weather.weather.temperature)}도` : "날씨 펼치기"} data-tile={t} aria-expanded={unfolded === t} onclick={(e) => unfold(e, t)}><Pix name={weather?.weather.sky === "맑음" ? "brightness" : "weather"} size={18} /><b>{weather ? Math.round(weather.weather.temperature) + "°" : "날씨"}</b></button>
       {:else if t === "photo" && media?.photo}<button class="frame" type="button" aria-label="사진 크게 보기" aria-expanded={expanded} onclick={()=>expanded=!expanded}><img class="photo" style:width={expanded?"140px":"50px"} src={media.photo} alt="선택한 사진" /></button>
@@ -405,10 +412,11 @@
   /* A ringing alarm stands in the place of the hour, which keeps its room. */
   .clock.rings .face { visibility: hidden; } .clock strong { position: absolute; inset: 0 9px; z-index: 1; overflow: hidden; font-size: 15px; font-weight: 650; line-height: 50px; text-align: center; text-overflow: ellipsis; white-space: nowrap; color: #fff; }
   .led { color: #8fd4ff; background-image: radial-gradient(circle, #ffffff1f 0.9px, transparent 1.2px); background-size: 2.7px 2.7px; background-position: center; } .plain b { font-size: 24px; font-weight: 500; } .round b { color: #ff7462; font: 800 31px/1 var(--ui-font); letter-spacing: -0.09em; text-shadow: 1.5px 0 0 #8d2c20, -0.5px 0 0 #8d2c20; }
-  .tile.date { display: grid; place-content: center; justify-items: center; gap: 1px; min-width: 48px; border-radius: 13px; background: #fff; color: #17171a; line-height: 1; }
-  .date span { color: #d43037; font-weight: 750; font-size: 12px; }
-  .date b { font-size: 27px; font-weight: 570; letter-spacing: -0.045em; }
-  .week { flex-direction: column; align-items: stretch; justify-content: center; gap: 3px; padding: 0 7px; } .week p { padding: 0 3px; font-size: 10px; line-height: 1; } .week p span { color: #ffffffb8; } .days { display: flex; gap: 2px; } .days > span { display: grid; justify-items: center; width: 22px; padding: 2px 0 3px; border-radius: 6px; line-height: 1.1; } .days small { font-size: 10px; } .days b { font-size: 12px; } .days .today { background: #1666e0; } .days .today small { color: #fff; }
+  .tile.calendar { padding: 0 7px; justify-content: center; width: 180px; }
+  .tile.calendar.narrow { width: 48px; }
+  .date { display: grid; justify-items: center; gap: 2px; line-height: 1; font-size: 11px; }
+  .date b { font-size: 23px; font-weight: 600; }
+  .days { display: flex; gap: 2px; } .days > span { display: grid; justify-items: center; width: 22px; padding: 2px 0 3px; border-radius: 6px; line-height: 1.1; } .days small { font-size: 10px; } .days b { font-size: 12px; } .days .today { background: var(--chosen, #007aff); color: var(--on-chosen, #fff); }
   /* The tile whose card is out stays lit under it. */
   button.tile[aria-expanded="true"] { background: #ffffff47; }
   .card { gap: 10px; min-width: 122px; max-width: 176px; } .card span { display: grid; min-width: 0; line-height: 1.25; } .card :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .card b { font-size: 13px; }

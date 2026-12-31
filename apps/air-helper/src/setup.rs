@@ -101,6 +101,49 @@ pub fn setup() -> Done {
     result
 }
 
+fn amd64(data: &[u8]) -> bool {
+    let Some(offset) = data.get(60..64) else { return false };
+    let start = u32::from_le_bytes(offset.try_into().unwrap()) as usize;
+    data.starts_with(b"MZ") && start >= 64 && data.get(start..start + 6) == Some(b"PE\0\0\x64\x86")
+}
+
+fn check_tap(dir: &Path) -> Done {
+    for file in std::fs::read_dir(dir).map_err(at("TAP directory"))? {
+        let path = file.map_err(at("TAP file"))?.path();
+        let ext = path.extension().and_then(|v| v.to_str()).unwrap_or("").to_ascii_lowercase();
+        if !matches!(ext.as_str(), "exe" | "sys" | "inf") {
+            continue;
+        }
+        let data = std::fs::read(&path).map_err(at("TAP read"))?;
+        if ext == "inf" {
+            let inf = if data.starts_with(&[255, 254]) {
+                let words = data[2..].chunks_exact(2).map(|v| u16::from_le_bytes([v[0], v[1]])).collect::<Vec<_>>();
+                String::from_utf16_lossy(&words)
+            } else {
+                String::from_utf8_lossy(&data).into_owned()
+            };
+            if !inf.lines().any(|line| line.split(';').next().unwrap_or("").to_ascii_lowercase().contains("ntamd64")) {
+                return Err(format!("TAP {}: missing NTamd64", path.display()));
+            }
+        } else if !amd64(&data) {
+            return Err(format!("TAP {}: expected x64 PE (0x8664)", path.display()));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn tap_machine() {
+    let mut pe = [0u8; 70];
+    pe[..2].copy_from_slice(b"MZ");
+    pe[60] = 64;
+    pe[64..].copy_from_slice(b"PE\0\0\x4c\x01");
+    assert!(!amd64(&pe));
+    pe[68..].copy_from_slice(&0x8664u16.to_le_bytes());
+    assert!(amd64(&pe));
+    assert!(!amd64(&pe[..69]));
+}
+
 fn install() -> Done {
     let own = std::env::current_exe().map_err(at("own"))?;
     let from = own.parent().ok_or("own")?.to_owned();
@@ -111,6 +154,7 @@ fn install() -> Done {
     if from != to {
         copy(&from, &to)?;
     }
+    check_tap(&to.join("tap"))?;
     let key = to.join("key");
     std::fs::create_dir_all(&key).map_err(at("key"))?;
     tool(
