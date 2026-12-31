@@ -1,5 +1,11 @@
 # 맥에서 이어 받기
 
+## 0.6.6 · 음악과 설정
+
+| 항목 | 공통 파일 | 맥에서 볼 곳 |
+|---|---|---|
+| 121~127, 130 | apps/desktop-host/src/{ambient_commands,commands}.rs, apps/desktop-ui/src/{Ambient,Music,settings/Songs,look/MusicGround,look/SongClock,look/Tune}.svelte, lib/api.ts, look/{covers,covers.test,ground,hues}.ts, settings/{index.ts,index.test.mjs} (UI 경로는 src 기준) | 바탕 3×종류 4, 색 저장, 이전 곡, 시계와 휠, 바늘, 카드 5단계, 연결→도구 순서 확인. player.rs와 backdrop.rs, ambient-scenes.mjs는 Windows 전용. |
+
 ## 0.6.6 · 검색 상단과 에어드롭 (128, 129)
 
 공통 파일은 Cargo.toml, Cargo.lock, apps/desktop-host/tauri.conf.json, apps/desktop-ui/src 아래 Palette.svelte, lib/airdrop.ts, lib/airdrop.test.ts, settings/Iphone.svelte입니다. 맥에서 보기와 설정 단추의 크기와 간격, 좁은 창의 검색 칸을 확인하세요. 두 스위치와 준비 재시도는 Windows 전용입니다.

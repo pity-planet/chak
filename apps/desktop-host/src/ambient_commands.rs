@@ -28,14 +28,14 @@ macro_rules! choice {
     };
 }
 choice!(Scene {
-    /// The light of the app behind fluted glass. The first versions had rooms instead.
+    /// A fluted sheet over the chosen ground.
     #[default]
     #[serde(alias = "day_studio", alias = "night_studio", alias = "record_focus")]
     Glass,
-    /// Nothing but the colours of the cover, spread over the whole desktop.
+    /// A solid background with the player and clock.
     #[serde(alias = "glow")]
     Color,
-    /// Covers as a fan of cards over a wheel.
+    /// Covers in playback order over a wheel.
     Cards,
     /// The cover in rounded squares.
     Pixels
@@ -48,16 +48,18 @@ choice!(Words {
     None
 });
 choice!(Ground {
-    /// What the scene stands on. The glass is always dark.
     #[default]
     Dark,
-    Light
+    Light,
+    Color
 });
 choice!(Framing {
     Wide,
     #[default]
     Medium,
-    Close
+    Close,
+    Larger,
+    Full
 });
 choice!(Detail {
     /// Into how many squares the cover is cut: 16, 32 or 56 to a side.
@@ -82,6 +84,7 @@ pub struct Prefs {
     pub on: bool,
     pub scene: Scene,
     pub ground: Ground,
+    pub swatch: Option<String>,
     pub words: Words,
     pub framing: Framing,
     /// `None` means the primary display.
@@ -104,6 +107,7 @@ impl Default for Prefs {
             on: false,
             scene: Scene::default(),
             ground: Ground::default(),
+            swatch: None,
             words: Words::default(),
             framing: Framing::default(),
             display: None,
@@ -151,6 +155,20 @@ fn playback_order(previous: &[Played], seq: u64, song: &Track) -> Vec<Played> {
     std::iter::once(current).chain(previous.iter().take(4).cloned()).collect()
 }
 
+impl Now {
+    fn step(&mut self, seq: u64, song: &Track) {
+        // A back step restores the previous card, even if its image is still pending.
+        if self.recent.get(1).is_some_and(|p| same(&p.song, song)) {
+            self.ahead.insert(0, self.recent.remove(0));
+        } else if self.ahead.first().is_some_and(|p| same(&p.song, song)) {
+            self.recent.insert(0, self.ahead.remove(0));
+        } else {
+            self.ahead.clear();
+            self.recent = playback_order(&self.recent, seq, song);
+        }
+    }
+}
+
 fn same(a: &Track, b: &Track) -> bool {
     (&a.title, &a.artist, &a.album) == (&b.title, &b.artist, &b.album)
 }
@@ -162,7 +180,9 @@ struct Now {
     cover: Option<String>,
     // Reserve places at playback time. Only this session keeps artwork.
     recent: Vec<Played>,
+    ahead: Vec<Played>,
     play_id: u64,
+    next_id: u64,
     liked: Option<bool>,
     photo: Option<String>,
 }
@@ -184,6 +204,11 @@ impl Heard {
     }
     /// Answers in how many seconds the song will count, unless something changes before.
     fn news(&mut self, at: f64, id: PlayerId, track: &Track) -> Option<f64> {
+        #[cfg(windows)]
+        if track.excluded_from_music {
+            *self = Self::default();
+            return None;
+        }
         if self.song.as_ref().is_some_and(|(i, t)| *i == id && same(t, track)) {
             self.before = self.sum(at);
         } else {
@@ -360,6 +385,7 @@ impl Ambient {
             seconds: Some(if again { 725.0 } else { 214.0 }),
             position: Some(if again { 2.0 } else { 83.0 }),
             key: String::new(),
+            ..Track::default()
         };
         {
             let mut n = self.now();
@@ -367,7 +393,9 @@ impl Ambient {
             n.tracks.insert(slot(id), Known { id, track, at: Instant::now() });
             n.current = Some(PlayerId::AppleMusic);
             n.cover = picture.ok();
-            n.play_id += 1;
+            n.next_id += 1;
+            n.play_id = n.next_id;
+            n.ahead.clear();
             n.recent = vec![Played { seq: n.play_id, song: n.tracks[&slot(id)].track.clone(), cover: n.cover.clone() }];
             n.liked = Some(true);
         }
@@ -401,7 +429,7 @@ impl Ambient {
         json!({
             "prefs": {
                 "on": prefs.on, "scene": prefs.scene, "framing": prefs.framing, "display": prefs.display,
-                "browserMusic":prefs.browser_music,"onlyPlaying": prefs.only_playing, "detail": prefs.detail, "ground": prefs.ground, "words": prefs.words, "season": prefs.season,
+                "browserMusic":prefs.browser_music,"onlyPlaying": prefs.only_playing, "detail": prefs.detail, "ground": prefs.ground, "swatch": prefs.swatch, "words": prefs.words, "season": prefs.season,
                 "connected": prefs.connected, "hasPhoto": prefs.photo.is_some(),
                 "sound": prefs.sound, "history": prefs.history,
             },
@@ -409,6 +437,12 @@ impl Ambient {
             "player": current.as_ref().map(|c| c.0),
             "track": current.map(|c| c.1),
             "cover": n.cover,
+            "slots": (prefs.scene == Scene::Cards).then(|| {
+                let past = n.recent.iter().enumerate().map(|(i, p)| (p, -(i as i32)));
+                let future = n.ahead.iter().enumerate().map(|(i, p)| (p, i as i32 + 1));
+                past.chain(future).filter(|(_, place)| place.abs() <= 2)
+                    .map(|(p, place)| json!({"id":p.seq,"place":place,"cover":p.cover})).collect::<Vec<_>>()
+            }),
             "covers": (prefs.scene == Scene::Cards).then(|| n.recent.iter().skip(1).map(|p| &p.cover).collect::<Vec<_>>()),
             "today": self.today(),
             "liked": n.liked,
@@ -453,12 +487,7 @@ impl Ambient {
         let connected = self.prefs().connected.contains(&id);
         #[cfg(windows)]
         if track.excluded_from_music {
-            self.count(id, &Track::default());
-            self.count_day(false);
-            if let Some(k) = self.now().tracks.get_mut(&slot(id)) {
-                k.track.state = PlayState::Paused
-            }
-            self.announce();
+            self.forget_video(id);
             return;
         }
         let unplaced = track.position.is_none();
@@ -490,9 +519,10 @@ impl Ambient {
             n.tracks.insert(slot(id), Known { id, track: track.clone(), at: Instant::now() });
             n.current = Some(id);
             if other {
-                n.play_id += 1;
-                let play = n.play_id;
-                n.recent = playback_order(&n.recent, play, &track);
+                n.next_id += 1;
+                let play = n.next_id;
+                n.step(play, &track);
+                n.play_id = n.recent[0].seq;
                 n.cover = n.recent[0].cover.clone();
                 n.liked = None;
             }
@@ -513,12 +543,40 @@ impl Ambient {
         }
     }
 
-    /// Where in the song the player is; Music does not say so by itself.
-    fn ask_place(&self, id: PlayerId) {
-        let Ok(t) = self.players.now(id) else { return };
+    #[cfg(windows)]
+    fn forget_video(&self, id: PlayerId) {
+        *self.heard.lock().unwrap_or_else(PoisonError::into_inner) = Heard::default();
+        self.count_day(false);
         {
             let mut n = self.now();
-            let Some(k) = n.tracks.get_mut(&slot(id)).filter(|k| same(&k.track, &t)) else { return };
+            n.tracks.remove(&slot(id));
+            if n.current == Some(id) {
+                n.current = None;
+                n.cover = None;
+                n.liked = None;
+            }
+        }
+        self.announce();
+    }
+
+    /// Where in the song the player is; Music does not say so by itself.
+    fn ask_place(&self, id: PlayerId) {
+        let Some((_, previous)) = self.current().filter(|(player, _)| *player == id) else { return };
+        let Ok(t) = self.players.now(id) else { return };
+        #[cfg(windows)]
+        if t.excluded_from_music {
+            if self.current().is_none_or(|(i, now)| i != id || !same(&now, &previous)) {
+                return;
+            }
+            self.forget_video(id);
+            return;
+        }
+        {
+            let mut n = self.now();
+            let Some(k) = n.tracks.get_mut(&slot(id)).filter(|k| same(&k.track, &previous) && same(&k.track, &t))
+            else {
+                return;
+            };
             k.track.year = t.year.or(k.track.year);
             (k.track.position, k.track.seconds, k.at) = (t.position, t.seconds.or(k.track.seconds), Instant::now());
         }
@@ -539,11 +597,22 @@ impl Ambient {
             if !p.history || !p.connected.contains(&id) {
                 return;
             }
+            #[cfg(windows)]
+            if id == PlayerId::System {
+                let Ok(live) = me.players.now(id) else { return };
+                if live.excluded_from_music || !same(&live, &t) {
+                    return;
+                }
+            }
             me.write_down(id, t, ol_storage::SongEvent::Heard);
         });
     }
     /// Puts something that happened to a song into the archive.
     fn write_down(&self, id: PlayerId, t: Track, what: ol_storage::SongEvent) {
+        #[cfg(windows)]
+        if t.excluded_from_music {
+            return;
+        }
         let song = ol_storage::Song {
             player: json!(id).as_str().unwrap_or_default().to_owned(),
             title: t.title,
@@ -607,7 +676,8 @@ impl Ambient {
                 let cover = image.and_then(|image| picture_url(Picture { image, icc: None, exif: None }, 640).ok());
                 if let Some(url) = cover {
                     let mut n = me.now();
-                    if let Some(entry) = n.recent.iter_mut().find(|p| p.seq == play) {
+                    let n = &mut *n;
+                    if let Some(entry) = n.recent.iter_mut().chain(&mut n.ahead).find(|p| p.seq == play) {
                         entry.cover = Some(url.clone());
                         if n.play_id == play {
                             n.cover = Some(url);
@@ -1064,14 +1134,49 @@ mod layer {
     fn mind(app: &AppHandle, h: isize) {
         let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
         let app = app.clone();
-        std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_millis(700));
-            if TURN.load(Ordering::SeqCst) != turn {
-                return;
-            }
-            let seen = backdrop::is_seen(h);
-            if seen != AWAKE.load(Ordering::SeqCst) {
-                wake(&app, seen);
+        std::thread::spawn(move || {
+            let mut held = false;
+            let mut last = None;
+            let mut check = Instant::now();
+            loop {
+                let awake = AWAKE.load(Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(if held { 24 } else if awake { 48 } else { 700 }));
+                if TURN.load(Ordering::SeqCst) != turn {
+                    return;
+                }
+                if check.elapsed() >= Duration::from_millis(700) {
+                    check = Instant::now();
+                    let seen = backdrop::is_seen(h);
+                    if seen != awake {
+                        wake(&app, seen);
+                    }
+                }
+                if !awake && !held {
+                    continue;
+                }
+                let Some((x, y, down)) = backdrop::desktop_pointer(h, held) else {
+                    last = None;
+                    continue;
+                };
+                if last == Some((x, y, down)) {
+                    continue;
+                }
+                let start = last.is_none_or(|(_, _, was_down)| !was_down);
+                last = Some((x, y, down));
+                let Some(w) = app.get_webview_window(LABEL) else { return };
+                let scale = w.scale_factor().unwrap_or(1.0);
+                let (x, y) = (f64::from(x) / scale, f64::from(y) / scale);
+                if !held {
+                    let ambient = app.state::<Arc<Ambient>>();
+                    if !start || !ambient.areas.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|a| {
+                        (a.x..a.x + a.w).contains(&x) && (a.y..a.y + a.h).contains(&y)
+                    }) {
+                        continue;
+                    }
+                }
+                let kind = if !down { "up" } else if held { "drag" } else { "down" };
+                held = down;
+                let _ = app.emit_to(LABEL, "ol:hand", json!({ "kind": kind, "x": x, "y": y, "by": 0 }));
             }
         });
     }
@@ -1280,7 +1385,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             let sizes = (1.0..=4000.0).contains(&a.w) && (1.0..=1600.0).contains(&a.h);
             sizes && a.x.is_finite() && a.y.is_finite()
         };
-        if areas.len() > 6 || !areas.iter().all(fits) {
+        if areas.len() > 8 || !areas.iter().all(fits) {
             return Err(AppError::invalid("버튼의 위치가 올바르지 않습니다."));
         }
         *me(&h).areas.lock().unwrap_or_else(PoisonError::into_inner) = areas;
@@ -1359,6 +1464,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             browser_music: Option<bool>,
             detail: Option<Detail>,
             ground: Option<Ground>,
+            swatch: Option<String>,
             words: Option<Words>,
             season: Option<Season>,
             sound: Option<bool>,
@@ -1377,6 +1483,13 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         p.only_playing = a.only_playing.unwrap_or(p.only_playing);
         p.detail = a.detail.unwrap_or(p.detail);
         p.ground = a.ground.unwrap_or(p.ground);
+        if let Some(hex) = a.swatch {
+            let valid = hex.len() == 7 && hex.starts_with('#') && hex[1..].bytes().all(|b| b.is_ascii_hexdigit());
+            if !hex.is_empty() && !valid {
+                return Err(AppError::invalid("색상 코드를 확인하세요."));
+            }
+            p.swatch = (!hex.is_empty()).then(|| hex.to_ascii_uppercase());
+        }
         p.words = a.words.unwrap_or(p.words);
         p.season = a.season.unwrap_or(p.season);
         p.sound = a.sound.unwrap_or(p.sound);
@@ -1478,6 +1591,27 @@ mod tests {
     fn song(title: &str, state: PlayState, seconds: f64) -> Track {
         Track { state, title: title.into(), seconds: Some(seconds), ..Track::default() }
     }
+    #[cfg(windows)]
+    #[test]
+    fn video_cancels_the_pending_archive_entry() {
+        let mut h = Heard::default();
+        let track = song("A", PlayState::Playing, 180.);
+        assert_eq!(h.news(0., PlayerId::System, &track), Some(30.));
+        let video = Track { excluded_from_music: true, ..track };
+        assert_eq!(h.news(29., PlayerId::System, &video), None);
+        assert!(h.due(32.).is_none());
+    }
+
+    #[test]
+    fn cards_go_back_one_place() {
+        let mut n = Now::default();
+        for (i, title) in ["A", "B", "C", "B"].iter().enumerate() {
+            n.step(i as u64, &song(title, PlayState::Playing, 180.));
+        }
+        assert_eq!(n.recent.iter().map(|p| p.seq).collect::<Vec<_>>(), [1, 0]);
+        assert_eq!(n.ahead[0].seq, 2);
+    }
+
     #[test]
     fn delayed_pictures_keep_their_place() {
         let mut first = song("A", PlayState::Playing, 180.);

@@ -13,6 +13,7 @@
   let { act }: { act: Act } = $props();
   let a = $state.raw<SongArchive | null>(null);
   let history = $state<boolean | null>(null);
+  let showSources = $state(false);
   let problem = $state("");
   /** The day the person picked; until then the latest one with music. */
   let picked = $state<string | null>(null);
@@ -85,6 +86,12 @@
   {:else}<p class="dim">{history === false ? "기록을 켜면 여기에 들은 음악이 쌓입니다" : "음악을 들으면 여기에 쌓입니다"}</p>{/if}
 
   <div class="group"><div class="row"><span class="grow">들은 음악 기록<span class="note" id="heard-why">이 컴퓨터에만 저장합니다.</span></span>{#if a.days.length}<Twice label="모두 삭제" ask="정말 삭제할까요?" name="들은 음악" onclick={() => act(async () => { await call("media.forget", {}); picked = null; await load(); })} />{/if}{#if history !== null}<Switch checked={history} label="들은 음악 기록" describedby="heard-why" onchange={(on) => act(async () => { await call("ambient.set", { history: on }); await prefs(); })} />{/if}</div></div>
+  {#if a.days.length && navigator.userAgent.includes("Windows")}
+    <button class="btn" aria-expanded={showSources} onclick={() => showSources = !showSources}>영상 기록 정리</button>
+    {#if showSources}
+      <p class="dim" role="status">기존 기록에는 재생 앱과 영상 여부가 남아 있지 않아 골라 지울 수 없습니다.</p>
+    {/if}
+  {/if}
 {/if}
 
 <style>

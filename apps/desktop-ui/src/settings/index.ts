@@ -48,6 +48,13 @@ export const GROUPS = [
     { id: "hotkeys", name: "단축키", pic: "calc", line: "", words: "키보드 핫키 키 조합 바로 가기 키" },
     { id: "keys", name: "Backspace로 삭제", pic: "left", line: `${FILES}에서 선택한 파일을 휴지통으로 옮깁니다`, module: "keys", words: "백스페이스 지우기 휴지통 딜리트 파일 삭제" },
   ]],
+  ["연결", [
+    { id: "share", name: "기기 함께 쓰기", pic: "air", line: "내 컴퓨터끼리 클립보드와 파일을 주고받습니다", module: "share", words: "에어드롭 airdrop 클립보드 공유 유니버설 복사 붙여넣기 파일 보내기 받기 맥 윈도우 동기화" },
+    { id: "usage", name: "AI 사용량", pic: "usage", line: "Claude와 Codex를 얼마나 썼는지 봅니다", module: "agent", words: "클로드 코드 코덱스 gpt 제미나이 gemini antigravity 토큰 한도 요금 작업 알림 연결" },
+    { id: "ai", name: "AI", pic: "agent", line: "문서를 요약할 AI를 고릅니다", words: "인공지능 클로드 로컬 모델 api 키" },
+    { id: "iphone", name: "아이폰", pic: "phone", line: "", windows: true, keys: ["iphone"], words: "조작 원격 마우스 키보드 휴대폰 알림 전화 문자 메시지 블루투스 연결 배터리 카카오톡" },
+    { id: "remote", name: "휴대폰", pic: "phone", line: "휴대폰으로 이 컴퓨터를 조절합니다", module: "remote", words: "리모컨 아이폰 안드로이드 원격 qr" },
+  ]],
   ["도구", [
     { id: "today", name: "오늘 설정", pic: "schedule", line: "일정, 할 일, 메모, 타이머, 알람을 한곳에서 봅니다", module: "focus", words: "캘린더 달력 알람 할일 습관 메모 디데이 계산기 집중" },
     { id: "pomodoro", name: "뽀모도로", pic: "timer", line: "", module: "focus", keys: ["pomodoro"], words: "집중 쉬기 휴식 포모도로 뽀모도로 pomodoro" },
@@ -61,13 +68,6 @@ export const GROUPS = [
     { id: "bureau", name: "문서 도구", pic: "notes", line: "문서 내용을 꺼내고 개인정보를 가립니다", module: "bureau", words: "한글 hwp pdf 엑셀 취합 보고서 개인정보 비교" },
     { id: "flow", name: "폴더 자동 정리", pic: "list", line: "새 파일을 정해 둔 폴더로 옮깁니다", module: "flow", words: "다운로드 규칙 분류 중복 파일 이름" },
     { id: "operator", name: "자동 실행", pic: "next", line: "여러 작업을 정해 둔 때에 차례로 실행합니다", module: "operator", words: "자동화 매크로 예약 워크플로 스크립트" },
-  ]],
-  ["연결", [
-    { id: "share", name: "기기 함께 쓰기", pic: "air", line: "내 컴퓨터끼리 클립보드와 파일을 주고받습니다", module: "share", words: "에어드롭 airdrop 클립보드 공유 유니버설 복사 붙여넣기 파일 보내기 받기 맥 윈도우 동기화" },
-    { id: "usage", name: "AI 사용량", pic: "usage", line: "Claude와 Codex를 얼마나 썼는지 봅니다", module: "agent", words: "클로드 코드 코덱스 gpt 제미나이 gemini antigravity 토큰 한도 요금 작업 알림 연결" },
-    { id: "ai", name: "AI", pic: "agent", line: "문서를 요약할 AI를 고릅니다", words: "인공지능 클로드 로컬 모델 api 키" },
-    { id: "iphone", name: "아이폰", pic: "phone", line: "", windows: true, keys: ["iphone"], words: "조작 원격 마우스 키보드 휴대폰 알림 전화 문자 메시지 블루투스 연결 배터리 카카오톡" },
-    { id: "remote", name: "휴대폰", pic: "phone", line: "휴대폰으로 이 컴퓨터를 조절합니다", module: "remote", words: "리모컨 아이폰 안드로이드 원격 qr" },
   ]],
   ["앱", [
     { id: "look", name: "모양", pic: "brightness", line: "", words: "테마 디자인 다크 모드 라이트 모드 외관" },

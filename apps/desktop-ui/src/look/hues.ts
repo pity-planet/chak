@@ -27,3 +27,6 @@ export function seat(g: Glance): Wish {
     default: return { hue };
   }
 }
+
+export const NEEDLE = "#FF6A00";
+export const SWATCHES = ["sky", "violet", "lilac", "rose", "ember", "sun", "lime", "teal", "coral", "steel"] as const;

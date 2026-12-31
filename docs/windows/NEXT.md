@@ -1,5 +1,15 @@
 # 0.7.0 이어서 볼 곳 (2026-12-31)
 
+0.6.5 원인 · 음악 판정보다 브라우저 예외가 앞섰고 카드는 표지 목록을 좌우 교대로 놓았으며 휠은 배경 효과와 함께 꺼졌다.
+- 121 · 영상 제외 및 저장 직전 재확인 시험 통과. system 기록은 출처 미상으로 정리 불가. 실제 브라우저 판별은 crates/platform-windows/src/player.rs:34, apps/desktop-host/src/ambient_commands.rs:587.
+- 122 · A→B→C→B 순서와 화면 쌓임 시험 통과. 실제 이전 곡은 apps/desktop-host/src/ambient_commands.rs:159.
+- 123 · 바탕과 종류 12조합 픽셀·제목 대비 통과. 실기 색 저장은 apps/desktop-ui/src/look/MusicGround.svelte:16.
+- 124 · 점 시계와 양끝 시간 적용. 시각 변경과 긴 곡은 apps/desktop-ui/src/look/SongClock.svelte:35.
+- 125 · 5초 회전 측정 완료. 전체 가림과 끌기는 apps/desktop-ui/src/Ambient.svelte:49, 73.
+- 126 · 세 바탕 주황 바늘 시험 통과. 실기 확인은 apps/desktop-ui/src/look/Tune.svelte:79.
+- 127 · 5단계 간격 시험 통과. 좁은 화면 확인은 apps/desktop-ui/src/look/Tune.svelte:167.
+- 130 · 연결을 도구 위로 옮기고 호스트 대조 통과. 맥 확인은 apps/desktop-ui/src/settings/index.ts:28.
+
 - 128 · 0.6.6 TAP 드라이버 선택과 실패 장치 정리, 순서 시험 통과. 관리자 설치 실패 후 재시도 확인은 apps/air-helper/src/tap.rs:152, 209, 270과 apps/desktop-ui/src/settings/Iphone.svelte:28에서 이어 갑니다.
 - 129 · 0.6.6 검색 상단 단추와 에어드롭 단일 동작 적용, 검색 시험 통과. 좁은 창과 키보드 확인은 apps/desktop-ui/src/Palette.svelte:248, 414, 478에서 이어 갑니다.
 - 50·20 배치와 세 기기 이동 코드를 연결했습니다. 실제 화면과 복귀 조건을 확인하세요. apps/desktop-host/src/share_board.rs:84, share.rs:1078

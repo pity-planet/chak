@@ -455,11 +455,11 @@ export interface AmbientState {
   prefs: {
     on: boolean;
     scene: "glass" | "color" | "cards" | "pixels";
-    /** What it stands on; the glass is always dark. */
-    ground: "dark" | "light";
+    ground: "dark" | "light" | "color";
+    swatch?: string | null;
     /** How the song is named: large on the screen, small in the card of the buttons, or not at all. */
     words: "large" | "card" | "none";
-    framing: "wide" | "medium" | "close";
+    framing: "wide" | "medium" | "close" | "larger" | "full";
     display: string | null;
     browserMusic: boolean;
     onlyPlaying: boolean;
@@ -475,6 +475,7 @@ export interface AmbientState {
   tint: string;
   player: PlayerId | null;
   track: Track | null;
+  slots?: { id: number; place: number; cover: string | null }[] | null;
   covers?: (string | null)[] | null;
   cover: string | null;
   /** Seconds of music today; null without a record. */

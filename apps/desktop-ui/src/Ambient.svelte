@@ -32,7 +32,7 @@
       if (type === "ambient.changed") s = { ...(payload as AmbientState), players: s?.players ?? [] };
       else if (type === "ambient.fade") {requested=(payload as {on:boolean}).on;shown=requested && painted}
       else if (type === "ambient.visible") visible = (payload as { visible: boolean }).visible;
-      else if (type === "settings.changed") reduced = (payload as Settings).motion === "reduced";
+      else if (type === "settings.changed") reduced = (payload as Settings).motion === "reduced" || matchMedia("(prefers-reduced-motion: reduce)").matches;
     }, () => void load());
     const quiet = hearSound((levels) => pulse.hear(levels)), free = hearHand(touch);
     return () => { off(); void stop.then((f) => f()); void quiet.then((f) => f()); void free.then((f) => f()); };
@@ -40,7 +40,14 @@
 
   const playing = $derived(s?.track?.state === "playing");
 
-  const at = place(() => s?.track, () => visible && !!s?.prefs.sound && !reduced);
+  let awake = $state(!document.hidden);
+  $effect(() => {
+    const update = () => { awake = !document.hidden; };
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  });
+  const active = $derived(visible && awake && (!win || shown));
+  const at = place(() => s?.track, () => active);
 
   // ---- the figure of the song under the pointer
   /** Where the pointer is on it, from 0 to 1, and where the song is being pulled to, in seconds. */
@@ -60,14 +67,17 @@
     try { s = { ...(await call("media.seek", { seconds: to })), players: s?.players ?? [] }; } catch (e) { hands.note = reason(e); rest(4000); }
     if (pulled === to) pulled = null;
   }
+  let dragBox: DOMRect | undefined;
   function touch(h: Hand) {
     const el = document.elementsFromPoint(h.x, h.y).map((e) => e.closest<HTMLElement>("[data-spot], [data-clock]")).find(Boolean), figure = document.querySelector("[data-clock]")?.getBoundingClientRect();
-    const share = figure ? Math.min(1, Math.max(0, (h.x - figure.x) / figure.width)) : 0;
-    const on = el?.dataset["clock"] !== undefined && seconds > 0, spot = el?.dataset["spot"] ?? "";
+    const wheel = el?.closest(".wheel")?.getBoundingClientRect();
+    const target = held ? dragBox : wheel ?? el?.closest("[data-clock]")?.getBoundingClientRect() ?? figure;
+    const share = target ? Math.min(1, Math.max(0, (h.x - target.x) / target.width)) : 0;
+    const on = (held || el?.dataset["clock"] !== undefined) && seconds > 0, spot = el?.dataset["spot"] ?? "";
     if (h.kind === "out") { hands.over = ""; if (!held) aim = null; }
     else if (h.kind === "over") { if (hands.over !== spot) hands.over = spot; aim = on ? share : null; }
     else if (h.kind === "down") {
-      if (on) { held = true; aim = share; tick(true); pull(share * seconds); }
+      if (on) { dragBox = target; held = true; aim = share; tick(true); pull(share * seconds); }
       else if (spot) void press(spot);
     } else if (h.kind === "drag") { if (held) { aim = share; pull(share * seconds); } }
     else if (h.kind === "up") { if (held) void let_go(); }
@@ -90,7 +100,17 @@
     hands.busy = true;
     hands.note = "";
     try {
-      if (id === "play") await call("media.control", { action: "play_pause" });
+      if (id === "custom") {
+        await call("surface.show", { page:"music" });
+      } else if (id.startsWith("tone:")) {
+        await call("ambient.set", { ground:"color", swatch:id.slice(5) });
+      } else if (id.startsWith("scene:")) {
+        const scene = id.slice(6) as AmbientState["prefs"]["scene"];
+        await call("ambient.set", { scene });
+      } else if (id.startsWith("ground:")) {
+        const ground = id.slice(7) as AmbientState["prefs"]["ground"];
+        await call("ambient.set", { ground });
+      } else if (id === "play") await call("media.control", { action: "play_pause" });
       else if (id === "next") await call("media.control", { action: "next" });
       else if (id === "back") await call("media.control", { action: "previous" });
       else if (id === "star") await call("media.like", { on: s.liked !== true });
@@ -131,7 +151,16 @@
   let requested=false;
   let told = "";
   function tell() {
-    const areas = !visible || !s?.pressable ? [] : [...document.querySelectorAll<HTMLElement>("[data-area]")].map((el) => { const r = el.getBoundingClientRect(), up = el.dataset["clock"] !== undefined ? 0.02 * innerHeight : 0; return { x: Math.round(r.x - up), y: Math.round(r.y - up), w: Math.round(r.width + 2 * up), h: Math.round(r.height + 2 * up) }; }).filter((a) => a.w > 0 && a.h > 0);
+    const selector = win ? ".wheel, .ground, .shades, .clock" : "[data-area]";
+    const areas = !visible || (!win && !s?.pressable) ? [] : [...document.querySelectorAll<HTMLElement>(selector)].map(el => {
+      const r = el.getBoundingClientRect();
+      const pad = el.dataset["clock"] !== undefined ? 0.02 * innerHeight : 0;
+      const bottom = el.classList.contains("wheel") ? r.top + r.height * 0.37 : r.bottom;
+      return {
+        x: Math.round(r.left - pad), y: Math.round(r.top - pad),
+        w: Math.round(r.width + 2 * pad), h: Math.round(Math.min(innerHeight, bottom + pad) - r.top + pad),
+      };
+    }).filter(a => a.w > 0 && a.h > 0);
     const now = JSON.stringify({areas,painted});
     if (now === told) return;
     told = now;
@@ -148,15 +177,12 @@
   $effect(() => { if (!all) return; const o = new ResizeObserver(tell); o.observe(all); return () => o.disconnect(); });
 </script>
 
-{#if s}<div class={["all",{shown:shown||!win,reduced,win}]} bind:this={all}><Tune {s} moving={visible && !reduced && playing && s.prefs.sound} position={pulled ?? at.now} {exact} {aim} {held} {pulse} hands={s.pressable ? hands : null} /></div>{/if}
+{#if s}<div class={["all",{shown:shown||!win,reduced,win}]} bind:this={all}><Tune {s} desktop {active} {reduced} moving={active && !reduced && playing && s.prefs.sound} position={pulled ?? at.now} {exact} {aim} {held} {pulse} hands={s.pressable ? hands : null} /></div>{/if}
 
 <style>
   :global(:root[data-page="ambient"]), :global([data-page="ambient"] body) { background: transparent; }
   .all { position:fixed; inset:0; }
   .win {background:transparent}
-  .win.shown :global(.fan .card:first-child) {animation:next-cover 440ms cubic-bezier(.22,.7,.2,1)}
-  @keyframes next-cover {from{translate:88% 0}}
-  .win :global(.fan .card){transition:transform 500ms ease-in-out}
   .win :global(:is(.fan,.song img,.names,.song p)) {opacity:0;transition:opacity 200ms ease-in-out,scale 300ms ease-in-out}
   .win :global(:is(.fan,.song img)){scale:.965;transition-delay:65ms}
   .win.shown :global(:is(.fan,.song img,.names,.song p)){opacity:1;scale:1;transition-duration:380ms;transition-delay:115ms}

@@ -32,6 +32,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub static BROWSER_MUSIC: AtomicBool = AtomicBool::new(false);
 
 fn music(app: &str, kind: Option<i32>, album: &str, browser: bool) -> bool {
+    if kind.is_some_and(|value| value != 1) {
+        return false;
+    }
     let id = app.to_ascii_lowercase();
     let has = |names: &[&str]| names.iter().any(|s| id.contains(s));
     if has(&[
@@ -53,14 +56,17 @@ fn music(app: &str, kind: Option<i32>, album: &str, browser: bool) -> bool {
     ]) {
         return true;
     }
+    if has(&["youtube", "netflix", "disneyplus", "movies", "zunevideo"]) {
+        return false;
+    }
     let web = has(&["msedge", "microsoftedge", "chrome", "firefox", "whale", "brave", "opera"]);
-    if web && browser {
+    if web && browser && kind == Some(1) {
         return true;
     }
-    if web || has(&["vlc", "movies", "zunevideo", "netflix", "potplayer", "mpv.exe", "youtube", "disneyplus"]) {
+    if web || has(&["vlc", "potplayer", "mpv.exe"]) {
         return kind == Some(1) && !album.trim().is_empty();
     }
-    kind != Some(2)
+    kind == Some(1)
 }
 #[test]
 fn music_sources() {
@@ -68,26 +74,32 @@ fn music_sources() {
         assert!(!music(app, Some(1), "", false));
         assert!(!music(app, Some(2), "album", false));
         assert!(music(app, Some(1), "album", false));
-        assert!(music(app, Some(2), "", true));
+        assert!(!music(app, Some(2), "", true));
+        assert!(music(app, Some(1), "", true));
     }
+    assert!(!music("Spotify", Some(2), "album", true));
+    assert!(!music("YouTube", None, "", true));
+    assert!(!music("YouTube", Some(1), "playlist", true));
+    assert!(!music("unknown", None, "", false));
     assert!(music("YouTube Music", None, "", false));
     assert!(!music("VLC", None, "", true));
     assert!(!music("unknown", Some(2), "", false));
     assert!(music("unknown", Some(1), "", false));
 }
 fn eligible(s: &Session) -> bool {
+    let album = s
+        .TryGetMediaPropertiesAsync()
+        .and_then(|v| v.join())
+        .and_then(|p| p.AlbumTitle())
+        .map(|a| a.to_string_lossy())
+        .unwrap_or_default();
+    eligible_with_album(s, &album)
+}
+
+fn eligible_with_album(s: &Session, album: &str) -> bool {
     let id = s.SourceAppUserModelId().map(|a| a.to_string_lossy()).unwrap_or_default();
     let kind = s.GetPlaybackInfo().and_then(|i| i.PlaybackType()).and_then(|v| v.Value()).ok().map(|v| v.0);
-    let album = if kind == Some(1) {
-        s.TryGetMediaPropertiesAsync()
-            .and_then(|v| v.join())
-            .and_then(|p| p.AlbumTitle())
-            .map(|a| a.to_string_lossy())
-            .unwrap_or_default()
-    } else {
-        String::new()
-    };
-    music(&id, kind, &album, BROWSER_MUSIC.load(Ordering::Relaxed))
+    music(&id, kind, album, BROWSER_MUSIC.load(Ordering::Relaxed))
 }
 fn pick(m: &Manager) -> Result<Session> {
     choose(m, false)
@@ -119,12 +131,13 @@ fn track(s: &Session) -> Result<Track> {
     };
     let props = s.TryGetMediaPropertiesAsync()?.join()?;
     let time = s.GetTimelineProperties().ok();
+    let album = props.AlbumTitle()?.to_string_lossy();
     Ok(Track {
-        excluded_from_music: !eligible(s),
+        excluded_from_music: !eligible_with_album(s, &album),
         state,
         title: props.Title()?.to_string_lossy(),
         artist: props.Artist()?.to_string_lossy(),
-        album: props.AlbumTitle()?.to_string_lossy(),
+        album,
         year: None,
         seconds: time.as_ref().and_then(|t| t.EndTime().ok()).map(|v| v.duration as f64 / 1e7).filter(|s| *s > 0.),
         position: time.and_then(|t| t.Position().ok()).map(|v| v.duration as f64 / 1e7).filter(|s| *s >= 0.),

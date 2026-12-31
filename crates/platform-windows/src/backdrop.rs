@@ -97,3 +97,37 @@ pub fn hide(hwnd: isize) -> AppResult<()> {
     }
     .map_err(|_| AppError::internal("음악 배경화면을 숨기지 못했습니다."))
 }
+
+/// The backdrop itself remains click-through. Only report a press made on the desktop.
+pub fn desktop_pointer(hwnd: isize, held: bool) -> Option<(i32, i32, bool)> {
+    use windows::Win32::{
+        Foundation::POINT,
+        UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON},
+    };
+    // SAFETY: borrowed window handles, local output buffers. No messages are sent to Explorer.
+    unsafe {
+        let down = GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0;
+        if !held && !down {
+            return None;
+        }
+        let mut pt = POINT::default();
+        GetCursorPos(&mut pt).ok()?;
+        if !held {
+            let hit = WindowFromPoint(pt);
+            let mut name = [0; 64];
+            let len = GetClassNameW(hit, &mut name);
+            let class = String::from_utf16_lossy(&name[..len as usize]);
+            if !matches!(class.as_str(), "Progman" | "WorkerW" | "SysListView32") {
+                return None;
+            }
+            let root = GetAncestor(hit, GA_ROOT);
+            let len = GetClassNameW(root, &mut name);
+            if !matches!(String::from_utf16_lossy(&name[..len as usize]).as_str(), "Progman" | "WorkerW") {
+                return None;
+            }
+        }
+        let mut bounds = windows::Win32::Foundation::RECT::default();
+        GetWindowRect(HWND(hwnd as _), &mut bounds).ok()?;
+        Some((pt.x - bounds.left, pt.y - bounds.top, down))
+    }
+}
