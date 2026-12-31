@@ -274,6 +274,7 @@ Windows 전용 설정에 PhoneSetup.svelte와 near.check, near.setup 계약을 �
 | 131 | Players.liked/like의 확인 결과를 쓴다. Windows의 spotify와 keeps는 각각 Spotify 좋아요와 기존 재생목록 지원 여부다. Windows에서 곡 전환과 카드 열기 때 읽고 누른 뒤 확인한다. 음악 기록을 켠 경우 SongEvent로 저장한다. media.archive의 favourites는 날짜를 넘어 마지막 상태가 켜진 곡이다. Mac에서는 기존 음악 앱 연동을 쓴다. |
 | 132 | 음악 배경화면 prefs.remote는 기본 true다. Windows의 별도 입력 창은 바탕화면 아이콘을 피한다. Mac은 기존 장면의 누름 처리와 조화를 확인한다. |
 | 133 | SlidePrefs.pushEffort는 1~5, 기본 3. 패널 누적 이동량은 18·30·46·70·100pt, 한 번에 인정하는 양은 각 값의 24/46이다. 두 번째 밀기의 휴지는 110ms로 둔다. 다른 기기는 배치판의 힘과 패널 값 + 12 중 큰 값을 쓴다. Mac push.rs는 이번에 수정하지 않았다. |
+| 그 밖의 공통 파일 | `apps/desktop-host/src/windows.json`(ambient 창에 `ambient.set`, `surface.show` 권한), `look/Pix.svelte`(하트 그림), `settings/Opening.svelte`(미는 감도), `settings/Taskbar.svelte`(이름을 EdgePick으로), `shelf/MediaCard.svelte`(좋아요). 맥에서 ambient 창의 권한과 음악 카드의 하트를 본다. |
 
 공통 파일
 - `apps/desktop-host/src/ambient_commands.rs`
