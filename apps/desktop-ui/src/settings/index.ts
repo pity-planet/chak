@@ -78,7 +78,7 @@ export const GROUPS = [
 
 export type PageId = (typeof GROUPS)[number][1][number]["id"];
 export const PAGES: readonly (Page & { id: PageId })[] = GROUPS.flatMap(([, pages]) => pages as readonly (Page & { id: PageId })[]);
-export const isPage = (v: unknown): v is PageId => PAGES.some((p) => p.id === v);
+export const isPage = (v: unknown, mac = false): v is PageId => PAGES.some((p) => p.id === v && !(mac && p.windows));
 export const pageOf = (id: PageId): Page => PAGES.find((p) => p.id === id) ?? GROUPS[0][1][0];
 /** The names of the other pages that go on and off together with this one. */
 export const along = (page: Page, mac = true): string[] => PAGES.filter((p) => page.module && p.module === page.module && p.id !== page.id && (mac ? !p.windows : !p.mac)).map((p) => p.name);

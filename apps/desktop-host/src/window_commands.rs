@@ -314,6 +314,9 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
     });
     let h = handle.clone();
     r.register(on(write("slide.drag")), move |_, args| {
+        #[cfg(target_os = "macos")]
+        parse_args::<NoArgs>(args)?;
+        #[cfg(windows)]
         #[derive(Deserialize)]
         struct Drag {
             page: Option<String>,
@@ -321,6 +324,7 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
             #[serde(default)]
             save: bool,
         }
+        #[cfg(windows)]
         let drag: Drag = parse_args(args)?;
         #[cfg(windows)]
         if let (Some(page), Some(width)) = (drag.page, drag.width) {
@@ -360,7 +364,6 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
             over_leaves: Option<bool>,
             all_displays: Option<bool>,
         }
-        #[cfg(windows)]
         let a: Args = parse_args(args)?;
         if a.width.is_some_and(|w| !(slide::WIDTH.0..=slide::WIDTH.1).contains(&w)) {
             return Err(AppError::invalid("패널 너비는 320~640 사이로 정하세요."));

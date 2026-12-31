@@ -1530,6 +1530,8 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             areas: Vec<Area>,
         }
         let Args { areas, ready, remote } = parse_args(args)?;
+        #[cfg(target_os = "macos")]
+        let _ = ready;
         let fits = |a: &Area| {
             let sizes = (1.0..=4000.0).contains(&a.w) && (1.0..=1600.0).contains(&a.h);
             sizes && a.x.is_finite() && a.y.is_finite()

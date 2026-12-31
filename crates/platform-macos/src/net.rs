@@ -54,15 +54,19 @@ fn send(url: &str, payload: Option<Payload>, wait: Duration) -> AppResult<(u16, 
         let (data, response) = unsafe { (data.as_ref(), response.as_ref()) };
         let status = response.and_then(|r| r.downcast_ref::<NSHTTPURLResponse>()).map(|r| r.statusCode());
         let status = status.and_then(|s| u16::try_from(s).ok());
-        let _ = tx.send(status.zip(data.filter(|d| d.length() <= LARGEST).map(NSData::to_vec)));
+        let answer = match data {
+            Some(d) if d.length() > LARGEST => Err(AppError::invalid("Mac에서는 1MB 이하의 응답만 읽을 수 있습니다.")),
+            _ => status.zip(data.map(NSData::to_vec)).ok_or_else(offline),
+        };
+        let _ = tx.send(answer);
     });
     // SAFETY: the block only copies the answer and sends it on a channel.
     let task = unsafe { session.dataTaskWithRequest_completionHandler(&request, &done) };
     task.resume();
-    let answer = rx.recv_timeout(wait + Duration::from_secs(2)).ok().flatten();
+    let answer = rx.recv_timeout(wait + Duration::from_secs(2)).ok();
     if answer.is_none() {
         task.cancel();
     }
     session.finishTasksAndInvalidate();
-    answer.ok_or_else(offline)
+    answer.unwrap_or_else(|| Err(offline()))
 }

@@ -1,6 +1,6 @@
 //! Screenshots: a part of the screen is chosen, taken, put on the clipboard and shown as a card at the edge. The page to
 //! draw on it hangs from the upper edge. The picture lives in a folder of its own for as long as the card needs it;
-//! it is only saved where the person can find it when the person says so.
+//! the saved copy is separate from this temporary file.
 
 #[cfg(windows)]
 #[path = "shot_win.rs"]
@@ -152,7 +152,6 @@ impl Shots {
         // Everything that was on the one before is on this one too.
         old.done.store(true, Ordering::Relaxed);
         let new = Shot { id: h.last, room, file, size, drawn: true, done: Arc::default(), ..old };
-        #[cfg(windows)]
         if let Some(Ok(path)) = &new.automatic {
             check_original(&old.file, path)?;
             replace_png(&new.file, path)?;
@@ -293,14 +292,21 @@ fn take(app: &AppHandle, part: Part, flies: bool) -> AppResult<()> {
             return Ok(());
         }
         h.last += 1;
-        let new =
+        let mut new =
             Shot { id: h.last, room, file, drawn: false, automatic: None, done: Arc::default(), size, scale, screen };
+        if automatic(state.store().setting("shot_auto")?.as_deref()) {
+            new.automatic = Some(save_path(app, &new).map_err(|e| e.message.to_string()));
+        }
         let old = h.card.replace(new.clone());
         (new, old)
     };
     let_go(app, old);
-    shot::copy(&png)?;
-    show(app, &new, flies.then_some(r), png)
+    if let Some(Err(reason)) = &new.automatic {
+        crate::alarm::trouble(app, "스크린샷", reason);
+    }
+    let copied = shot::copy(&png);
+    show(app, &new, flies.then_some(r), png)?;
+    copied
 }
 
 #[cfg(target_os = "macos")]
@@ -359,7 +365,10 @@ fn answer(app: &AppHandle, id: u64, wish: Wish) -> AppResult<()> {
     };
     match wish {
         Wish::Copy => say(copy(&s)),
-        Wish::Save => say(save(app, &s).map(drop)),
+        Wish::Save => {
+            let result = save(app, &mut shots.held(), id);
+            say(result.map(drop))
+        }
         Wish::Text => say(text(&s).and_then(|t| match t.as_str() {
             "" => Err(AppError::new(ErrorCode::NotFound, "이미지에서 글자를 찾지 못했습니다.")),
             _ => Ok(()),
@@ -429,12 +438,24 @@ pub(crate) fn reveal_item(app: &App, path: &Path) -> AppResult<serde_json::Value
 }
 
 #[cfg(target_os = "macos")]
-fn save(app: &AppHandle, s: &Shot) -> AppResult<String> {
-    let path = save_path(app, s)?;
+fn automatic(setting: Option<&str>) -> bool {
+    setting != Some("0")
+}
+#[cfg(windows)]
+use native::automatic;
+
+/// A card and its editor can both hold the same picture. Remember one save for both.
+fn save(app: &AppHandle, held: &mut Held, id: u64) -> AppResult<String> {
+    let picture = held.page.iter().chain(&held.card).find(|s| s.id == id).ok_or_else(gone)?;
+    let path = save_path(app, picture)?;
+    let saved = if path.is_file() { Ok(path) } else { Err("파일을 찾지 못했습니다".to_owned()) };
+    for s in held.page.iter_mut().chain(&mut held.card).filter(|s| s.id == id) {
+        s.automatic = Some(saved.clone());
+    }
+    let path = saved.map_err(AppError::invalid)?;
     Ok(path.file_name().unwrap_or_default().to_string_lossy().into_owned())
 }
 
-#[cfg(windows)]
 fn check_original(original: &Path, path: &Path) -> AppResult<()> {
     let bytes = std::fs::read(original).map_err(|_| gone())?;
     if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
@@ -445,7 +466,6 @@ fn check_original(original: &Path, path: &Path) -> AppResult<()> {
     Err(AppError::invalid("저장한 파일이 이동되었거나 변경되었습니다."))
 }
 
-#[cfg(windows)]
 fn replace_png(from: &Path, path: &Path) -> AppResult<()> {
     let fail = |e: std::io::Error| AppError::internal(format!("편집한 스크린샷을 저장하지 못했습니다. ({e})"));
     let bytes = std::fs::read(from).map_err(fail)?;
@@ -544,7 +564,6 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
     struct Which {
         id: Option<u64>,
     }
-    #[cfg(windows)]
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Required {
@@ -560,7 +579,6 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             Ok(parse_args::<Which>(args)?.id)
         }
     };
-    #[cfg(windows)]
     {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -573,10 +591,12 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             if let Some(enabled) = parse_args::<Auto>(args)?.enabled {
                 app.store().set_setting("shot_auto", if enabled { "1" } else { "0" })?;
             }
-            let enabled = native::automatic(app.store().setting("shot_auto")?.as_deref());
+            let enabled = automatic(app.store().setting("shot_auto")?.as_deref());
             Ok(json!(enabled))
         });
+        #[cfg(windows)]
         let h = handle.clone();
+        #[cfg(windows)]
         r.register(write("shot.folder"), move |_, args| {
             parse_args::<Which>(args)?;
             h.state::<Arc<App>>().platform.open_path(&shot::folder(&h)?)?;
@@ -623,18 +643,15 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         let (new, out) = shots(&h).apply(id, &png)?;
         let png = with_scale(&png, new.scale);
         // The page must receive the new id even if another app holds the clipboard.
-        #[cfg(windows)]
         let copied = shot::copy(&png).is_ok();
         #[cfg(windows)]
         let _ = out;
         #[cfg(target_os = "macos")]
-        shot::copy(&png)?;
-        #[cfg(target_os = "macos")]
         if out {
-            show(&h, &new, None, png)?;
+            if let Err(e) = show(&h, &new, None, png) {
+                crate::alarm::trouble(&h, "스크린샷", &e.message);
+            }
         }
-        #[cfg(target_os = "macos")]
-        let copied = true;
         Ok(json!({ "id": new.id, "copied": copied }))
     });
     let h = handle.clone();
@@ -642,24 +659,16 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         copy(&shots(&h).find(target(args)?)?)?;
         Ok(json!({}))
     });
-    #[cfg(windows)]
     for command in ["shot.save", "shot.reveal", "shot.delete"] {
         let h = handle.clone();
         r.register(on(write(command)), move |_, args| {
             let id = parse_args::<Required>(args)?.id;
             let shots = shots(&h);
             let mut held = shots.held();
-            let s = held.page.iter_mut().find(|s| s.id == id).ok_or_else(gone)?;
             if command == "shot.save" {
-                let path = save_path(&h, s)?;
-                if !path.is_file() {
-                    s.automatic = Some(Err("파일을 찾지 못했습니다".into()));
-                    return Err(AppError::invalid("파일을 찾지 못했습니다"));
-                }
-                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                s.automatic = Some(Ok(path));
-                return Ok(json!({ "name": name }));
+                return Ok(json!({ "name": save(&h, &mut held, id)? }));
             }
+            let s = held.page.iter().find(|s| s.id == id).ok_or_else(gone)?;
             let path = s.automatic.as_ref().and_then(|a| a.as_ref().ok()).ok_or_else(gone)?;
             let app = h.state::<Arc<App>>();
             if command == "shot.reveal" {
@@ -671,14 +680,13 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             app.platform.trash(path)?;
             s.done.store(true, Ordering::Relaxed);
             held.page.retain(|p| p.id != id);
+            #[cfg(target_os = "macos")]
+            if held.card.as_ref().is_some_and(|c| c.id == id) {
+                held.card = None;
+                drop(held);
+                let _ = on_main(shot::hide);
+            }
             Ok(json!({}))
-        });
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let h = handle.clone();
-        r.register(on(write("shot.save")), move |_, args| {
-            Ok(json!({ "name": save(&h,&shots(&h).find(target(args)?)?)? }))
         });
     }
     let h = handle.clone();
@@ -770,12 +778,11 @@ mod tests {
         shots.held().card = None;
         assert!(!new.exists());
     }
-    #[cfg(windows)]
     #[test]
     fn capture_and_edit_keep_one_readable_file() {
-        assert!(native::automatic(None));
-        assert!(native::automatic(Some("1")));
-        assert!(!native::automatic(Some("0")));
+        assert!(automatic(None));
+        assert!(automatic(Some("1")));
+        assert!(!automatic(Some("0")));
         let shots = Shots::default();
         let to = tempfile::tempdir().unwrap();
         let mut original = picture(1);

@@ -39,9 +39,8 @@ pub enum Kind {
 
 /// Every tile there is. The page draws them; the host only keeps which and in what order.
 const WIDGETS: &[&str] = &[
-    "over", "gauges", "calendar", "battery", "clock", "weather", "photo", "today", "focus", "pomodoro", "sound",
-    "media", "cpu", "memory", "network", "heat", "busy", "dock", "line", "memo", "calc", "files", "shots", "projects",
-    "runs",
+    "over", "calendar", "battery", "clock", "weather", "photo", "today", "focus", "pomodoro", "sound", "media", "cpu",
+    "memory", "network", "heat", "busy", "dock", "line", "memo", "calc", "files", "shots", "projects", "runs",
 ];
 /// Tiles that unfold into a card, and how large the card is.
 const CARDS: &[(&str, (f64, f64))] = &[
@@ -663,6 +662,16 @@ mod tests {
             serde_json::from_str(r##"{"on":true,"look":"marks","color":"#ffffff","autoHide":false}"##).unwrap();
         assert!(p.on && p.kind == Kind::Plain && !p.auto_hide && !p.widgets.is_empty());
         assert!(p.widgets.iter().all(|w| WIDGETS.contains(&w.as_str())) && CLOCKS.contains(&p.clock.as_str()));
+    }
+
+    #[test]
+    fn both_saved_layouts_keep_their_order_after_migration() {
+        let old = r#"{"keep":false,"widgets":["week","memo","gauges"],"other":["clock","gauges","week"]}"#;
+        let mut p = load_prefs(Some(old.into()));
+        assert_eq!(p.widgets, ["calendar", "memo", "battery", "memory"]);
+        p.select(true);
+        assert_eq!(p.widgets, ["clock", "battery", "memory", "calendar"]);
+        assert_eq!(load_prefs(Some(serde_json::to_string(&p).unwrap())), p);
     }
 
     #[test]

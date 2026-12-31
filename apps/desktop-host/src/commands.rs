@@ -214,7 +214,10 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
     });
 
     let h = handle.clone();
-    r.register(write("surface.show"), move |_, args| {
+    let show = write("surface.show");
+    #[cfg(target_os = "macos")]
+    let show = CommandSpec { sources: UI_AND_HOTKEY, ..show };
+    r.register(show, move |_, args| {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Args {
@@ -223,6 +226,10 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
         let page = parse_args::<Args>(args)?.page;
         if page.as_deref().is_some_and(|p| !PAGES.contains(&p)) {
             return Err(AppError::invalid("열 수 없는 화면입니다."));
+        }
+        #[cfg(target_os = "macos")]
+        if matches!(page.as_deref(), Some("iphone" | "taskbar")) {
+            return Err(AppError::invalid("Windows에서만 열 수 있는 설정입니다."));
         }
         shell::show(&h, page.as_deref())?;
         Ok(json!({ "visible": true }))
@@ -597,6 +604,16 @@ mod tests {
         all
     }
 
+    #[test]
+    fn edits_stay_in_the_windows_that_offer_them() {
+        for command in ["items.erase", "notes.clear_deleted"] {
+            assert_eq!(who(command), ["main", "slide"]);
+        }
+        for command in ["shot.save", "shot.reveal", "shot.delete"] {
+            assert_eq!(who(command), ["slide"]);
+        }
+        assert_eq!(who("shot.auto"), ["main"]);
+    }
     #[test]
     fn usage_probe_is_limited_to_usage_surfaces() {
         assert_eq!(who("spend.probe"), ["main", "meter", "slide"]);

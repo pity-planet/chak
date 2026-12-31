@@ -519,7 +519,9 @@ fn ui(e: tauri::Error) -> AppError {
 impl Slide {
     pub fn load(app: &App) -> AppResult<Self> {
         let saved = app.store().setting(KEY)?;
-        let mut prefs: Prefs = saved.as_ref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+        let prefs: Prefs = saved.as_ref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+        #[cfg(windows)]
+        let mut prefs = prefs;
         #[cfg(windows)]
         if let Some(legacy) = saved
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())
@@ -553,6 +555,15 @@ impl Slide {
             p.width = drawer_width(&page, saved, WIDTH.1);
             if let Some(r) = &mut p.floating {
                 r.w = p.width;
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if place == Place::Side {
+            // Keep the shared Mac width, but leave room for this page's controls.
+            let min = drawer(&self.page()).0;
+            p.width = p.width.max(min);
+            if let Some(r) = &mut p.floating {
+                r.w = r.w.max(min);
             }
         }
         if place == Place::Strip {
@@ -1471,6 +1482,21 @@ mod tests {
             let r = Prefs { edge, ..Prefs::default() }.target(&display());
             assert_eq!(r.clamped_to(&AREA), r);
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_narrow_legacy_panel_leaves_room_for_the_timer_without_changing_the_setting() {
+        let slide = Slide {
+            page: Mutex::new("progress".into()),
+            prefs: Mutex::new(serde_json::from_str(r#"{"width":320}"#).unwrap()),
+            subject: Mutex::default(),
+            held: Mutex::default(),
+            passive: Mutex::new(false),
+        };
+        assert_eq!(slide.prefs_at(Place::Side).width, 400.);
+        assert_eq!(slide.prefs().width, 320.);
+        assert_eq!(slide.prefs_at(Place::Strip).width, 320.);
     }
 
     #[test]

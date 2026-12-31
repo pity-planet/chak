@@ -32,7 +32,7 @@
   };
 
   const first = location.hash.slice(1);
-  let page = $state<PageId>(isPage(first) ? first : "overview");
+  let page = $state<PageId>(isPage(first, mac) ? first : "overview");
   let status = $state<Status>();
   import Welcome from "./Welcome.svelte";
   const lessons = [
@@ -97,7 +97,7 @@
   /** Runs a user action and shows the host's own reason when it is refused. */
   let autoShot = $state(true);
   $effect(() => {
-    if (!mac && page === "shot") void act(async () => { autoShot = await call("shot.auto", {}); });
+    if (page === "shot") void act(async () => { autoShot = await call("shot.auto", {}); });
   });
   const act: Act = async (work, done = "") => {
     notice = "";
@@ -122,6 +122,7 @@
   }
 
   function go(next: PageId) {
+    if (!isPage(next, mac)) return;
     const place = (p: PageId) => PAGES.findIndex(({ id }) => id === p), down = place(next) >= place(page);
     page = next;
     setTimeout(() => flow(0, down ? 1 : -1), 30);
@@ -178,7 +179,7 @@
         if (type === "iphone.changed" && p["seen"]) tried("iphone");
         if (type === "share.ended" && p["state"] === "done") tried("share");
         if (type === "over.changed" && (p["items"] as {shown:boolean}[])?.some(i => i.shown)) tried("windows");
-        if (type === "surface.navigate" && isPage(p["page"])) { query = ""; go(p["page"]); }
+        if (type === "surface.navigate" && isPage(p["page"], mac)) { query = ""; go(p["page"]); }
         else if (type === "app.paused" && status) status.paused = p["paused"] === true;
         else if (type === "settings.changed") settings = payload as Settings;
         else if (type === "modules.changed") void reload();
@@ -296,7 +297,7 @@
             {:else}
               {const load = $derived(BODIES[page])}
               {#if load}<Lazy {load} props={{ act }} />{/if}
-              {#if !mac && page === "shot"}
+              {#if page === "shot"}
                 <div class="group"><div class="row"><span class="grow">찍으면 바로 저장</span>
                   <Switch checked={autoShot} label="찍으면 바로 저장" onchange={(enabled) => act(async () => { autoShot = await call("shot.auto", { enabled }); })} />
                 </div></div>

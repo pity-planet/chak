@@ -362,7 +362,10 @@ mod tests {
         let link = dir.join("link");
         std::os::unix::fs::symlink(&dir, &link).unwrap();
         assert_eq!(file_id(link.join("한글 이름.txt"), &mounts).unwrap().number, id.number);
-        assert!(file_id(link.join("한글 이름.txt"), &["/".to_owned(), "/private/var".to_owned()]).is_none());
+        // Simulate a separate mount at the actual destination, wherever the test runs.
+        let mounted = dir.canonicalize().unwrap();
+        let mounts_with_disk = ["/".to_owned(), mounted.to_str().unwrap().to_owned()];
+        assert!(file_id(link.join("한글 이름.txt"), &mounts_with_disk).is_none());
         let c = std::ffi::CString::new(file.as_os_str().as_encoded_bytes()).unwrap();
         // SAFETY: a file of this test.
         unsafe { libc::chflags(c.as_ptr(), libc::UF_IMMUTABLE) };

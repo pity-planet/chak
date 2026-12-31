@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { PAGE } from "../look/hues";
-import { along, find, GROUPS, PAGES, pageOf, SETTINGS, TILES } from "./index";
+import { along, find, GROUPS, isPage, PAGES, pageOf, SETTINGS, TILES } from "./index";
 
 const src = join(dirname(fileURLToPath(import.meta.url)), "..");
 const host = join(src, "../../desktop-host/src");
@@ -14,6 +14,14 @@ const bodies = Object.fromEntries([...app.slice(app.indexOf("BODIES"), app.index
 const ids = PAGES.map((p) => p.id);
 
 describe("pages", () => {
+  it("rejects Windows-only destinations on Mac even when opened directly", () => {
+    for (const id of ["taskbar", "iphone"]) {
+      expect(isPage(id, true)).toBe(false);
+      expect(isPage(id, false)).toBe(true);
+    }
+    expect(isPage("menubar", true)).toBe(true);
+    expect(isPage("games", true)).toBe(false);
+  });
   it("keeps connections above tools on both platforms", () => {
     expect(GROUPS.map(([name]) => name)).toEqual(["", "화면", "조작", "연결", "도구", "앱"]);
   });

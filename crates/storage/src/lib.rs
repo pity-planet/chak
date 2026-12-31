@@ -805,6 +805,22 @@ mod tests {
     }
 
     #[test]
+    fn a_retired_module_does_not_hide_the_others() {
+        let d = tempfile::tempdir().unwrap();
+        {
+            let s = Store::open(d.path()).unwrap();
+            s.conn.execute("INSERT INTO modules(id,enabled) VALUES('games',1)", []).unwrap();
+            s.set_module(ModuleId::Focus, true).unwrap();
+        }
+        let s = Store::open(d.path()).unwrap();
+        assert_eq!(s.enabled_modules().unwrap(), BTreeSet::from([ModuleId::Focus]));
+        assert_eq!(
+            s.conn.query_row("SELECT enabled FROM modules WHERE id='games'", [], |r| r.get::<_, i32>(0)).unwrap(),
+            1
+        );
+    }
+
+    #[test]
     fn values_survive_reopen() {
         let d = tempfile::tempdir().unwrap();
         {

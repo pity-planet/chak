@@ -480,6 +480,7 @@ impl Home for Shares {
             }
         }
     }
+    #[cfg(windows)]
     fn desk(&self, peer: &Peer, offset: Option<(i32, i32)>) -> ol_share::desk::Desk {
         if self.app.demo || self.app.is_paused() || !self.wanted() || self.app.platform.is_locked() {
             return Default::default();
@@ -521,12 +522,14 @@ impl Home for Shares {
     }
     fn save(&self, p: Peer) -> AppResult<()> {
         let mut all = self.peers();
+        #[cfg(windows)]
         let first = all.is_empty();
         match all.iter_mut().find(|x| x.key == p.key) {
             Some(x) => *x = p,
             None => all.push(p),
         }
         self.store(all)?;
+        #[cfg(windows)]
         if first && !self.app.demo && self.app.store().setting("desk.hint")?.is_none() {
             self.app.store().set_setting("desk.hint", "1")?;
             crate::alarm::say(
@@ -706,6 +709,10 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             position: Option<(i32, i32)>,
         }
         let a: Args = parse_args(args)?;
+        #[cfg(target_os = "macos")]
+        if a.hands == Some(true) || a.side.is_some() || a.pressure.is_some() || a.position.is_some() {
+            return Err(AppError::invalid("Mac에서는 다른 컴퓨터 조작과 화면 배치를 아직 지원하지 않습니다."));
+        }
         #[cfg(windows)]
         if a.id == tablet::ID {
             let (i, j) = a.position.ok_or_else(gone)?;

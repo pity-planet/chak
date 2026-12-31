@@ -274,7 +274,7 @@
       }
       await hand();
       if (id !== version) return;
-      if (!mac && (action === "done" || action === "save")) {
+      if (action === "done" || action === "save") {
         await call("shot.save", { id: mine });
         if (id !== version) return;
         saved = true;
@@ -287,7 +287,7 @@
       clearTimeout(quiet);
       quiet = setTimeout(() => said = "",1600);
     } catch (e) {
-      if (id === version && !mac && (action === "done" || action === "save" || frame !== handed)) retry = true;
+      if (id === version && (action === "done" || action === "save" || frame !== handed)) retry = true;
       if (id === version) error = e instanceof CommandError || e instanceof Error ? e.message : "스크린샷 처리를 마치지 못했습니다. 다시 시도하세요.";
     }
     finally { if (id === version) busy = false; }
@@ -355,14 +355,12 @@
     {#if !mac}<button aria-label="글자 복사" title="그림에 있는 글자 복사" onclick={letters}><Pix name="copy" size={15}/></button>{/if}
   </div>
   <div class="actions" inert={busy || !ready}>
-    {#if !mac}
-      {#if saved}
-        <button class="btn" onclick={() => run("reveal")}>폴더에서 보기</button>
-        <button class="btn" title="휴지통으로 이동" onclick={() => run("delete")}>삭제</button>
-      {/if}
-      {#if !saved || retry}<button class="btn" title="저장 (Ctrl+S)" onclick={() => run("save")}>{retry ? "다시 저장" : "저장"}</button>{/if}
+    {#if saved}
+      <button class="btn" onclick={() => run("reveal")}>폴더에서 보기</button>
+      <button class="btn" title="휴지통으로 이동" onclick={() => run("delete")}>삭제</button>
     {/if}
-    <button class="btn strong" title={mac ? "완료" : "저장하고 닫기"} onclick={() => run("done")}>완료</button>
+    {#if !saved || retry}<button class="btn" title={mac ? "저장 (⌘S)" : "저장 (Ctrl+S)"} onclick={() => run("save")}>{retry ? "다시 저장" : "저장"}</button>{/if}
+    <button class="btn strong" title="저장하고 닫기" onclick={() => run("done")}>완료</button>
   </div>
   <div class="stage" bind:clientWidth={width} bind:clientHeight={height}>
     <div class="paper" role="application" aria-label="스크린샷 편집" style:width={crop.w*zoom+"px"} style:height={crop.h*zoom+"px"} style:visibility={ready ? "visible" : "hidden"}>

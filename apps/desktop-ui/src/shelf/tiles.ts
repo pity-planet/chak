@@ -2,8 +2,8 @@ import type { Load, PlanStep, ProjectRef, Trigger } from "../lib/api";
 import type { Pic } from "../look/Pix.svelte";
 import type { Seat } from "./order";
 const WINDOWS = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows");
-/** Windows tells no app how hot the computer is, and a guess would be a lie. */
-export const known = (t: string) => !(WINDOWS && t === "heat");
+/** The Mac migrates the combined gauge to two tiles. Windows has no temperature reading. */
+export const known = (t: string) => WINDOWS ? t !== "heat" : t !== "gauges";
 export const lists = {
   files: ["파일", "stack"], shots: ["스크린샷", "crop"], projects: ["프로젝트", "layouts"], runs: ["자동 실행", "play"]
 } as const;
