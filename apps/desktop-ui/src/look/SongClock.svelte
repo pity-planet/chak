@@ -46,7 +46,7 @@
     grid-template-columns: 1fr auto 1fr;
     align-items:center;
     width:min(68cqh, 74cqw);
-    font:600 clamp(12px,2.35cqh,32px)/1 Pretendard,sans-serif;
+    font:600 clamp(12px,2.35cqh,32px)/1 var(--ui-font);
     font-variant-numeric:tabular-nums;
     white-space:nowrap;
   }

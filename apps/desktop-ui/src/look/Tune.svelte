@@ -144,7 +144,7 @@
 </div>
 
 <style>
-  .remote { position:absolute; font-family:Pretendard,sans-serif; left:3cqw; bottom:auto; display:flex; z-index:18; opacity:.48; transition:opacity .18s; pointer-events:auto; font-family:Pretendard,sans-serif }
+  .remote { position:absolute; font-family:var(--ui-font); left:3cqw; bottom:auto; display:flex; z-index:18; opacity:.48; transition:opacity .18s; pointer-events:auto; }
   .remote.near { opacity:1 }
   .remote span { display:grid; place-items:center; width:46px; height:46px; transition:scale .16s ease-out }
   .remote span.tapped { scale:1.23 }
@@ -190,7 +190,7 @@
   @starting-style { .cards .card { transform:translateX(38%); } }
   .cards .total { bottom:5cqh; --high:8cqh; pointer-events:auto; }
   .ground { position:absolute; top:3cqh; right:3cqw; display:flex; align-items:center; gap:10px; padding:10px; border-radius:30px; background:var(--base); box-shadow:inset 0 0 0 1px var(--edge); z-index:15; }
-  .tune .ground { box-sizing:border-box; max-width:94cqw; font-family:Pretendard,sans-serif; }
+  .tune .ground { box-sizing:border-box; max-width:94cqw; font-family:var(--ui-font); }
   .ground [data-spot] { cursor:pointer; }
   .ground [data-spot]:hover { box-shadow:0 0 0 2px var(--ink); }
   .tune .shades { width:max-content; max-width:88cqw; flex-wrap:wrap; }

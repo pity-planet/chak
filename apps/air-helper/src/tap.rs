@@ -153,10 +153,8 @@ fn install(set: HDEVINFO, info: &mut SP_DEVINFO_DATA) -> Done {
     // SAFETY: create owns the registered device and set until this call returns.
     // Keep the compatible list alive through DiInstallDevice.
     unsafe {
-        let mut params = SP_DEVINSTALL_PARAMS_W {
-            cbSize: size_of::<SP_DEVINSTALL_PARAMS_W>() as u32,
-            ..Default::default()
-        };
+        let mut params =
+            SP_DEVINSTALL_PARAMS_W { cbSize: size_of::<SP_DEVINSTALL_PARAMS_W>() as u32, ..Default::default() };
         SetupDiGetDeviceInstallParamsW(set, Some(info), &mut params).map_err(at("TAP parameters"))?;
         let driver = select(|source| {
             let mut options = params;
@@ -174,10 +172,8 @@ fn install(set: HDEVINFO, info: &mut SP_DEVINFO_DATA) -> Done {
             let selected = (|| {
                 SetupDiBuildDriverInfoList(set, Some(info), SPDIT_COMPATDRIVER).map_err(at("TAP list"))?;
                 SetupDiCallClassInstaller(DIF_SELECTBESTCOMPATDRV, set, Some(info)).map_err(at("TAP select"))?;
-                let mut driver = SP_DRVINFO_DATA_V2_W {
-                    cbSize: size_of::<SP_DRVINFO_DATA_V2_W>() as u32,
-                    ..Default::default()
-                };
+                let mut driver =
+                    SP_DRVINFO_DATA_V2_W { cbSize: size_of::<SP_DRVINFO_DATA_V2_W>() as u32, ..Default::default() };
                 SetupDiGetSelectedDriverW(set, Some(info), &mut driver).map_err(at("TAP selected"))?;
                 Ok(driver)
             })();
@@ -199,7 +195,11 @@ fn tap_selection_order() {
         let mut seen = Vec::new();
         let result = select(|source| {
             seen.push(source);
-            if Some(source) == success { Ok(source) } else { Err("TAP select".into()) }
+            if Some(source) == success {
+                Ok(source)
+            } else {
+                Err("TAP select".into())
+            }
         });
         assert_eq!(seen, expected);
         assert_eq!(result.ok(), success);
@@ -208,7 +208,8 @@ fn tap_selection_order() {
 
 fn discard_pending(id: &str) -> Done {
     let suffix = id.to_ascii_uppercase();
-    if suffix.strip_prefix("ROOT\\CHAKTAP\\").is_some_and(|n| n.len() == 4 && n.bytes().all(|b| b.is_ascii_hexdigit())) {
+    if suffix.strip_prefix("ROOT\\CHAKTAP\\").is_some_and(|n| n.len() == 4 && n.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
         // SAFETY: only open the recorded Chak instance, even if it has no network interface.
         unsafe {
             let set = SetupDiCreateDeviceInfoList(Some(&GUID_DEVCLASS_NET), None).map_err(at("TAP set"))?;

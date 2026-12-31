@@ -45,3 +45,6 @@
 133 | push.rs:76 미는 감도 5단계·다른 기기 하한과 Opening.svelte:8 설정 연결. push 시험 포함 8개 통과. 실제 가장자리 연결별 입력은 미확인.
 
 131 보완 | settings/Songs.svelte:60과 storage/src/lib.rs:567에 곡별 마지막 상태로 즐겨찾기 표시. 저장·취소 시험 1개 통과. 실기 확인은 player/library.rs:54, backdrop/remote.rs:60, over_win.rs:420 순서.
+권한 | ambient.set·surface.show 추가, 오프라인 권한 시험 통과. 남은 외부 검증은 apps/desktop-host/src/windows.json:506, apps/desktop-ui/src/Ambient.svelte:111 참고.
+글꼴 | SongClock·Tune·Opening에 공통 글꼴 적용, 오프라인 글꼴 시험 통과. 남은 외부 검증은 apps/desktop-ui/src/look/design.test.mjs:17 참고.
+작업 표시줄 | Pick 이름 충돌 수정, 오프라인 타입 검사 통과. 전체 검증은 외부 스크립트에서 진행. apps/desktop-ui/src/settings/Taskbar.svelte:18 참고.

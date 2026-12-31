@@ -18,6 +18,6 @@
   </div>
 {/if}
 <style>
-  .effort { display:flex; align-items:center; gap:12px; font:500 12px Pretendard,sans-serif; color:var(--dim) }
+  .effort { display:flex; align-items:center; gap:12px; font:500 12px var(--ui-font); color:var(--dim) }
   .effort input { width:148px; cursor:pointer; accent-color:var(--accent); background:radial-gradient(circle,currentColor 1.4px,transparent 2px) center bottom / 20% 5px repeat-x }
 </style>

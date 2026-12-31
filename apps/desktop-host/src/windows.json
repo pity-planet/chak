@@ -504,6 +504,7 @@
   ],
   "ambient": [
     "ambient.areas",
+    "ambient.set",
     "media.add",
     "media.control",
     "media.like",
@@ -511,6 +512,7 @@
     "media.seek",
     "media.status",
     "settings.get",
+    "surface.show",
     "touch.tick"
   ],
   "air": [

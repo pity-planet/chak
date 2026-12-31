@@ -291,3 +291,5 @@ Windows 전용 설정에 PhoneSetup.svelte와 near.check, near.setup 계약을 �
 - `apps/desktop-ui/src/settings/Taskbar.svelte`
 - `apps/desktop-ui/src/shelf/MediaCard.svelte`
 - `crates/storage/src/lib.rs`
+
+- apps/desktop-ui/src/settings/Taskbar.svelte에서 선택 컴포넌트 이름을 EdgePick으로 바꿔 TypeScript Pick과의 충돌을 해소했습니다.
