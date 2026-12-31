@@ -359,7 +359,7 @@
         {const joined = $derived(media.prefs.connected.length > 0)}
         <div class="tile media" data-tile={t}><button type="button" class="cover" aria-label="음악 펼치기" aria-expanded={unfolded === t} onclick={musicCard}>{#if media.cover}<img src={media.cover} alt="" />{:else}<Pix name="music" size={22} />{/if}</button>
           <button type="button" class={["song", { working: playing === "앱을 열고 있습니다." }]} aria-expanded={unfolded === t} onclick={musicCard}><b>{media.track?.title || "음악"}</b><small aria-live="polite">{playing || media.track?.artist || "음악 펼치기"}</small><i style:--v={`${share * 100}%`}></i></button>
-          <span class="keys">{#if joined}<button type="button" aria-label="이전 곡" onclick={() => control("previous")}><Pix name="back" size={12} /></button>{/if}<button class="round" type="button" aria-label="재생/일시정지" onclick={() => control("play_pause")}><Pix name={media.track?.state === "playing" ? "pause" : "play"} size={12} /></button>{#if joined}<button type="button" aria-label="다음 곡" onclick={() => control("next")}><Pix name="next" size={12} /></button>{#if media.keeps && media.track?.title}<button class="star" type="button" aria-label="즐겨찾기" title="즐겨찾기" aria-pressed={media.liked === true} onclick={() => song(() => call("media.like", { on: media?.liked !== true }))}><Pix name="star" size={12} /></button><button type="button" aria-label="플레이리스트에 추가" title="플레이리스트에 추가" onclick={(e) => musicCard(e, true)}><Pix name="plus" size={12} /></button>{/if}{/if}</span></div>
+          <span class="keys">{#if joined}<button type="button" aria-label="이전 곡" onclick={() => control("previous")}><Pix name="back" size={12} /></button>{/if}<button class="round" type="button" aria-label="재생/일시정지" onclick={() => control("play_pause")}><Pix name={media.track?.state === "playing" ? "pause" : "play"} size={12} /></button>{#if joined}<button type="button" aria-label="다음 곡" onclick={() => control("next")}><Pix name="next" size={12} /></button>{#if (media.keeps || media.spotify) && media.track?.title}<button class="star" disabled={media.spotify && media.liked == null} type="button" aria-label="즐겨찾기" title={media.spotify && media.liked == null ? "Spotify에서 좋아요를 확인할 수 없습니다" : "즐겨찾기"} aria-pressed={media.liked === true} onclick={() => song(() => call("media.like", { on: media?.liked !== true }))}><Pix name={media.spotify ? (media.liked ? "loved" : "heart") : "star"} size={12} /></button>{#if media.keeps}<button type="button" aria-label="플레이리스트에 추가" title="플레이리스트에 추가" onclick={(e) => musicCard(e, true)}><Pix name="plus" size={12} /></button>{/if}{/if}{/if}</span></div>
       {:else if t === "cpu"}{@render graph("cpu", "CPU", load ? `${Math.round(load.cpu * 100)}%` : "–", [[past.cpu, CALM, 0.5]], "CPU 사용률")}
       {:else if t === "memory"}{@render graph("mem", "메모리", load ? `${Math.round((load.memoryUsed / load.memoryTotal) * 100)}%` : "–", [[past.memory, CALM, 1]], load ? `메모리 ${bytes(load.memoryUsed)} 사용` : "메모리")}
       {:else if t === "network"}{@render graph("net", `↓ ${load ? bytes(load.down) : "–"}`, `${load ? bytes(load.up) : "–"} ↑`, [[past.down, CALM, 20000], [past.up, "#ffffff80", 20000]], load ? `다운로드 ${bytes(load.down)}, 업로드 ${bytes(load.up)}` : "네트워크")}
@@ -375,6 +375,13 @@
 </div>
 
 <style>
+  button.star:disabled { opacity: .36 }
+  button.star[aria-pressed="true"] { color: #ff832b }
+  button.star:active { scale: 1.22 }
+  button.star[aria-pressed="true"]:enabled { animation:confirm-like .22s ease-out }
+  @keyframes confirm-like { 50% { scale:1.2 } }
+  @media (prefers-reduced-motion:reduce) { button.star[aria-pressed="true"]:enabled { animation:none } }
+  button.star { transition:scale 140ms ease-out }
   :global(:root[data-page="shelf"]), :global([data-page="shelf"] :is(body, #app)) { background: transparent; } :global([data-page="shelf"] .ground[data-light]) { border-radius: var(--corner) var(--corner) 0 0; }
   /* On Windows the hollows at both ends are part of the page. */
   :global([data-liquid][data-page="shelf"]) .shelf { padding: 0 calc(31px / var(--z)); }

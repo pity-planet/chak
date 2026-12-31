@@ -483,7 +483,7 @@ pub fn place(id: &str, r: Rect) -> AppResult<Rect> {
 }
 
 /// The name of the file a window belongs to, without its ending.
-fn program(h: HWND) -> Option<String> {
+pub(crate) fn program(h: HWND) -> Option<String> {
     let (_, p) = identity(h)?;
     let mut path = vec![0; 32768];
     let mut n = path.len() as u32;

@@ -47,6 +47,7 @@ pub struct How {
     pub many: bool,
     pub wide: bool,
     pub phone: bool,
+    pub resize: bool,
 }
 impl Up {
     fn radius(&self) -> f64 {
@@ -83,6 +84,11 @@ impl Up {
             Spot::Box(Rect::new(c.x, c.y, corner / 3.0, corner)),
             Spot::Box(Rect::new(handle, w.h / 2.0 - half, reach + 1.0, 2.0 * half)),
         ];
+        if self.how.resize {
+            // Only the centre grip owns input. The unseen sizing band belongs to the app.
+            all.drain(..4);
+            return all;
+        }
         if self.how.phone {
             // What of its corners is ours, in steps.
             for i in 0..16 {
@@ -223,6 +229,10 @@ pub fn go(app: &AppHandle, reduce: bool, leave: impl FnOnce()) {
 pub fn drop_it(app: &AppHandle) {
     go(app, true, || {});
 }
+pub fn contains(app: &AppHandle, x: i32, y: i32) -> bool {
+    handle(app).is_some_and(|h| overlay::at_point(h, x, y))
+}
+
 pub fn is_up() -> bool {
     held(&UP).is_some()
 }
@@ -289,8 +299,19 @@ mod tests {
     fn the_window_lies_free_in_the_form() {
         for edge in [Edge::Left, Edge::Right] {
             let card = Rect::new(if edge == Edge::Left { 0.0 } else { 2112.0 }, 56.0, 768.0, 1688.0);
-            let up = Up { card, edge, k: 2.0, how: How { many: true, wide: false, phone: edge == Edge::Left } };
+            let up = Up {
+                card,
+                edge,
+                k: 2.0,
+                how: How { many: true, wide: false, phone: edge == Edge::Left, resize: edge == Edge::Right },
+            };
             let w = up.window();
+            if up.how.resize {
+                assert_eq!(up.spots(None).len(), 1);
+                let spots = up.spots(None);
+                let (Spot::Box(grip) | Spot::Round(grip)) = &spots[0];
+                assert!(grip.x + grip.w < card.x - w.x - 8.);
+            }
             // Flush with the side of the screen, with room for the handle at the other.
             assert_eq!(if edge == Edge::Left { w.x } else { w.x + w.w }, if edge == Edge::Left { 0.0 } else { 2880.0 });
             let (x, y) = (card.x + card.w / 2.0 - w.x, card.y + card.h / 2.0 - w.y);

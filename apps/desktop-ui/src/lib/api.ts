@@ -426,6 +426,7 @@ export interface SlidePrefs {
   monitor: "pointer" | "window" | "primary";
   allDisplays: boolean;
   dialHolds: DialJob[];
+  pushEffort?: number;
   edgeCalls: "touch" | "push" | "click";
   overWide: boolean;
   overLeaves: boolean;
@@ -470,6 +471,7 @@ export interface AmbientState {
     hasPhoto: boolean;
     /** The light follows how loud the music is. */
     sound: boolean;
+    remote?: boolean;
     history: boolean;
   };
   tint: string;
@@ -483,6 +485,7 @@ export interface AmbientState {
   /** null: the player does not say. */
   liked: boolean | null;
   /** Takes favourites and songs for playlists. */
+  spotify?: boolean;
   keeps: boolean;
   /** Presses on the desktop reach the scene. */
   pressable: boolean;
@@ -495,7 +498,7 @@ export interface AmbientState {
 export interface Playlist { id: string; name: string }
 export interface HeardSong { id: number; at: string; player: PlayerId; title: string; artist: string; album: string; what: "heard" | "liked" | "unliked" }
 /** All days with music, the latest first, and everything of one of them in its order. */
-export interface SongArchive { days: { day: string; heard: number; liked: number }[]; day: string | null; songs: HeardSong[] }
+export interface SongArchive { favourites?: HeardSong[]; days: { day: string; heard: number; liked: number }[]; day: string | null; songs: HeardSong[] }
 /** A part of the scene the pointer can touch, and what it does there, in points of the page. */
 export interface Area { x: number; y: number; w: number; h: number }
 export interface Hand { kind: "over" | "down" | "drag" | "up" | "out" | "roll"; x: number; y: number; by: number }
@@ -553,7 +556,7 @@ interface Commands {
   "shot.reveal": [{ id: number }, Record<string, never>]; "shot.delete": [{ id: number }, Record<string, never>];
   "shot.save": [{ id: number }, { name: string }]; "shot.text": [{ id: number }, { text: string }];
   "shot.start": [{ mode: "area" | "screen" }, Record<string, never>]; "shot.close": [{ id: number }, Record<string, never>];
-  "media.status": [Record<string, never>, AmbientState];
+  "media.status": [{ card?: boolean }, AmbientState];
   "media.control": [{ player?: PlayerId; action: "play_pause" | "next" | "previous" }, AmbientState];
   "media.connect": [{ player: PlayerId; connected: boolean }, AmbientState];
   "media.like": [{ on: boolean }, AmbientState];
@@ -564,7 +567,7 @@ interface Commands {
   "media.copy_day": [{ day: string }, { copied: number }];
   "media.play": [{ id: number }, AmbientState];
   "media.forget": [Record<string, never>, { removed: number }];
-  "ambient.areas": [{ areas: Area[];ready?:boolean }, null];
+  "ambient.areas": [{ areas: Area[];remote?: Area;ready?:boolean }, null];
   "media.seek": [{ seconds: number }, AmbientState];
   "ambient.set": [Partial<Omit<AmbientState["prefs"], "connected" | "hasPhoto">>, AmbientState];
   "ambient.toggle": [Record<string, never>, AmbientState];
@@ -918,7 +921,7 @@ interface Commands {
   "air.tell": [{ turn: number; what: string }, null];
   "note.ask": [Record<string, never>, Said | null];
   "note.tell": [{ turn: number; button?: number; over?: boolean }, null];
-  "slide.drag": [Record<string, never>, null];
+  "slide.drag": [{ page?: string; width?: number; save?: boolean }, null];
   "slide.toggle": [{ page?: string }, { visible: boolean }];
   "app.status": [Record<string, never>, Status];
   "app.pause": [{ paused: boolean }, { paused: boolean }];

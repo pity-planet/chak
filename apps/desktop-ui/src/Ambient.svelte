@@ -69,6 +69,13 @@
   }
   let dragBox: DOMRect | undefined;
   function touch(h: Hand) {
+    if (win) {
+      if (h.kind === "down" && !document.elementsFromPoint(h.x,h.y).some(e => e.closest(".remote"))) return;
+      const hit = document.elementsFromPoint(h.x,h.y).map(e => e.closest<HTMLElement>(".remote [data-spot]")).find(Boolean);
+      if (h.kind === "over" || h.kind === "out") hands.over = h.kind === "over" ? (hit?.dataset["spot"] ?? "") : "";
+      if (hit && h.kind === "down" && hit.ariaDisabled !== "true") void press(hit.dataset["spot"]!);
+      if (hit || h.kind === "over" || h.kind === "out") return;
+    }
     const el = document.elementsFromPoint(h.x, h.y).map((e) => e.closest<HTMLElement>("[data-spot], [data-clock]")).find(Boolean), figure = document.querySelector("[data-clock]")?.getBoundingClientRect();
     const wheel = el?.closest(".wheel")?.getBoundingClientRect();
     const target = held ? dragBox : wheel ?? el?.closest("[data-clock]")?.getBoundingClientRect() ?? figure;
@@ -161,12 +168,34 @@
         w: Math.round(r.width + 2 * pad), h: Math.round(Math.min(innerHeight, bottom + pad) - r.top + pad),
       };
     }).filter(a => a.w > 0 && a.h > 0);
-    const now = JSON.stringify({areas,painted});
+    const dock = win && visible ? document.querySelector<HTMLElement>(".remote") : null;
+    if (dock) {
+      const bars = [...document.querySelectorAll<HTMLElement>(".wheel,.disc,.total,.names,.pane,.photo,.fan img,.ground,.shades")];
+      const obstacles = bars.map(el => el.getBoundingClientRect()).filter(r => r.width && r.height);
+      const w = dock.offsetWidth, h = dock.offsetHeight;
+      const x = Math.max(0, Math.min(innerWidth * .03, innerWidth - w));
+      const y = Math.max(0, innerHeight - h - innerHeight * .02);
+      const slots = [[x, y], [x, innerHeight * .58], [innerWidth-w-x, y], [x, 0], [innerWidth/2-w/2, 0]];
+      const free = slots.find(([a = 0,b = 0]) => a >= 0 && a + w <= innerWidth && b + h <= innerHeight &&
+        obstacles.every(r => a + w <= r.left || a >= r.right || b + h <= r.top || b >= r.bottom));
+      dock.style.visibility = free ? "visible" : "hidden";
+      dock.style.left = (free?.[0] ?? x) + "px";
+      dock.style.top = (free?.[1] ?? y) + "px";
+    }
+    const box = dock?.style.visibility === "visible" ? dock.getBoundingClientRect() : null;
+    const remote = box ? { x:box.x, y:box.y, w:box.width, h:box.height } : undefined;
+    const now = JSON.stringify({areas,remote,painted});
     if (now === told) return;
     told = now;
-    void call("ambient.areas", { areas,ready:painted }).catch(() => (told = ""));
+    void call("ambient.areas", { areas,...(remote ? {remote} : {}),ready:painted }).catch(() => (told = ""));
   }
   let all = $state<HTMLElement>();
+  $effect(() => {
+    if (!win) return;
+    const reflow = () => requestAnimationFrame(tell);
+    window.addEventListener("resize", reflow);
+    return () => window.removeEventListener("resize", reflow);
+  });
   $effect(() => {
     void [s, visible, hands.lists, hands.note];
     const later = requestAnimationFrame(tell);
@@ -177,7 +206,7 @@
   $effect(() => { if (!all) return; const o = new ResizeObserver(tell); o.observe(all); return () => o.disconnect(); });
 </script>
 
-{#if s}<div class={["all",{shown:shown||!win,reduced,win}]} bind:this={all}><Tune {s} desktop {active} {reduced} moving={active && !reduced && playing && s.prefs.sound} position={pulled ?? at.now} {exact} {aim} {held} {pulse} hands={s.pressable ? hands : null} /></div>{/if}
+{#if s}<div class={["all",{shown:shown||!win,reduced,win}]} bind:this={all}><Tune {s} desktop {active} {reduced} moving={active && !reduced && playing && s.prefs.sound} position={pulled ?? at.now} {exact} {aim} {held} {pulse} hands={s.pressable ? hands : null} remoteHands={win ? hands : null} /></div>{/if}
 
 <style>
   :global(:root[data-page="ambient"]), :global([data-page="ambient"] body) { background: transparent; }

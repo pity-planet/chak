@@ -18,6 +18,7 @@ use tauri::{AppHandle, Manager};
 struct Item {
     slot: u32,
     window: String,
+    resize: bool,
     app_id: String,
     name: String,
 }
@@ -103,6 +104,18 @@ fn seat(p: &slide::Prefs, d: &Display) -> Rect {
 fn resized(a: Rect, b: Rect) -> bool {
     (a.w - b.w).abs() >= 1. || (a.h - b.h).abs() >= 1.
 }
+fn may_detach(moving: bool, sizing: bool, grip: bool) -> bool {
+    !moving && !sizing && !grip
+}
+
+#[test]
+fn resize_and_grip_never_detach() {
+    for flags in [(true, false, false), (false, true, false), (false, false, true), (true, true, false)] {
+        assert!(!may_detach(flags.0, flags.1, flags.2));
+    }
+    assert!(may_detach(false, false, false));
+}
+
 fn pulled_out(a: Rect, b: Rect, scale: f64, pressed: bool) -> bool {
     pressed && !resized(a, b) && (a.x - b.x).hypot(a.y - b.y) > 48. * scale
 }
@@ -300,7 +313,7 @@ fn bring_in(app: &AppHandle, slot: u32, keyboard: bool) -> AppResult<()> {
 fn leaves(app: &AppHandle, slot: u32) -> bool {
     let o = of(app);
     let kept = o.item(slot).is_ok_and(|i| o.state().kept.iter().any(|k| k == i.key()));
-    !kept && app.state::<Slide>().prefs().over_leaves
+    !o.item(slot).is_ok_and(|i| native::moving(&i.window)) && !kept && app.state::<Slide>().prefs().over_leaves
 }
 /// Lets the card stay out, or go again as the others do.
 fn keep(app: &AppHandle, slot: u32) -> AppResult<()> {
@@ -319,7 +332,7 @@ fn keep(app: &AppHandle, slot: u32) -> AppResult<()> {
     Ok(())
 }
 fn how(i: &Item, many: bool, p: &slide::Prefs) -> crate::rim::How {
-    crate::rim::How { many, wide: p.over_wide, phone: mirror::is(&i.window) }
+    crate::rim::How { many, resize: i.resize, wide: p.over_wide, phone: mirror::is(&i.window) }
 }
 /// The other width, for the card that is out and for all that follow.
 fn widen(app: &AppHandle) -> AppResult<()> {
@@ -391,6 +404,7 @@ fn mind(app: &AppHandle, slot: u32, mut home: Rect) {
         let mut pressed = false;
         let mut anchor = home;
         let mut scale = slide::display_in_use(&app).map_or(1., |d| d.scale);
+        let mut sizing = false;
         let presses = ol_platform_windows::press::Presses::listen();
         loop {
             std::thread::sleep(Duration::from_millis(40));
@@ -413,12 +427,45 @@ fn mind(app: &AppHandle, slot: u32, mut home: Rect) {
                     && (mirror::is(&i.window) || native::on_caption(&i.window, point.0, point.1));
                 anchor = home;
             }
-            if press.is_some_and(|p| native::elsewhere(&i.window, p)) && leaves(&app, slot) {
+            let moving = native::moving(&i.window);
+            let grip = press.is_some_and(|(x, y)| crate::rim::contains(&app, x, y));
+            if grip {
+                pressed = false;
+                continue;
+            }
+            if i.resize
+                && press.is_some_and(|(x, y)| {
+                    let (x, y) = (x as f64, y as f64);
+                    x >= home.x - 9. * scale
+                        && x <= home.x + home.w + 9. * scale
+                        && y >= home.y - 9. * scale
+                        && y <= home.y + home.h + 9. * scale
+                        && !pressed
+                })
+            {
+                sizing = true;
+            }
+            if moving && !pressed && i.resize {
+                sizing = true;
+            }
+            if may_detach(moving, sizing, grip)
+                && press.is_some_and(|p| native::elsewhere(&i.window, p))
+                && leaves(&app, slot)
+            {
                 // What was pressed comes to the front first, or the window used before would take its place.
                 std::thread::sleep(Duration::from_millis(70));
                 return log(push_out(&app));
             }
-            if let Some(d) = &display {
+            if sizing && !moving && native::place_of(&i.window).is_some_and(|r| resized(home, r)) {
+                // Take the final dimensions before aligning the side, even on a very short drag.
+                previous = None;
+                pressed = false;
+            } else if sizing && !moving && !ol_platform_windows::overlay::pressed() {
+                previous = None;
+                pressed = false;
+                sizing = false;
+            }
+            if let Some(d) = display.as_ref().filter(|_| !moving && !sizing) {
                 let next = room(d);
                 if previous != Some(next) && !ol_platform_windows::overlay::pressed() {
                     let Ok(_guard) = o.moving.try_lock() else { continue };
@@ -427,7 +474,7 @@ fn mind(app: &AppHandle, slot: u32, mut home: Rect) {
                     }
                     let p = app.state::<Slide>().prefs();
                     let x = if p.edge == Edge::Left { next.x } else { next.x + next.w - home.w };
-                    if home.x != x {
+                    if home.x != x && native::place_of(&i.window).is_some_and(|r| !resized(home, r)) {
                         let dest = Rect { x, ..home };
                         let many = o.state().items.len() > 1;
                         let mut result = Ok(home);
@@ -449,7 +496,7 @@ fn mind(app: &AppHandle, slot: u32, mut home: Rect) {
                     && b.w > 0.
                     && b.h > 0.
                     && (resized(home, *b) || b.x != home.x || b.y != home.y)
-                    && !pulled_out(anchor, *b, scale, pressed)
+                    && (sizing || !pulled_out(anchor, *b, scale, pressed))
             }) {
                 let Ok(_guard) = o.moving.try_lock() else { continue };
                 if TURN.load(std::sync::atomic::Ordering::SeqCst) != turn {
@@ -479,6 +526,9 @@ fn mind(app: &AppHandle, slot: u32, mut home: Rect) {
             let near =
                 |r: &Rect| [r.x - home.x, r.y - home.y, r.w - home.w, r.h - home.h].iter().all(|v| v.abs() < 6.0);
             // Asked often, so only for its place: all that is known of a window takes a hundred times as long.
+            if !may_detach(moving || native::moving(&i.window), sizing, grip) {
+                continue;
+            }
             if !actual.is_some_and(|b| near(&b)) {
                 let _lock = o.moving.lock().unwrap_or_else(PoisonError::into_inner);
                 if TURN.load(std::sync::atomic::Ordering::SeqCst) == turn {
@@ -518,7 +568,13 @@ fn attach(app: &AppHandle, w: &WindowInfo) -> AppResult<()> {
     }
     // The window of the phone belongs to this app, and is not called like it.
     let name = if mirror::is(&w.id) { mirror::kind::called().to_owned() } else { w.app_name.clone() };
-    o.state().items.push(Item { slot, window: w.id.clone(), app_id: w.app_id.clone(), name });
+    o.state().items.push(Item {
+        slot,
+        resize: w.resizable && !mirror::is(&w.id),
+        window: w.id.clone(),
+        app_id: w.app_id.clone(),
+        name,
+    });
     if let Err(e) = bring_in(app, slot, true) {
         remove(app, slot)?;
         return Err(e);

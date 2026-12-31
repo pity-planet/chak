@@ -39,6 +39,8 @@ pub enum Monitor {
 pub struct Prefs {
     pub edge: Edge,
     pub width: f64,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub widths: std::collections::BTreeMap<String, f64>,
     pub mode: Mode,
     pub pinned: bool,
     pub edge_trigger: bool,
@@ -56,6 +58,7 @@ pub struct Prefs {
     pub all_displays: bool,
     /// What the pointer has to do at an edge or a corner.
     pub edge_calls: Calls,
+    pub push_effort: u8,
     /// The card is wider than the panel.
     pub over_wide: bool,
     /// An app in Slide Over goes back into the edge when something else is pressed.
@@ -137,6 +140,7 @@ impl Default for Prefs {
         Self {
             edge: Edge::Right,
             width: 384.0,
+            widths: Default::default(),
             mode: Mode::Docked,
             pinned: false,
             // On Windows the edges are there from the start; the Mac asks for a permission first.
@@ -149,6 +153,7 @@ impl Default for Prefs {
             monitor: Monitor::Pointer,
             all_displays: false,
             edge_calls: Calls::Push,
+            push_effort: 3,
             over_wide: false,
             over_leaves: true,
             drag_snap: false,
@@ -165,6 +170,7 @@ impl Default for Prefs {
 
 impl Prefs {
     fn cleaned(mut self) -> Self {
+        self.push_effort = self.push_effort.clamp(1, 5);
         self.width = if self.width.is_finite() { self.width.clamp(WIDTH.0, WIDTH.1) } else { 384.0 };
         let held = |v: f64, low: f64, high: f64| if v.is_finite() { v.clamp(low, high) } else { low };
         self.dial_step = held(self.dial_step, 0.01, 0.1);
@@ -233,6 +239,33 @@ enum Place {
     Tile,
     /// A picture that is drawn on, as large as the picture.
     Canvas,
+}
+
+// Logical widths include the page tabs and the two content insets.
+fn drawer(page: &str) -> (f64, f64) {
+    match page {
+        "today" => (384., 432.),
+        "windows" => (360., 400.),
+        "dock" => (360., 384.),
+        "layouts" => (384., 448.),
+        "progress" => (400., 456.),
+        "pomodoro" => (384., 416.),
+        "recall" => (360., 408.),
+        _ => (320., 384.),
+    }
+}
+
+fn drawer_width(page: &str, saved: Option<f64>, available: f64) -> f64 {
+    let (min, normal) = drawer(page);
+    saved.filter(|w| w.is_finite()).unwrap_or(normal).clamp(min, WIDTH.1).min(available)
+}
+
+#[test]
+fn drawer_bounds() {
+    assert_eq!(drawer_width("today", None, 800.), 432.);
+    assert_eq!(drawer_width("progress", Some(320.), 800.), 400.);
+    assert_eq!(drawer_width("dock", Some(502.), 800.), 502.);
+    assert_eq!(drawer_width("pomodoro", None, 300.), 300.);
 }
 
 fn place_of(page: &str) -> Place {
@@ -480,7 +513,17 @@ fn ui(e: tauri::Error) -> AppError {
 impl Slide {
     pub fn load(app: &App) -> AppResult<Self> {
         let saved = app.store().setting(KEY)?;
-        let prefs: Prefs = saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let mut prefs: Prefs = saved.as_ref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+        #[cfg(windows)]
+        if let Some(legacy) = saved
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .filter(|v| v.get("widths").is_none())
+            .and_then(|v| v["width"].as_f64())
+        {
+            for page in crate::window_commands::PAGES {
+                prefs.widths.insert((*page).into(), legacy);
+            }
+        }
         Ok(Self {
             page: Mutex::new("windows".into()),
             prefs: Mutex::new(prefs.cleaned()),
@@ -498,6 +541,14 @@ impl Slide {
     /// As they count for a place: the slider is at the side of what it holds, wherever the panel is.
     fn prefs_at(&self, place: Place) -> Prefs {
         let mut p = self.prefs();
+        if cfg!(windows) && place == Place::Side {
+            let page = self.page();
+            let saved = p.widths.get(&page).copied();
+            p.width = drawer_width(&page, saved, WIDTH.1);
+            if let Some(r) = &mut p.floating {
+                r.w = p.width;
+            }
+        }
         if place == Place::Strip {
             p.edge = self.subject().side();
         }
@@ -735,7 +786,11 @@ pub fn show(app: &AppHandle, page: Option<&str>, take_keyboard: bool) -> AppResu
     *slide.page.lock().unwrap_or_else(PoisonError::into_inner) = page;
     let prefs = slide.prefs_at(place);
     let displays = app.state::<Arc<App>>().platform.list_displays()?;
-    let mut target = place.target(&prefs, &display_in_use(app)?);
+    let display = display_in_use(app)?;
+    let mut target = place.target(&prefs, &display);
+    if cfg!(windows) && place == Place::Side {
+        target.w = target.w.min(room(&display).w);
+    }
     // A floating place on a display that is gone comes back to one that exists.
     if let Some(d) = display_for(&target, &displays).filter(|_| {
         !(HANGS
@@ -914,6 +969,8 @@ fn dock_side() -> Option<Edge> {
 /// The strips and corners that listen for the pointer.
 pub fn refresh_edges(app: &AppHandle) -> AppResult<()> {
     let p = app.state::<Slide>().prefs();
+    #[cfg(windows)]
+    ol_platform_windows::push::set_effort(p.push_effort);
     let state = app.state::<Arc<App>>();
     let live = !state.is_paused();
     #[cfg(feature = "selftest")]
@@ -958,6 +1015,22 @@ pub fn refresh_edges(app: &AppHandle) -> AppResult<()> {
 /// Screens came, went or changed: whatever is up moves to a place that exists, and the strips to the new edges.
 pub fn displays_changed(app: &AppHandle) {
     let _ = refresh(app);
+}
+
+#[cfg(windows)]
+pub fn resize(app: &AppHandle, page: String, width: f64, save: bool) -> AppResult<()> {
+    let slide = app.state::<Slide>();
+    if slide.page() != page || place_of(&page) != Place::Side || !width.is_finite() {
+        return Ok(());
+    }
+    let width = drawer_width(&page, (width > 0.).then_some(width), WIDTH.1);
+    surface::resize(app, width)?;
+    if save {
+        slide.change(app, |p| {
+            p.widths.insert(page, width);
+        })?;
+    }
+    Ok(())
 }
 
 pub fn drag(app: &AppHandle) -> AppResult<()> {

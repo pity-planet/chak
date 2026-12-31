@@ -185,7 +185,15 @@ fn moved(app: &AppHandle) {
             if let Some(u) = held(&UP).as_mut() {
                 u.at = r;
             }
-            let _ = app.state::<Slide>().change(&app, |p| p.floating = Some(r));
+            let slide = app.state::<Slide>();
+            let page = slide.page();
+            let k = up.as_ref().map_or(1., |u| u.screen.scale);
+            let _ = slide.change(&app, |p| {
+                if place_of(&page) == Place::Side && p.floating.is_none_or(|old| old.w != r.w) {
+                    p.widths.insert(page.clone(), drawer_width(&page, Some(r.w / k), WIDTH.1));
+                }
+                p.floating = Some(r);
+            });
         }
     });
 }
@@ -268,6 +276,12 @@ pub fn show(
         Some(d) => d,
         None => display_in_use(app)?,
     };
+    if place == Place::Side && edge.is_none() {
+        let (min, _) = drawer(&app.state::<Slide>().page());
+        w.set_min_size(Some(tauri::LogicalSize::new(min.min(screen.work_area.w / screen.scale), 1.))).map_err(ui)?;
+    } else {
+        w.set_min_size(None::<tauri::LogicalSize<f64>>).map_err(ui)?;
+    }
     let up = Up { kind: Kind::of(place, edge), edge, at: to, screen };
     // Nothing is shown before its page is there: a clear window without one would only swallow clicks.
     {
@@ -443,6 +457,26 @@ pub fn vanish(app: &AppHandle) -> AppResult<()> {
     }
     Ok(())
 }
+pub fn resize(app: &AppHandle, width: f64) -> AppResult<()> {
+    let Some((_, h)) = window(app) else { return Ok(()) };
+    let Some(mut up) = held(&UP).clone() else { return Ok(()) };
+    let area = room(&up.screen);
+    let w = (width * up.screen.scale).round().min(area.w);
+    if up.edge == Some(Edge::Right) {
+        up.at.x = area.x + area.w - w;
+    } else {
+        up.at.x = up.at.x.min(area.x + area.w - w).max(area.x);
+    }
+    up.at.w = w;
+    overlay::put(h, up.at)?;
+    overlay::cut(h, &spots(&up));
+    if let Some(f) = form(&up) {
+        shade::show(LABEL, h, f);
+    }
+    *held(&UP) = Some(up);
+    Ok(())
+}
+
 pub fn drag(app: &AppHandle) -> AppResult<()> {
     window(app).map_or(Ok(()), |(w, _)| w.start_dragging().map_err(ui))
 }

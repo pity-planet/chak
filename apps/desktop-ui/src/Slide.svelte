@@ -292,6 +292,29 @@
 
   const outcomeText = { done: "완료", partial: "일부만 맞춤", refused: "이 앱은 옮길 수 없음", app_not_running: "앱이 열려 있지 않음", window_missing: "창이 없음", failed: "실패" } as const;
   const slotText = { folded: "접혀 있음", shown: "펼쳐져 있음", stale: "창이 닫혔음" } as const;
+  function resize(e: PointerEvent) {
+    if (e.button !== 0) return;
+    const grip = e.currentTarget as HTMLButtonElement;
+    grip.setPointerCapture(e.pointerId);
+    const start = window.innerWidth;
+    const side = sheet && prefs.edge === "right" ? -1 : 1;
+    const current = page;
+    let shifted = false;
+    let last = e;
+    const change = (p: PointerEvent, save: boolean) => {
+      const width = start + side * (p.screenX - e.screenX);
+      if (!save && Math.abs(width - start) < 2 && !shifted) return;
+      if (Math.abs(p.screenX - e.screenX) >= 2 || shifted) {
+        shifted = true;
+        void call("slide.drag", { page: current, width: Math.max(1, width), save });
+      }
+    };
+    grip.onpointermove = p => { last = p; change(p, false); };
+    grip.onlostpointercapture = () => {
+      grip.onpointermove = null;
+      change(last, true);
+    };
+  }
 </script>
 
 <svelte:window onkeydown={onWindowKey} />
@@ -515,12 +538,17 @@
     </section>
   {/if}
 </main>
+{#if !isSpecial(page) && navigator.userAgent.includes("Windows")}
+  <button type="button" class="resize" aria-label="기본 너비로 되돌리기" style:left={sheet && prefs.edge === "right" ? "0" : "auto"} style:right={sheet && prefs.edge === "right" ? "auto" : "0"} onpointerdown={resize} ondblclick={() => call("slide.drag", { page, width: 0, save: true })}></button>
+{/if}
 <Bar left={{ pic: "search", label: "검색", act: () => void act(async () => { await call("palette.toggle", {}); }) }} right={page === "dock" ? { pic: "ring", label: "원형으로 보기", act: () => { localStorage.setItem("palette.look", "ring"); void act(async () => { await call("palette.toggle", {}); }); } } : { pic: "today", label: "오늘", act: () => go("today") }}><Pill label="메뉴" open={menu} onclick={openMenu} /></Bar>
 {/if}
 <div class="notice" role="status" aria-live="polite">{notice}</div>
 {/if}
 
 <style>
+  .resize:hover { background:color-mix(in srgb,currentColor 9%,transparent); border-radius:4px }
+  .resize { position:fixed; right:0; top:12%; bottom:12%; width:8px; padding:0; background:transparent; border:none; cursor:ew-resize; touch-action:none; z-index:20 }
   :global(#app) { display: flex; flex-direction: column; } :global(:root:is([data-sheet="left"], [data-sheet="right"])) :global(#app) { padding-block: var(--end); }
   header { position: relative; z-index: 6; display: flex; align-items: center; gap: 2px; padding: 16px 12px 10px 20px; flex: none; }
   h1 { flex: 1; margin: 0; }

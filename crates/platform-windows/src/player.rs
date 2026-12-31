@@ -14,6 +14,23 @@ use windows::{
     Storage::Streams::DataReader,
 };
 
+mod library;
+fn favourite(id: PlayerId, request: Option<bool>) -> Result<Option<bool>> {
+    let current = || track(&choose(&manager()?, true).or_else(|_| session(id))?);
+    let before = current()?;
+    if before.key != "spotify:desktop" || before.title.is_empty() {
+        return Ok(None);
+    }
+    let result = library::button(&before.title, request);
+    let after = current()?;
+    Ok(result.filter(|_| {
+        before.key == after.key
+            && before.title == after.title
+            && before.artist == after.artist
+            && before.album == after.album
+    }))
+}
+
 fn manager() -> Result<Manager> {
     Ok(Manager::RequestAsync()?.join()?)
 }
@@ -141,7 +158,11 @@ fn track(s: &Session) -> Result<Track> {
         year: None,
         seconds: time.as_ref().and_then(|t| t.EndTime().ok()).map(|v| v.duration as f64 / 1e7).filter(|s| *s > 0.),
         position: time.and_then(|t| t.Position().ok()).map(|v| v.duration as f64 / 1e7).filter(|s| *s >= 0.),
-        key: String::new(),
+        key: if s.SourceAppUserModelId().is_ok_and(|a| is_spotify(&a.to_string_lossy())) {
+            "spotify:desktop".into()
+        } else {
+            String::new()
+        },
     })
 }
 
@@ -281,6 +302,15 @@ impl Players for WinPlayers {
     }
     fn now(&self, id: PlayerId) -> AppResult<Track> {
         run(|| track(&choose(&manager()?, true).or_else(|_| session(id))?))
+    }
+    fn liked(&self, id: PlayerId) -> AppResult<Option<bool>> {
+        run(|| favourite(id, None))
+    }
+    fn like(&self, id: PlayerId, on: bool) -> AppResult<()> {
+        if run(|| favourite(id, Some(on)))? != Some(on) {
+            return Err(AppError::unsupported("Spotify에서 좋아요를 확인할 수 없습니다."));
+        }
+        Ok(())
     }
     fn control(&self, id: PlayerId, action: PlayerAction) -> AppResult<()> {
         run(|| {

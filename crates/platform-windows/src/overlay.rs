@@ -33,8 +33,15 @@ impl Drop for Popup {
     }
 }
 pub(crate) fn popup(r: Rect, style: u32, alpha: u8, pass: bool, text: &str) -> AppResult<Popup> {
+    surface(r, style, alpha, pass, text, true)
+}
+
+pub(crate) fn surface(r: Rect, style: u32, alpha: u8, pass: bool, text: &str, top: bool) -> AppResult<Popup> {
     let [x, y, w, h] = crate::logic::adjust(r, r, r).ok_or_else(fail)?;
-    let mut ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+    let mut ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    if top {
+        ex |= WS_EX_TOPMOST;
+    }
     if pass {
         ex |= WS_EX_TRANSPARENT;
     }
@@ -59,7 +66,9 @@ pub(crate) fn popup(r: Rect, style: u32, alpha: u8, pass: bool, text: &str) -> A
             None,
         );
         SetLayeredWindowAttributes(p.0, COLORREF(0), alpha, LWA_ALPHA).map_err(|_| fail())?;
-        SetWindowPos(p.0, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW).map_err(|_| fail())?;
+        if top {
+            SetWindowPos(p.0, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW).map_err(|_| fail())?;
+        }
         Ok(p)
     }
 }
@@ -219,6 +228,11 @@ pub fn pressed() -> bool {
     unsafe { GetAsyncKeyState(VK_LBUTTON.0.into()) < 0 }
 }
 /// Whether a button of the mouse is down somewhere beside a window.
+pub fn at_point(hwnd: isize, x: i32, y: i32) -> bool {
+    // SAFETY: hit test only. WebView child windows belong to the same root.
+    unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT).0 as isize == hwnd }
+}
+
 pub fn pressed_outside(hwnd: isize) -> bool {
     let (mut p, mut r) = (POINT::default(), RECT::default());
     // SAFETY: live outputs, and reads of the state of the buttons.

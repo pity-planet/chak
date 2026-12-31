@@ -5,6 +5,9 @@ use windows::Win32::{
     UI::WindowsAndMessaging::*,
 };
 
+mod remote;
+pub use remote::{automation, Remote};
+
 pub fn show(hwnd: isize, area: Rect) -> AppResult<()> {
     let window = HWND(hwnd as _);
     let failed = || AppError::internal("음악 배경화면을 표시하지 못했습니다.");

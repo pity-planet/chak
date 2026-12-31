@@ -41,10 +41,10 @@
   }
   onMount(() => {
     let request = 0;
-    const load = async () => {
+    const load = async (card = false) => {
       const turn = ++request;
       try {
-        const v = await call("media.status", {});
+        const v = await call("media.status", { card });
         if (turn === request) take(v);
       } catch (e) {
         if (turn === request) said = e instanceof Error ? e.message : reason(e);
@@ -52,7 +52,7 @@
     };
     const listsRequested = localStorage.getItem("tile.media") === "lists";
     localStorage.removeItem("tile.media");
-    void load().then(() => { if (listsRequested) void show("lists"); });
+    void load(true).then(() => { if (listsRequested) void show("lists"); });
     void songs();
     const stop = subscribe(({ type, payload }) => {
       if (type === "ambient.changed") {
@@ -80,7 +80,7 @@
 <div class="top">
   {#if s?.cover}<img src={s.cover} alt="" />{:else}<span class="none" aria-hidden="true"><Pix name="music" size={30} /></span>{/if}
   <p><b>{track?.title ?? "음악"}</b>{#if track?.artist}<small>{track.artist}</small>{:else if s && !s.prefs.connected.length}<small>음악 앱 연결</small>{/if}{#if source}<button type="button" class="source" title={source.name} onclick={() => perform("open", openSource)}>{source.name} 열기</button>{/if}</p>
-  {#if s?.keeps && track}<button class="star" type="button" aria-label="즐겨찾기" title="즐겨찾기" aria-pressed={s.liked === true} onclick={() => { onmove(0, -500); void perform("star", async () => take(await call("media.like", { on: s?.liked !== true }))); }}><Pix name="star" size={15} /></button>{/if}
+  {#if (s?.keeps || s?.spotify) && track}<button class="star" disabled={s?.spotify && s?.liked == null} type="button" aria-label="즐겨찾기" title={s?.spotify && s?.liked == null ? "Spotify에서 좋아요를 확인할 수 없습니다" : "즐겨찾기"} aria-pressed={s.liked === true} onclick={() => { onmove(0, -500); void perform("star", async () => take(await call("media.like", { on: s?.liked !== true }))); }}><Pix name={s?.spotify ? (s?.liked ? "loved" : "heart") : "star"} size={15} /></button>{/if}
 </div>
 <div class="way" role="progressbar" aria-label="재생 위치" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(share * 100)}><i style:width={`${share * 100}%`}></i></div>
 <p class="times"><span>{track && at.now !== null ? length(at.now) : ""}</span><span>{track?.seconds ? length(track.seconds) : ""}</span></p>
@@ -104,6 +104,13 @@
 <span class="said" role="status">{busy === "play_pause" && !plays ? "음악 앱을 열고 있습니다." : busy === "lists" ? "불러오고 있습니다." : busy === "add" ? "추가하고 있습니다." : said}</span>
 
 <style>
+  button.star:disabled { opacity: .36 }
+  button.star[aria-pressed="true"] { color: #ff832b }
+  button.star:active { scale: 1.22 }
+  button.star[aria-pressed="true"]:enabled { animation:confirm-like .22s ease-out }
+  @keyframes confirm-like { 50% { scale:1.2 } }
+  @media (prefers-reduced-motion:reduce) { button.star[aria-pressed="true"]:enabled { animation:none } }
+  button.star { transition:scale 140ms ease-out }
   .top { display: flex; align-items: center; gap: 12px; } .top img, .none { flex: none; width: 96px; height: 96px; border-radius: 15px; object-fit: cover; } .none { display: grid; place-items: center; background: #ffffff1f; }
   .source { display: block; max-width: 100%; margin-top: 5px; padding: 3px 9px; border-radius: 10px; background: #ffffff21; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: inherit; font-size: 12px; }
   .top p { flex: 1; min-width: 0; margin: 0; } .top :is(b, small) { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; } .top b { font-size: 16px; font-weight: 650; line-height: 1.25; } .top small { margin-top: 3px; font-size: 12.5px; color: var(--dim); }

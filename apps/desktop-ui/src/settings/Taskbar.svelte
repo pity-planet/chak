@@ -15,7 +15,7 @@
     load();
     void call("slide.get", {}).then((v) => (prefs = v), () => {});
   });
-  const opening = (change: { edgeCalls: SlidePrefs["edgeCalls"] }) => act(async () => {
+  const opening = (change: Partial<Pick<SlidePrefs, "edgeCalls" | "pushEffort">>) => act(async () => {
     prefs = await call("slide.set", change);
   });
   const set = async (to: { edge?: Taskbar["edge"]; hides?: boolean; thin?: boolean }) => { if (busy) return; busy = true; await act(async () => { b = await call("taskbar.set", to); }); busy = false; load(); };

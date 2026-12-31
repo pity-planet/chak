@@ -73,6 +73,34 @@ const PAUSE: Duration = ms(110);
 /// So far it has to be pushed, in points of the pointer. One jerk alone counts for no more than `JERK`.
 const WAY: f64 = 46.0;
 const JERK: f64 = 24.0;
+static EFFORT: AtomicU64 = AtomicU64::new(3);
+
+pub fn set_effort(level: u8) {
+    EFFORT.store(u64::from(level.clamp(1, 5)), Ordering::Relaxed);
+}
+
+fn limits(level: u64) -> (f64, f64) {
+    let way = [18., 30., WAY, 70., 100.][level.clamp(1, 5) as usize - 1];
+    (way, way * JERK / WAY)
+}
+
+fn crossing_force(force: f64, way: f64) -> f64 {
+    force.clamp(way + 12., 240.)
+}
+
+#[test]
+fn five_efforts_and_a_stronger_crossing() {
+    for (i, w) in [18., 30., 46., 70., 100.].into_iter().enumerate() {
+        let (way, jerk) = limits(i as u64 + 1);
+        assert_eq!(w, way);
+        assert!(jerk < way && 2. * jerk >= way);
+        assert!(crossing_force(18., way) > way);
+        assert_eq!(crossing_force(180., way), 180.);
+    }
+    assert_eq!(limits(3), (WAY, JERK));
+    assert_eq!(limits(0), limits(1));
+    assert_eq!(limits(9), limits(5));
+}
 /// A push that was given up counts for nothing after this.
 const FORGET: Duration = ms(1500);
 /// Away from the edge by this much and back in time is a second push, too.
@@ -131,14 +159,15 @@ impl Push {
         if quiet > PAUSE || into < -0.5 {
             self.calm = true;
         }
+        let (way, jerk) = limits(EFFORT.load(Ordering::Relaxed));
         if self.calm {
-            self.way = (self.way + into.clamp(-JERK, JERK)).max(0.0);
+            self.way = (self.way + into.clamp(-jerk, jerk)).max(0.0);
         }
-        if self.way >= WAY {
+        if self.way >= way {
             self.open = true;
             return Told::Open;
         }
-        Told::Near(self.way / WAY)
+        Told::Near(self.way / way)
     }
 }
 fn away(area: &Rect, x: f64, y: f64) -> f64 {
@@ -514,8 +543,10 @@ impl Pressure {
         if self.last.replace(now).is_none_or(|t| now.saturating_sub(t) > PAUSE) || into < 0. {
             self.distance = 0.;
         }
-        self.distance += into.clamp(0., JERK);
-        into > 0. && self.distance >= force.clamp(WAY, 240.)
+        let (way, jerk) = limits(EFFORT.load(Ordering::Relaxed));
+        let required = crossing_force(force, way);
+        self.distance += into.clamp(0., jerk.min(required * JERK / WAY));
+        into > 0. && self.distance >= required
     }
 }
 fn opposite(point: f64, start: f64, length: f64, remote: f64, pixels: f64) -> f64 {

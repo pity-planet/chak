@@ -314,7 +314,19 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
     });
     let h = handle.clone();
     r.register(on(write("slide.drag")), move |_, args| {
-        parse_args::<NoArgs>(args)?;
+        #[derive(Deserialize)]
+        struct Drag {
+            page: Option<String>,
+            width: Option<f64>,
+            #[serde(default)]
+            save: bool,
+        }
+        let drag: Drag = parse_args(args)?;
+        #[cfg(windows)]
+        if let (Some(page), Some(width)) = (drag.page, drag.width) {
+            slide::resize(&h, page, width, drag.save)?;
+            return Ok(Value::Null);
+        }
         if h.state::<Slide>().prefs().mode == Mode::Floating {
             slide::drag(&h)?;
         }
@@ -344,6 +356,7 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
             monitor: Option<slide::Monitor>,
             drag_snap: Option<bool>,
             edge_calls: Option<slide::Calls>,
+            push_effort: Option<u8>,
             over_leaves: Option<bool>,
             all_displays: Option<bool>,
         }
@@ -354,7 +367,13 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
         }
         let prefs = h.state::<Slide>().change(&h, |p| {
             p.edge = a.edge.unwrap_or(p.edge);
-            p.width = a.width.unwrap_or(p.width);
+            if let Some(width) = a.width {
+                p.width = width;
+                #[cfg(windows)]
+                for page in PAGES {
+                    p.widths.insert((*page).into(), width);
+                }
+            }
             p.mode = a.mode.unwrap_or(p.mode);
             p.pinned = a.pinned.unwrap_or(p.pinned);
             p.edge_trigger = a.edge_trigger.unwrap_or(p.edge_trigger);
@@ -374,6 +393,7 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
             p.monitor = a.monitor.unwrap_or(p.monitor);
             p.drag_snap = a.drag_snap.unwrap_or(p.drag_snap);
             p.edge_calls = a.edge_calls.unwrap_or(p.edge_calls);
+            p.push_effort = a.push_effort.unwrap_or(p.push_effort);
             p.over_leaves = a.over_leaves.unwrap_or(p.over_leaves);
             p.all_displays = a.all_displays.unwrap_or(p.all_displays);
         })?;

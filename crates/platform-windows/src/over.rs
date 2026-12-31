@@ -84,6 +84,15 @@ mod native {
         let there = unsafe { IsWindow(Some(h)).as_bool() && IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() };
         there.then(|| frames(h)).flatten().map(|f| f.1)
     }
+    pub fn moving(id: &str) -> bool {
+        let Some(key) = crate::logic::Key::parse(id) else { return false };
+        // SAFETY: query the owning thread without changing its input queue.
+        unsafe {
+            let thread = GetWindowThreadProcessId(windows::Win32::Foundation::HWND(key.0 as _), None);
+            let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+            thread != 0 && GetGUIThreadInfo(thread, &mut info).is_ok() && info.flags.contains(GUI_INMOVESIZE)
+        }
+    }
     pub fn on_caption(id: &str, x: i32, y: i32) -> bool {
         use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
         let Some(key) = crate::logic::Key::parse(id) else { return false };

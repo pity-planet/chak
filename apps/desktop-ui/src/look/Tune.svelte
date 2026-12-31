@@ -21,7 +21,7 @@
   import { Pulse, run } from "./pulse";
   import { lit } from "./song";
   import SongClock from "./SongClock.svelte";
-  let { s, desktop = false, active = false, reduced = false, covers = [], moving = false, position = null, exact = () => position, aim = null, held = false, still = false, pulse = new Pulse(), hands = null }: { s: AmbientState; desktop?: boolean; active?: boolean; reduced?: boolean; covers?: string[]; moving?: boolean; position?: number | null; exact?: () => number | null; aim?: number | null; held?: boolean; still?: boolean; pulse?: Pulse; hands?: Hands | null } = $props();
+  let { s, desktop = false, active = false, reduced = false, covers = [], moving = false, position = null, exact = () => position, aim = null, held = false, still = false, pulse = new Pulse(), remoteHands = null, hands = null }: { s: AmbientState; desktop?: boolean; active?: boolean; reduced?: boolean; covers?: string[]; moving?: boolean; position?: number | null; exact?: () => number | null; aim?: number | null; held?: boolean; still?: boolean; pulse?: Pulse; remoteHands?: Hands | null; hands?: Hands | null } = $props();
   const scene = $derived(s.prefs.scene);
   let from = $state.raw<Look>(PLAIN);
   const black = $derived(s.prefs.ground === "dark");
@@ -109,6 +109,16 @@
     {/if}
   </div>
   {/if}
+  {#if desktop && remoteHands && s.prefs.remote !== false}
+    <div class={["remote",{near:!!remoteHands.over}]} style:color={pale ? "#121212" : "#fff"}>
+      {#each ["back","play","next",...(s.spotify ? ["star"] : [])] as id (id)}
+        <span data-spot={id} aria-label={id==="star" ? "좋아요" : id==="back" ? "이전 곡" : id==="next" ? "다음 곡" : "재생 또는 일시 정지"} aria-disabled={id==="star" && s.liked == null}
+          class={{lit:id==="star" && s.liked===true, tapped:remoteHands.down===id}}>
+          <Pix name={id==="star" ? (s.liked ? "loved" : "heart") : id==="back" ? "back" : id==="next" ? "next" : track?.state==="playing" ? "pause" : "play"} size={19}/>
+        </span>
+      {/each}
+    </div>
+  {/if}
   {#if track?.seconds}<div class="total"><SongClock {track} {exact} {position} {active} {still} {aim} {held} {pale} /></div>{/if}
   {#if (hands || desktop) && !still}
     <div class="ground" data-area>
@@ -134,6 +144,13 @@
 </div>
 
 <style>
+  .remote { position:absolute; font-family:Pretendard,sans-serif; left:3cqw; bottom:auto; display:flex; z-index:18; opacity:.48; transition:opacity .18s; pointer-events:auto; font-family:Pretendard,sans-serif }
+  .remote.near { opacity:1 }
+  .remote span { display:grid; place-items:center; width:46px; height:46px; transition:scale .16s ease-out }
+  .remote span.tapped { scale:1.23 }
+  .remote span.lit { color:#ff8126 }
+  .remote span[aria-disabled=true] { opacity:.38 }
+  @media (prefers-reduced-motion:reduce) { .remote,.remote span { transition:none } }
   .tune { position: relative; width: 100%; height: 100%; overflow: hidden; container-type: size; transition: background-color 650ms ease; color:var(--ink); --edge: #ffffff2b; }
   i { display: block; } img { display: block; object-fit: cover; } p { margin: 0; }
   /* The still picture for where there is no WebGL. */

@@ -99,6 +99,7 @@ pub struct Prefs {
     /// The light follows how loud the player is.
     pub sound: bool,
     /// Heard songs are written down.
+    pub remote: bool,
     pub history: bool,
 }
 impl Default for Prefs {
@@ -119,6 +120,7 @@ impl Default for Prefs {
             // Windows has one way to all of them, and Spotify comes first there.
             connected: if cfg!(windows) { vec![PlayerId::System] } else { Vec::new() },
             sound: false,
+            remote: true,
             history: true,
         }
     }
@@ -167,6 +169,26 @@ impl Now {
             self.recent = playback_order(&self.recent, seq, song);
         }
     }
+}
+
+fn favourite_event(old: Option<bool>, read: Option<bool>, pressed: bool, history: bool) -> bool {
+    history && read.is_some_and(|on| old != Some(on) && (pressed || on || old.is_some()))
+}
+
+#[test]
+fn favourite_only_after_confirmation() {
+    let mut events = Vec::new();
+    let mut old = None;
+    for (pressed, confirmed) in [(true, None), (true, Some(true)), (false, Some(true))] {
+        if favourite_event(old, confirmed, pressed, true) {
+            events.push(confirmed);
+            old = confirmed;
+        }
+    }
+    assert_eq!(events, [Some(true)]);
+    assert!(!favourite_event(None, None, true, true));
+    assert!(!favourite_event(old, Some(false), true, false));
+    assert!(favourite_event(old, Some(false), false, true));
 }
 
 fn same(a: &Track, b: &Track) -> bool {
@@ -267,9 +289,11 @@ pub struct Ambient {
     now: Mutex<Now>,
     heard: Mutex<Heard>,
     begun: Instant,
+    remote: Mutex<Option<Area>>,
     areas: Mutex<Vec<Area>>,
     day: Mutex<Listened>,
     /// Which asking for the cover is the latest.
+    favourite_lock: Mutex<()>,
     asking: AtomicU64,
     /// Whose sound is measured, and how often that has changed.
     measured: Mutex<(u64, Option<PlayerId>)>,
@@ -332,8 +356,10 @@ impl Ambient {
             now: Mutex::default(),
             heard: Mutex::default(),
             begun: Instant::now(),
+            remote: Mutex::default(),
             areas: Mutex::default(),
             day: Mutex::new(day),
+            favourite_lock: Mutex::new(()),
             asking: AtomicU64::new(0),
             measured: Mutex::default(),
             measuring: Mutex::default(),
@@ -431,11 +457,11 @@ impl Ambient {
                 "on": prefs.on, "scene": prefs.scene, "framing": prefs.framing, "display": prefs.display,
                 "browserMusic":prefs.browser_music,"onlyPlaying": prefs.only_playing, "detail": prefs.detail, "ground": prefs.ground, "swatch": prefs.swatch, "words": prefs.words, "season": prefs.season,
                 "connected": prefs.connected, "hasPhoto": prefs.photo.is_some(),
-                "sound": prefs.sound, "history": prefs.history,
+                "sound": prefs.sound, "history": prefs.history, "remote": prefs.remote,
             },
             "tint": season,
             "player": current.as_ref().map(|c| c.0),
-            "track": current.map(|c| c.1),
+            "track": current.as_ref().map(|c| &c.1),
             "cover": n.cover,
             "slots": (prefs.scene == Scene::Cards).then(|| {
                 let past = n.recent.iter().enumerate().map(|(i, p)| (p, -(i as i32)));
@@ -447,6 +473,7 @@ impl Ambient {
             "today": self.today(),
             "liked": n.liked,
             // Only this player takes a favourite or a song for a playlist from others.
+            "spotify": cfg!(windows) && current.as_ref().is_some_and(|(_, t)| t.key == "spotify:desktop"),
             "keeps": player == Some(PlayerId::AppleMusic),
             // A press on the desktop reaches the controls of the scene.
             "pressable": cfg!(target_os = "macos"),
@@ -502,7 +529,8 @@ impl Ambient {
                 return;
             }
             let old = n.tracks.get(&slot(id));
-            let other = n.current != Some(id) || old.is_none_or(|o| !same(&o.track, &track));
+            let other = n.current != Some(id)
+                || old.is_none_or(|o| !same(&o.track, &track) || (cfg!(windows) && o.track.key != track.key));
             // Players repeat themselves; the same news twice is no news. Another place in the song is.
             let less = |t: &Track| (t.state, t.seconds.map(|s| s as i64));
             let moved =
@@ -608,6 +636,58 @@ impl Ambient {
         });
     }
     /// Puts something that happened to a song into the archive.
+    fn favourite(&self, id: PlayerId, song: &Track, request: Option<bool>) -> AppResult<()> {
+        let _guard = self.favourite_lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let current = || self.current().is_some_and(|(i, t)| i == id && same(&t, song) && t.key == song.key);
+        if !current() {
+            return Ok(());
+        }
+        let old = self.now().liked;
+        let confirmed = match request {
+            Some(on) => {
+                if cfg!(windows) && (old.is_none() || song.key != "spotify:desktop") {
+                    return Err(AppError::unsupported("Spotify에서 좋아요를 확인할 수 없습니다."));
+                }
+                #[cfg(windows)]
+                {
+                    let live = self.players.now(id)?;
+                    if live.key != song.key || !same(&live, song) {
+                        return Err(AppError::unsupported("재생 중인 곡이 바뀌었습니다."));
+                    }
+                }
+                if let Err(e) = self.players.like(id, on) {
+                    if current() {
+                        self.now().liked = None;
+                        self.announce();
+                    }
+                    return Err(e);
+                }
+                Some(on)
+            }
+            None => self.players.liked(id)?,
+        };
+        if !current() {
+            return Ok(());
+        }
+        self.now().liked = confirmed;
+        let prefs = self.prefs();
+        if prefs.history && prefs.connected.contains(&id) && !song.title.is_empty() {
+            if let Some(on) = confirmed {
+                let prior = if cfg!(windows) {
+                    self.app.store().last_favourite("system", &song.title, &song.artist, &song.album)?
+                } else {
+                    old
+                };
+                if favourite_event(prior, Some(on), request.is_some(), prefs.history) {
+                    let what = if on { ol_storage::SongEvent::Liked } else { ol_storage::SongEvent::Unliked };
+                    self.write_down(id, song.clone(), what);
+                }
+            }
+        }
+        self.announce();
+        Ok(())
+    }
+
     fn write_down(&self, id: PlayerId, t: Track, what: ol_storage::SongEvent) {
         #[cfg(windows)]
         if t.excluded_from_music {
@@ -647,6 +727,10 @@ impl Ambient {
                 me.asking.load(Ordering::SeqCst) == turn
                     && me.current().is_some_and(|(i, t)| i == id && same(&t, &song))
             };
+            if cfg!(windows) && song.key == "spotify:desktop" && still(&me) {
+                let _ = me.favourite(id, &song, None);
+            }
+            #[cfg(not(windows))]
             let tell = |change: &mut dyn FnMut(&mut Now)| {
                 if still(&me) {
                     let mut n = me.now();
@@ -654,7 +738,6 @@ impl Ambient {
                         return;
                     }
                     change(&mut n);
-                    drop(n);
                     me.announce();
                 }
             };
@@ -675,15 +758,15 @@ impl Ambient {
                 let image = image::load_from_memory(&bytes).ok();
                 let cover = image.and_then(|image| picture_url(Picture { image, icc: None, exif: None }, 640).ok());
                 if let Some(url) = cover {
-                    let mut n = me.now();
-                    let n = &mut *n;
+                    let mut guard = me.now();
+                    let n = &mut *guard;
                     if let Some(entry) = n.recent.iter_mut().chain(&mut n.ahead).find(|p| p.seq == play) {
                         entry.cover = Some(url.clone());
                         if n.play_id == play {
                             n.cover = Some(url);
                         }
                     }
-                    drop(n);
+                    drop(guard);
                     me.announce();
                     break;
                 }
@@ -691,6 +774,7 @@ impl Ambient {
             if !still(&me) {
                 return;
             }
+            #[cfg(not(windows))]
             if let Ok(liked) = me.players.liked(id) {
                 tell(&mut |n| n.liked = liked);
             }
@@ -1137,10 +1221,18 @@ mod layer {
         std::thread::spawn(move || {
             let mut held = false;
             let mut last = None;
+            let mut remote = backdrop::Remote::default();
+            let _apt = ol_platform_windows::backdrop::automation();
             let mut check = Instant::now();
             loop {
                 let awake = AWAKE.load(Ordering::SeqCst);
-                std::thread::sleep(Duration::from_millis(if held { 24 } else if awake { 48 } else { 700 }));
+                std::thread::sleep(Duration::from_millis(if held {
+                    24
+                } else if awake {
+                    48
+                } else {
+                    700
+                }));
                 if TURN.load(Ordering::SeqCst) != turn {
                     return;
                 }
@@ -1150,6 +1242,15 @@ mod layer {
                     if seen != awake {
                         wake(&app, seen);
                     }
+                }
+                let ambient = app.state::<Arc<Ambient>>();
+                let bounds = *ambient.remote.lock().unwrap_or_else(PoisonError::into_inner);
+                let k = app.get_webview_window(LABEL).and_then(|w| w.scale_factor().ok()).unwrap_or(1.);
+                let buttons = bounds
+                    .filter(|_| awake && ambient.prefs().remote && !CLOSING.load(Ordering::SeqCst))
+                    .map(|a| Rect::new(a.x * k, a.y * k, a.w * k, a.h * k));
+                if let Some((kind, x, y)) = remote.poll(h, buttons) {
+                    let _ = app.emit_to(LABEL, "ol:hand", json!({ "kind":kind, "x":x/k, "y":y/k, "by":0 }));
                 }
                 if !awake && !held {
                     continue;
@@ -1168,13 +1269,24 @@ mod layer {
                 let (x, y) = (f64::from(x) / scale, f64::from(y) / scale);
                 if !held {
                     let ambient = app.state::<Arc<Ambient>>();
-                    if !start || !ambient.areas.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|a| {
-                        (a.x..a.x + a.w).contains(&x) && (a.y..a.y + a.h).contains(&y)
-                    }) {
+                    if !start
+                        || !ambient
+                            .areas
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .iter()
+                            .any(|a| (a.x..a.x + a.w).contains(&x) && (a.y..a.y + a.h).contains(&y))
+                    {
                         continue;
                     }
                 }
-                let kind = if !down { "up" } else if held { "drag" } else { "down" };
+                let kind = if !down {
+                    "up"
+                } else if held {
+                    "drag"
+                } else {
+                    "down"
+                };
                 held = down;
                 let _ = app.emit_to(LABEL, "ol:hand", json!({ "kind": kind, "x": x, "y": y, "by": 0 }));
             }
@@ -1240,8 +1352,18 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
 
     let h = handle.clone();
     r.register(on(read("media.status")), move |_, args| {
-        parse_args::<NoArgs>(args)?;
+        #[derive(Deserialize)]
+        struct Status {
+            #[serde(default)]
+            card: bool,
+        }
+        let status: Status = parse_args(args)?;
         let m = me(&h);
+        if cfg!(windows) && status.card {
+            if let Some((id, t)) = m.current().filter(|(_, t)| t.key == "spotify:desktop") {
+                m.favourite(id, &t, None)?;
+            }
+        }
         let mut s = m.state();
         s["players"] = json!(m.players.list());
         #[cfg(windows)]
@@ -1282,14 +1404,8 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         let m = me(&h);
         let id = m.choose()?;
         let song = m.current().filter(|c| c.0 == id).map(|c| c.1);
-        m.players.like(id, on)?;
-        m.now().liked = Some(on);
-        // The music may have stopped for a moment meanwhile; news of that came while the player was busy.
-        if let Some(t) = song.filter(|t| m.prefs().history && !t.title.is_empty()) {
-            let what = if on { ol_storage::SongEvent::Liked } else { ol_storage::SongEvent::Unliked };
-            m.write_down(id, t, what);
-        }
-        m.announce();
+        let song = song.ok_or_else(|| AppError::unsupported("재생 중인 곡이 없습니다."))?;
+        m.favourite(id, &song, Some(on))?;
         Ok(m.state())
     });
     let h = handle.clone();
@@ -1328,7 +1444,8 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         let (days, offset) = (m.app.store().song_days(m.offset())?, m.offset());
         let day = day.or_else(|| days.first().map(|d| d.day.clone()));
         let songs = day.as_ref().map_or(Ok(Vec::new()), |d| m.app.store().songs_of(d, offset))?;
-        Ok(json!({ "days": days, "day": day, "songs": songs }))
+        let favourites = m.app.store().favourites()?;
+        Ok(json!({ "days": days, "day": day, "songs": songs, "favourites": favourites }))
     });
     let h = handle.clone();
     r.register(on(write("media.copy_day")), move |_, args| {
@@ -1378,9 +1495,10 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         struct Args {
             #[serde(default)]
             ready: bool,
+            remote: Option<Area>,
             areas: Vec<Area>,
         }
-        let Args { areas, ready } = parse_args(args)?;
+        let Args { areas, ready, remote } = parse_args(args)?;
         let fits = |a: &Area| {
             let sizes = (1.0..=4000.0).contains(&a.w) && (1.0..=1600.0).contains(&a.h);
             sizes && a.x.is_finite() && a.y.is_finite()
@@ -1388,6 +1506,8 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         if areas.len() > 8 || !areas.iter().all(fits) {
             return Err(AppError::invalid("버튼의 위치가 올바르지 않습니다."));
         }
+        *me(&h).remote.lock().unwrap_or_else(PoisonError::into_inner) =
+            remote.filter(|a| fits(a) && a.w <= 220. && a.h <= 64.);
         *me(&h).areas.lock().unwrap_or_else(PoisonError::into_inner) = areas;
         #[cfg(windows)]
         if ready {
@@ -1468,6 +1588,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             words: Option<Words>,
             season: Option<Season>,
             sound: Option<bool>,
+            remote: Option<bool>,
             history: Option<bool>,
         }
         let a: Args = parse_args(args)?;
@@ -1493,6 +1614,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         p.words = a.words.unwrap_or(p.words);
         p.season = a.season.unwrap_or(p.season);
         p.sound = a.sound.unwrap_or(p.sound);
+        p.remote = a.remote.unwrap_or(p.remote);
         p.history = a.history.unwrap_or(p.history);
         if let Some(d) = a.display {
             p.display = Some(d).filter(|d| !d.is_empty());

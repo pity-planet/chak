@@ -264,3 +264,30 @@ Windows 전용 설정에 PhoneSetup.svelte와 near.check, near.setup 계약을 �
 - 49 코드 고침. 검색에서 연결한 Windows PC 한 대는 즉시 시작하고 여러 대는 최근 사용순으로 고른다. 종료와 연결 안내, 권한 목록을 고쳤다. 오프라인 check, Rust 286개, UI 274개, 타입 339파일 오류와 경고 0개. 실제 검색 창과 키보드 이동 미확인.
 
 - wip-k 병합 · apps/desktop-ui/src/Spend.svelte에서 Windows의 Claude 누락 한도 안내와 Gemini·Antigravity CLI별 사용량 표시를 함께 유지했다.
+
+## 2026-12-31 · Windows 크기와 음악 제어
+
+| 항목 | 공통 약속과 Mac에서 이어 할 일 |
+|---|---|
+| 106 | 크기를 바꾸는 동안에는 창을 떼지 않는다. 안쪽 옆과 위아래, 안쪽 두 모서리는 앱이 받는다. 가운데 손잡이를 잡으면 카드를 움직인다. 놓을 때 실제 크기를 앱별로 저장하고 붙은 변을 맞춘다. iPhone은 제외한다. |
+| 134 | 논리 단위로 기본/최소 너비는 오늘 432/384, 창 400/360, 앱 384/360, 프로젝트 448/384, 타이머 456/400, 뽀모도로 416/384, 복사 기록 408/360, 그 외 384/320. 타이머 고리 218, 뽀모도로 고리 162와 입력칸 54, 패널 안쪽 여백과 단추를 고려했다. slide.rs의 drawer가 기준이다. widths에 쪽별로 저장한다. 예전 width를 옮기고 화면이 작으면 화면 너비를 우선한다. 안쪽 변을 끌고 두 번 눌러 초기화한다. 떠 있는 카드에도 같은 최솟값을 쓴다. |
+| 131 | Players.liked/like의 확인 결과를 쓴다. Windows의 spotify와 keeps는 각각 Spotify 좋아요와 기존 재생목록 지원 여부다. Windows에서 곡 전환과 카드 열기 때 읽고 누른 뒤 확인한다. 음악 기록을 켠 경우 SongEvent로 저장한다. media.archive의 favourites는 날짜를 넘어 마지막 상태가 켜진 곡이다. Mac에서는 기존 음악 앱 연동을 쓴다. |
+| 132 | 음악 배경화면 prefs.remote는 기본 true다. Windows의 별도 입력 창은 바탕화면 아이콘을 피한다. Mac은 기존 장면의 누름 처리와 조화를 확인한다. |
+| 133 | SlidePrefs.pushEffort는 1~5, 기본 3. 패널 누적 이동량은 18·30·46·70·100pt, 한 번에 인정하는 양은 각 값의 24/46이다. 두 번째 밀기의 휴지는 110ms로 둔다. 다른 기기는 배치판의 힘과 패널 값 + 12 중 큰 값을 쓴다. Mac push.rs는 이번에 수정하지 않았다. |
+
+공통 파일
+- `apps/desktop-host/src/ambient_commands.rs`
+- `apps/desktop-host/src/slide.rs`
+- `apps/desktop-host/src/window_commands.rs`
+- `apps/desktop-ui/src/Ambient.svelte`
+- `apps/desktop-ui/src/Music.svelte`
+- `apps/desktop-ui/src/Shelf.svelte`
+- `apps/desktop-ui/src/Slide.svelte`
+- `apps/desktop-ui/src/lib/api.ts`
+- `apps/desktop-ui/src/look/Pix.svelte`
+- `apps/desktop-ui/src/look/Tune.svelte`
+- `apps/desktop-ui/src/settings/Opening.svelte`
+- `apps/desktop-ui/src/settings/Songs.svelte`
+- `apps/desktop-ui/src/settings/Taskbar.svelte`
+- `apps/desktop-ui/src/shelf/MediaCard.svelte`
+- `crates/storage/src/lib.rs`

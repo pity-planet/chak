@@ -563,6 +563,23 @@ impl Store {
             .map_err(db)
     }
     /// Those that were heard, the latest first; with an id, only that one, whatever it is.
+    /// Latest explicit state across days, ignoring playback events.
+    pub fn favourites(&self) -> AppResult<Vec<Song>> {
+        self.songs_where(
+            "what='liked' AND id IN (SELECT max(id) FROM songs WHERE what IN ('liked','unliked')
+             GROUP BY player,title,artist,album) ORDER BY id DESC",
+            &[],
+        )
+    }
+
+    pub fn last_favourite(&self, player: &str, title: &str, artist: &str, album: &str) -> AppResult<Option<bool>> {
+        let rows = self.songs_where(
+            "player=?1 AND title=?2 AND artist=?3 AND album=?4 AND what!='heard' ORDER BY id DESC LIMIT 1",
+            &[&player, &title, &artist, &album],
+        )?;
+        Ok(rows.first().map(|s| s.what == SongEvent::Liked))
+    }
+
     pub fn songs(&self, limit: u32, id: Option<i64>) -> AppResult<Vec<Song>> {
         self.songs_where("(?2 IS NULL AND what='heard') OR id=?2 ORDER BY id DESC LIMIT ?1", params![limit, id])
     }
@@ -945,6 +962,13 @@ mod tests {
         );
         // The list of what was heard has nothing else in it.
         assert_eq!(s.songs(9, None).unwrap().len(), 3);
+        assert!(s.favourites().unwrap().is_empty());
+        let mut favourite = of[2].clone();
+        s.add_song(&favourite).unwrap();
+        assert_eq!(s.favourites().unwrap().len(), 1);
+        favourite.what = SongEvent::Unliked;
+        s.add_song(&favourite).unwrap();
+        assert!(s.favourites().unwrap().is_empty());
         assert!(s.songs_of("x' OR 1", 540).unwrap().is_empty());
     }
 

@@ -39,3 +39,9 @@
 
 - veil.rs:701 화면별 상태 삽입 후 unwrap 제거, 오프라인 시험 8개 통과. 외부 Clippy 확인 예정. crates/platform-windows/src/veil.rs:701
 - slide 권한표에서 shot.folder 제거 및 정렬, 창별 권한 시험 1개 통과. 외부 통합 검사 예정. apps/desktop-host/src/windows.json:405
+106·134 | Slide Over 기본 테두리 통과와 이동·크기 보호, 쪽별 서랍 너비 저장·초기화 구현. 시험 4개 통과. 실창 재부착·최소 크기와 배율 확인은 over_win.rs:419, slide_win.rs:446.
+131 | player/library.rs:54 UIA와 ambient_commands.rs:634 확인 뒤 기록, 카드·타일 연결. 기록 판정 시험 1개 통과. 실제 Spotify 접근성 이름·동작 미확인. 다음은 Tune.svelte:111 리모컨.
+132 | Tune.svelte:112와 backdrop/remote.rs:55에 리모컨·아이콘 제외 영역, 설정 연결. 이전 설정 시험 1개 통과. 실제 Explorer 가림·클릭 미확인. 다음 push.rs:74.
+133 | push.rs:76 미는 감도 5단계·다른 기기 하한과 Opening.svelte:8 설정 연결. push 시험 포함 8개 통과. 실제 가장자리 연결별 입력은 미확인.
+
+131 보완 | settings/Songs.svelte:60과 storage/src/lib.rs:567에 곡별 마지막 상태로 즐겨찾기 표시. 저장·취소 시험 1개 통과. 실기 확인은 player/library.rs:54, backdrop/remote.rs:60, over_win.rs:420 순서.
