@@ -102,8 +102,8 @@ pub fn setup() -> Done {
 }
 
 fn amd64(data: &[u8]) -> bool {
-    let Some(offset) = data.get(60..64) else { return false };
-    let start = u32::from_le_bytes(offset.try_into().unwrap()) as usize;
+    let Some(offset) = data.get(60..64).and_then(|bytes| bytes.try_into().ok()) else { return false };
+    let start = u32::from_le_bytes(offset) as usize;
     data.starts_with(b"MZ") && start >= 64 && data.get(start..start + 6) == Some(b"PE\0\0\x64\x86")
 }
 
@@ -117,7 +117,7 @@ fn check_tap(dir: &Path) -> Done {
         let data = std::fs::read(&path).map_err(at("TAP read"))?;
         if ext == "inf" {
             let inf = if data.starts_with(&[255, 254]) {
-                let words = data[2..].chunks_exact(2).map(|v| u16::from_le_bytes([v[0], v[1]])).collect::<Vec<_>>();
+                let words = data[2..].as_chunks::<2>().0.iter().copied().map(u16::from_le_bytes).collect::<Vec<_>>();
                 String::from_utf16_lossy(&words)
             } else {
                 String::from_utf8_lossy(&data).into_owned()

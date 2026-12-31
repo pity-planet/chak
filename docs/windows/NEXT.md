@@ -63,3 +63,8 @@
 - 145 WebView2 선택색 #fff/#111 확인. 다른 테마는 MusicGround.svelte:43.
 - 계절 효과 봄·겨울 WebView2 픽셀 확인. 여름·가을은 Tune.svelte:44.
 - 143 WebView2 검정·흰색·컬러의 바탕과 앨범 위 글자 픽셀 반전 확인. 긴 제목은 Tune.svelte:275.
+
+- PE 오프셋 unwrap 제거, tap_machine 통과. 외부 Clippy 확인 대기 — apps/air-helper/src/setup.rs:105
+- INF UTF-16 변환에 as_chunks 적용. 외부 Clippy 확인 대기 — apps/air-helper/src/setup.rs:120
+- ambient 미사용 권한 2개 제거, 권한 시험 3개 통과. 외부 통합 확인 대기 — apps/desktop-host/src/windows.json:505
+- 달력 narrow 조건을 class 배열로 변경. 외부 Svelte 경고 확인 대기 — apps/desktop-ui/src/Shelf.svelte:349

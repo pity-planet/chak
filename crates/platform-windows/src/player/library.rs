@@ -59,7 +59,6 @@ fn spotify() -> Option<HWND> {
     (!h.0.is_null()).then_some(h)
 }
 
-
 #[derive(Debug, PartialEq)]
 struct Heart {
     index: usize,
@@ -70,9 +69,29 @@ struct Heart {
 // Only the ordered buttons under one contentinfo landmark count, even off screen.
 fn heart(names: &[String]) -> Option<Heart> {
     let mut groups = names.windows(4).enumerate().filter(|(_, row)| {
-        matches!(row[0].as_str(), "셔플" | "shuffle" | "enable shuffle" | "disable shuffle" | "셔플 켜기" | "셔플 끄기" | "셔플 재생" | "셔플 사용" | "셔플 사용 안 함")
-            && matches!(row[1].as_str(), "이전" | "이전 곡" | "previous" | "previous track")
-            && matches!(row[2].as_str(), "일시 정지하기" | "일시정지하기" | "일시정지" | "재생하기" | "일시 정지" | "재생" | "play" | "pause")
+        matches!(
+            row[0].as_str(),
+            "셔플"
+                | "shuffle"
+                | "enable shuffle"
+                | "disable shuffle"
+                | "셔플 켜기"
+                | "셔플 끄기"
+                | "셔플 재생"
+                | "셔플 사용"
+                | "셔플 사용 안 함"
+        ) && matches!(row[1].as_str(), "이전" | "이전 곡" | "previous" | "previous track")
+            && matches!(
+                row[2].as_str(),
+                "일시 정지하기"
+                    | "일시정지하기"
+                    | "일시정지"
+                    | "재생하기"
+                    | "일시 정지"
+                    | "재생"
+                    | "play"
+                    | "pause"
+            )
             && matches!(row[3].as_str(), "다음" | "다음 곡" | "next" | "next track")
     });
     let index = groups.next()?.0.checked_sub(1)?;
@@ -81,7 +100,12 @@ fn heart(names: &[String]) -> Option<Heart> {
     }
     let name = names[index].as_str();
     let state = meaning("", name, None);
-    if state.is_none() && !matches!(name, "플레이리스트에 추가" | "add to playlist" | "add to playlists" | "플레이리스트 편집" | "edit playlists") {
+    if state.is_none()
+        && !matches!(
+            name,
+            "플레이리스트에 추가" | "add to playlist" | "add to playlists" | "플레이리스트 편집" | "edit playlists"
+        )
+    {
         return None;
     }
     Some(Heart { index, liked: state.unwrap_or(true), actionable: state.is_some() })
@@ -94,7 +118,8 @@ fn find(ui: &IUIAutomation, h: HWND, title: &str) -> Option<(IUIAutomationElemen
         let role = |value: &str| ui.CreatePropertyCondition(UIA_AriaRolePropertyId, &VARIANT::from(value));
         let condition = ui.CreateOrCondition(&role("contentinfo").ok()?, &role("footer").ok()?).ok()?;
         let bars = root.FindAll(TreeScope_Descendants, &condition).ok()?;
-        let buttons = ui.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ButtonControlTypeId.0)).ok()?;
+        let buttons =
+            ui.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ButtonControlTypeId.0)).ok()?;
         let song = ui.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(title)).ok()?;
         let mut found = None;
         for i in 0..bars.Length().ok()? {
@@ -105,7 +130,9 @@ fn find(ui: &IUIAutomation, h: HWND, title: &str) -> Option<(IUIAutomationElemen
             let items = bar.FindAll(TreeScope_Descendants, &buttons).ok()?;
             let mut names = Vec::new();
             for j in 0..items.Length().ok()? {
-                names.push(String::from_utf16_lossy(&items.GetElement(j).ok()?.CurrentName().ok()?).trim().to_lowercase());
+                names.push(
+                    String::from_utf16_lossy(&items.GetElement(j).ok()?.CurrentName().ok()?).trim().to_lowercase(),
+                );
             }
             if let Some(hit) = heart(&names) {
                 if found.is_some() {
@@ -133,7 +160,8 @@ fn open_queue() -> Option<Vec<(String, String)>> {
         let named = |value: &str| ui.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(value));
         let queue = ui.CreateOrCondition(&named("재생 대기열").ok()?, &named("Queue").ok()?).ok()?;
         let panels = root.FindAll(TreeScope_Descendants, &queue).ok()?;
-        let link = ui.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_HyperlinkControlTypeId.0)).ok()?;
+        let link =
+            ui.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_HyperlinkControlTypeId.0)).ok()?;
         let heading = ui.CreatePropertyCondition(UIA_AriaRolePropertyId, &VARIANT::from("heading")).ok()?;
         let rows = ui.CreateOrCondition(&link, &heading).ok()?;
         for i in 0..panels.Length().ok()? {
@@ -148,13 +176,23 @@ fn open_queue() -> Option<Vec<(String, String)>> {
                 let node = nodes.GetElement(j).ok()?;
                 let label = String::from_utf16_lossy(&node.CurrentName().ok()?);
                 if node.CurrentControlType().ok()? != UIA_HyperlinkControlTypeId {
-                    if next { break; }
+                    if next {
+                        break;
+                    }
                     next = matches!(label.as_str(), "다음 곡" | "다음 재생 곡" | "Next up" | "Next in queue")
                         || label.starts_with("Next from:");
                 } else if next && !label.is_empty() {
-                    let href = String::from_utf16_lossy(&node.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).ok()?.CurrentValue().ok()?);
+                    let href = String::from_utf16_lossy(
+                        &node
+                            .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                            .ok()?
+                            .CurrentValue()
+                            .ok()?,
+                    );
                     if href.contains("/track/") {
-                        if songs.len() == 2 { break; }
+                        if songs.len() == 2 {
+                            break;
+                        }
                         songs.push((label, String::new()));
                     } else if href.contains("/artist/") {
                         if let Some((_, artist)) = songs.last_mut().filter(|(_, artist)| artist.is_empty()) {
@@ -190,7 +228,10 @@ pub(super) fn button(title: &str, request: Option<bool>, start: std::time::Insta
                 return Some(hit.liked);
             }
             if !invoked {
-                if !hit.actionable || !item.CurrentIsEnabled().ok()?.as_bool() || start.elapsed() >= Duration::from_secs(3) {
+                if !hit.actionable
+                    || !item.CurrentIsEnabled().ok()?.as_bool()
+                    || start.elapsed() >= Duration::from_secs(3)
+                {
                     return None;
                 }
                 let action = item.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).ok()?;
@@ -211,14 +252,21 @@ fn spotify_footer() {
     assert_eq!(parse(""), None);
     assert_eq!(parse("Add to Liked Songs|Previous|Play|Next"), None);
     // Minimized snapshot has no bounds. The panel duplicate precedes the transport.
-    let row = "좋아요 표시한 곡에 추가|지금 재생 중 보기|곡 숨기기|좋아요 표시한 곡에 추가|셔플|이전|일시 정지하기|다음";
+    let row =
+        "좋아요 표시한 곡에 추가|지금 재생 중 보기|곡 숨기기|좋아요 표시한 곡에 추가|셔플|이전|일시 정지하기|다음";
     assert_eq!(parse(&format!("{row}|{row}")), None);
     assert_eq!(parse(row), Some(Heart { index: 3, liked: false, actionable: true }));
-    assert_eq!(parse("플레이리스트에 추가|셔플|이전|재생하기|다음"),
-        Some(Heart { index: 0, liked: true, actionable: false }));
-    assert_eq!(parse("Remove from Liked Songs|Shuffle|Previous|Pause|Next"),
-        Some(Heart { index: 0, liked: true, actionable: true }));
-    assert_eq!(parse("Add to Liked Songs|Shuffle|Previous|Play|Next"),
-        Some(Heart { index: 0, liked: false, actionable: true }));
+    assert_eq!(
+        parse("플레이리스트에 추가|셔플|이전|재생하기|다음"),
+        Some(Heart { index: 0, liked: true, actionable: false })
+    );
+    assert_eq!(
+        parse("Remove from Liked Songs|Shuffle|Previous|Pause|Next"),
+        Some(Heart { index: 0, liked: true, actionable: true })
+    );
+    assert_eq!(
+        parse("Add to Liked Songs|Shuffle|Previous|Play|Next"),
+        Some(Heart { index: 0, liked: false, actionable: true })
+    );
     assert_eq!(parse("곡 숨기기|셔플|이전|재생하기|다음"), None);
 }

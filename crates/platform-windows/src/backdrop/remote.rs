@@ -105,10 +105,19 @@ impl Remote {
         if !std::mem::take(&mut self.changed) {
             return None;
         }
-        Some(self.icons.iter().map(|r| [
-            f64::from(r.left) - origin.x, f64::from(r.top) - origin.y,
-            f64::from(r.right) - origin.x, f64::from(r.bottom) - origin.y,
-        ]).collect())
+        Some(
+            self.icons
+                .iter()
+                .map(|r| {
+                    [
+                        f64::from(r.left) - origin.x,
+                        f64::from(r.top) - origin.y,
+                        f64::from(r.right) - origin.x,
+                        f64::from(r.bottom) - origin.y,
+                    ]
+                })
+                .collect(),
+        )
     }
 
     pub fn poll(&mut self, paper: isize, area: Option<Rect>) -> Option<(&'static str, f64, f64)> {

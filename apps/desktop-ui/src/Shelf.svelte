@@ -346,7 +346,7 @@
       {:else if t === "clock"}
         <button class={["tile", "clock", p?.clock, { lit, rings: alarm?.ringing }]} data-tile={t} type="button" title={clockNote || undefined} aria-expanded={unfolded === t} aria-label={`시계 ${hm(now)}${clockNote ? `, ${clockNote}` : ""}, 타이머와 알람 펼치기`} onclick={(e) => alarm?.ringing ? answer() : unfold(e, t)}><Level {...level} /><span class="face">{#if p?.clock === "led"}<Dots text={hm(now)} size={27} />{:else}<b>{hm(now)}</b>{/if}</span>{#if isSet.length && !alarm?.ringing}<span class={["set", { two: isSet.length > 1 }]}>{#each isSet as x (x.pic)}<span><Pix name={x.pic} size={isSet.length > 1 ? 11 : 14} /><em>{x.text}</em></span>{/each}</span>{/if}{#if alarm?.ringing}<strong>{alarm.ringing.label || "알람"}</strong>{/if}</button>
       {:else if t === "calendar"}
-        <button class="tile calendar" class:narrow={compactCalendar} type="button" data-tile={t} aria-expanded={unfolded === t} aria-label={now.toLocaleDateString("ko-KR", { dateStyle: "full" })} onclick={(e) => unfold(e, t)}>
+        <button class={["tile calendar", { narrow: compactCalendar }]} type="button" data-tile={t} aria-expanded={unfolded === t} aria-label={now.toLocaleDateString("ko-KR", { dateStyle: "full" })} onclick={(e) => unfold(e, t)}>
           {#if compactCalendar}<span class="date"><span>{now.toLocaleDateString("ko-KR", { weekday: "short" })}</span><b>{now.getDate()}</b></span>{:else}
             <span class="days">{#each week as d, n (d.getDate())}<span class={{ today: n === 0 }}><small>{d.toLocaleDateString("ko-KR", { weekday: "narrow" })}</small><b>{d.getDate()}</b></span>{/each}</span>
           {/if}
