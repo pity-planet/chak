@@ -1,11 +1,11 @@
 {
-  "version": "0.6.5",
-  "notes": "옆 기기로 넘어가기(시험 중), 저절로 저장되는 스크린샷, 메모 목록, 뽀모도로, Dock의 달력과 음악 카드를 넣고 여러 문제를 고쳤습니다.",
-  "pub_date": "2026-12-30T21:10:36.2274962Z",
+  "version": "0.6.7",
+  "notes": "Spotify 좋아요와 바탕화면 음악 리모컨(시험 중), 미는 감도를 넣고, 에어드롭 준비, 창 크기, 메모 목록, 음악 배경화면의 문제를 고쳤습니다.",
+  "pub_date": "2026-12-31T04:26:18.3380783Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTQXlDRTFZdlV2MkVtenFZcVprbzJULytvSi9DdGFZK2xFVmJONW52RDJLaCtxbjF2WlhWMFVxenVqT2FRT09xOEdtaFN6ZkpKd0JvMGxYMzhnZXAxSm1rblJkQVM1QkEwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjY1MDM0CWZpbGU6Q2hha18wLjYuNV94NjQtc2V0dXAuZXhlCXZlcnNpb246MC42LjUKMmNOVXQwNHlsYU9nbEgxRlNQM1FuTm0yVDByaDJncDBnTzNLZnQvV0VmVnJlUjJJWlcvdHVoY1RPUXgvR2ZQbGtZRFVpd1hTdUtJYWRyVXRXUEJkRGc9PQo=",
-      "url": "https://github.com/pity-planet/chak/releases/download/v0.6.5-windows.1/Chak-0.6.5-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTQXlDRTFZdlV2MlBrTU1YbXJFQlEzUGcvRTRFRWFHWDY3QW5MZlVLRUpub3dyRjdoQWZKWklFU3dGeDJ2KzJUNVdCRVVzVVNoNDZYUEhlWlgybVc0cVEzQm51dHRTY0E4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjkxMTc2CWZpbGU6Q2hha18wLjYuN194NjQtc2V0dXAuZXhlCXZlcnNpb246MC42LjcKRlk0VlZjRThXbFpZVVVPd2FEQWxab2Z4RnowREZWRldXMXI0NHFnT3JybytEQkJHekJoVEJWZFZ1VUU0eERONGsvTVhXbWNiazRXbDdqUVZLU1FVRHc9PQo=",
+      "url": "https://github.com/pity-planet/chak/releases/download/v0.6.7-windows.1/Chak-0.6.7-setup.exe"
     }
   }
 }
