@@ -15,8 +15,9 @@
   import type { AmbientState, Playlist } from "../lib/api";
   import { look, PLAIN, SIDES, type Look } from "./cover";
   import { NEEDLE } from "./hues";
-  import { background, darkInk, palette } from "./ground";
-  import { css } from "./light";
+  import { background, darkInk } from "./ground";
+  import { Glass, RIBS } from "./glass";
+  import { css, type Name } from "./light";
   import Pix, { type Pic } from "./Pix.svelte";
   import { Pulse, run } from "./pulse";
   import { lit } from "./song";
@@ -38,11 +39,34 @@
     return () => { cancelled = true; };
   });
   const fan = $derived(cardSlots(s.slots?.length ? s.slots :
-    orderedCovers(s.cover, s.covers ?? covers).map((cover, i) => ({ id: -i, place: -i, cover }))));
+    orderedCovers(s.cover, s.covers ?? covers).map((cover, i) => ({ id: -i, place: -i, cover })), s.covers ?? covers));
   let squares = $state<HTMLCanvasElement>();
+  const SEASONS: Record<string, Name> = { spring: "rose", summer: "teal", autumn: "ember", winter: "sky" };
+  const side = $derived(SEASONS[s.tint] ?? null);
+  let glass = $state.raw<Glass | null>(null);
+  let hole = $state("none");
+  let root = $state<HTMLElement>(), pane = $state<HTMLElement>();
+  let size = $state({ w: 0, h: 0 }), box = $state({ w: 0, h: 0 });
+  function lamp(canvas: HTMLCanvasElement) {
+    try { glass = new Glass(canvas); } catch { glass = null; }
+    const lost = (e: Event) => { e.preventDefault(); glass = null; };
+    const back = () => { try { glass = new Glass(canvas); } catch { glass = null; } };
+    canvas.addEventListener("webglcontextlost", lost);
+    canvas.addEventListener("webglcontextrestored", back);
+    return () => {
+      canvas.removeEventListener("webglcontextlost", lost);
+      canvas.removeEventListener("webglcontextrestored", back);
+      glass?.free();
+      glass = null;
+    };
+  }
   const calm = new Pulse();
   function draw() {
     const frame = s.prefs.sound ? pulse : calm;
+    if (scene === "glass") {
+      glass?.draw(frame);
+      return;
+    }
     const pen = squares?.getContext("2d");
     if (!pen) return;
     const n = from.side, image = pen.createImageData(n, n);
@@ -51,7 +75,17 @@
     pen.putImageData(image, 0, 0);
   }
   $effect(() => {
-    if (scene !== "pixels") return;
+    if (scene === "glass") {
+      const g = glass;
+      if (!g || !root || !size.w || !size.h) return;
+      void [box.w, box.h, s.prefs.framing];
+      g.hues(from.hue, side);
+      const r = root.getBoundingClientRect(), b = pane?.getBoundingClientRect(), round = size.h * 0.032;
+      const at = b && b.width ? { x: b.left - r.left, y: b.top - r.top, w: b.width, h: b.height, round } : null;
+      const a = `a${round} ${round} 0 0 1`;
+      hole = at ? `path(evenodd, "M0 0H${size.w}V${size.h}H0ZM${at.x + round} ${at.y}h${at.w - 2 * round}${a} ${round} ${round}v${at.h - 2 * round}${a} ${-round} ${round}h${2 * round - at.w}${a} ${-round} ${-round}v${2 * round - at.h}${a} ${round} ${-round}Z")` : "none";
+      g.shape(size.w, size.h, true, at);
+    } else if (scene !== "pixels") return;
     draw();
     if (!moving || !s.prefs.sound) return;
     return run((seconds) => { pulse.step(seconds); draw(); }, pulse.rate);
@@ -71,15 +105,15 @@
   <span class={["key", id, { on, down: hands?.down === id, over: hands?.over === id }]} data-spot={id}><Pix {name} size={id === "play" ? 17 : 14} /></span>
 {/snippet}
 
-<div class={["tune", scene, s.prefs.framing, `words-${words}`, { black, moving, still, pale, reduced, active, playing: track?.state === "playing" }]}
-  style:--ink={pale ? "#000" : "#fff"} style:background-color={base} style:--base={base} style:--l1={css(from.hue, 0.16)} style:--l2={css(from.hue, 0.3)} style:--l3={css(from.hue, 0.46)} style:--l4={css(from.hue, 0.66)} style:--l5={css(from.hue, 0.93)}  aria-hidden="true">
-  {#if scene === "glass"}<div class="ribs"></div>{/if}
+<div class={["tune", scene, s.prefs.framing, `words-${words}`, { plain: scene === "glass" && !glass, black, moving, still, pale, reduced, active, playing: track?.state === "playing" }]}
+  style:--ink={pale ? "#000" : "#fff"} style:background-color={base} style:--base={base} style:--l1={css(from.hue, 0.16)} style:--l2={css(from.hue, 0.3)} style:--l3={css(from.hue, 0.46)} style:--l4={css(from.hue, 0.66)} style:--l5={css(from.hue, 0.93)}  style:--lamp-opacity={black ? 1 : .72} style:--ribs={RIBS} bind:this={root} bind:clientWidth={size.w} bind:clientHeight={size.h} aria-hidden="true">
+  {#if scene === "glass"}<canvas class="lamp" {@attach lamp}></canvas><div class="ribs" style:clip-path={hole}></div>{/if}
   {#if scene === "cards"}
     <div class="disc"></div>
     <div class={["wheel",{stepped:reduced || !active || still || held}]} data-area data-clock style:--needle={NEEDLE}><svg viewBox="0 0 400 400" style:transform={"rotate(" + angle + "deg)"}>{#each { length: 180 } as _, i (i)}<line x1="200" x2="200" y1="3" y2={i % 5 ? 12 : 18} transform={`rotate(${i * 2} 200 200)`} />{/each}</svg><i></i></div>
     <div class="fan">
       {#each fan as slot (slot.id)}
-        <div class="card" style:--n={slot.place} style:z-index={slot.layer}>
+        <div class="card" data-place={slot.place} style:--n={slot.place} style:--depth={Math.abs(slot.place)} data-fill={slot.fill || undefined} style:z-index={slot.layer}>
           {#if slot.cover}<img src={slot.cover} alt="" />{/if}
         </div>
       {/each}
@@ -91,7 +125,7 @@
   {#if words === "large" && track}
     <div class="names"><b>{track.title}</b><b class="soft">{track.artist}</b>{#if track.album || track.year}<p><b>{track.album}</b>{#if track.year}<b>{track.year}</b>{/if}</p>{/if}</div>
   {/if}
-  {#if words !== "none" && (words === "card" || hands)}<div class="pane" data-area>
+  {#if words !== "none" && (words === "card" || hands)}<div class="pane" data-area bind:this={pane} bind:clientWidth={box.w} bind:clientHeight={box.h}>
     {#if words === "card"}<div class="song">
       {#if scene === "glass" && s.cover}{#key s.cover}<img src={s.cover} alt="" />{/key}{/if}
       <p><b>{track?.title ?? "음악"}</b><small>{track?.artist ?? ""}</small></p>
@@ -111,35 +145,16 @@
   {/if}
   {#if desktop && remoteHands && s.prefs.remote !== false}
     <div class={["remote",{near:!!remoteHands.over}]} style:color={pale ? "#121212" : "#fff"}>
-      {#each ["back","play","next",...(s.spotify ? ["star"] : [])] as id (id)}
-        <span data-spot={id} aria-label={id==="star" ? "좋아요" : id==="back" ? "이전 곡" : id==="next" ? "다음 곡" : "재생 또는 일시 정지"} aria-disabled={id==="star" && s.liked == null}
+      {#each ["back","play","next","star"] as id (id)}
+        <span data-spot={id} aria-label={id==="star" ? "좋아요" : id==="back" ? "이전 곡" : id==="next" ? "다음 곡" : "재생 또는 일시 정지"} title={id==="star" && s.liked == null ? (s.spotify ? "Spotify 재생 줄을 확인할 수 없습니다" : "Spotify에서 사용할 수 있습니다") : undefined} aria-disabled={id==="star" && s.liked == null}
           class={{lit:id==="star" && s.liked===true, tapped:remoteHands.down===id}}>
           <Pix name={id==="star" ? (s.liked ? "loved" : "heart") : id==="back" ? "back" : id==="next" ? "next" : track?.state==="playing" ? "pause" : "play"} size={19}/>
         </span>
       {/each}
+      {#if remoteHands.note || (remoteHands.over === "star" && s.liked == null)}<small>{remoteHands.note || (s.spotify ? "Spotify 재생 줄을 확인할 수 없습니다" : "Spotify에서 사용할 수 있습니다")}</small>{/if}
     </div>
   {/if}
   {#if track?.seconds}<div class="total"><SongClock {track} {exact} {position} {active} {still} {aim} {held} {pale} /></div>{/if}
-  {#if (hands || desktop) && !still}
-    <div class="ground" data-area>
-      {#each [["color","색"], ["glass","글래스"], ["cards","카드"], ["pixels","픽셀"]] as [id, name] (id)}
-        <span class={["kind", { chosen:scene === id }]} data-spot={"scene:" + id}>{name}</span>
-      {/each}
-      <i class="divider"></i>
-      {#each ["dark","light","color"] as id (id)}
-        <span data-spot={"ground:" + id} class={{ dot:true, chosen:s.prefs.ground === id }} style:background={id === "dark" ? "#000" : id === "light" ? "#fff" : background({...s.prefs, ground:"color"}, from.colours[0]!)}></span>
-      {/each}
-      {#if s.prefs.ground === "color"}
-        <div class="shades" data-area>
-          <span class={["kind", { chosen: !s.prefs.swatch }]} data-spot="tone:">앨범에서</span>
-          {#each palette as hex (hex)}
-            <span data-spot={"tone:" + hex} style:background={hex} class={["dot",{chosen:s.prefs.swatch === hex}]}></span>
-          {/each}
-          <span class="kind" data-spot="custom">직접 고르기</span>
-        </div>
-      {/if}
-    </div>
-  {/if}
   {#if !black && s.photo && s.prefs.hasPhoto && !still}<img class="photo" src={s.photo} alt="" />{/if}
 </div>
 
@@ -181,38 +196,27 @@
   line { stroke:var(--ink); stroke-width:1.25; }
   .wheel i { position:absolute; left:50%; top:0; width:.5cqh; height:5cqh; margin-left:-.25cqh; border-radius:1cqh; background:var(--needle); }
   .fan { position:absolute; left:50%; top:calc(36cqh - var(--album) / 2); height:var(--album); width:0; z-index:2; }
-  .cards { --album:min(40cqh, 46cqw); }
-  .wide.cards { --album:min(33cqh, 46cqw); }
-  .close.cards { --album:min(46cqh, 46cqw); }
-  .larger.cards { --album:min(57cqh, 46cqw); }
-  .full.cards { --album:min(70cqh, 46cqw); }
-  .cards .card { aspect-ratio:1; transform:translateX(calc(-50% + var(--n) * 88%)); }
-  @starting-style { .cards .card { transform:translateX(38%); } }
+  .cards { --album:min(40cqh, 43cqw); }
+  .wide.cards { --album:min(33cqh, 43cqw); }
+  .close.cards { --album:min(46cqh, 43cqw); }
+  .larger.cards { --album:min(57cqh, 43cqw); }
+  .full.cards { --album:min(70cqh, 43cqw); }
+  .cards .card {
+    aspect-ratio:.9;
+    transform:translateX(calc(-50% + var(--n) * min(88%, 24cqw - var(--album) * .315))) rotate(calc(var(--n) * 13deg))
+      translateY(calc(var(--depth) * 3cqh));
+  }
   .cards .total { bottom:5cqh; --high:8cqh; pointer-events:auto; }
-  .ground { position:absolute; top:3cqh; right:3cqw; display:flex; align-items:center; gap:10px; padding:10px; border-radius:30px; background:var(--base); box-shadow:inset 0 0 0 1px var(--edge); z-index:15; }
-  .tune .ground { box-sizing:border-box; max-width:94cqw; font-family:var(--ui-font); }
-  .ground [data-spot] { cursor:pointer; }
-  .ground [data-spot]:hover { box-shadow:0 0 0 2px var(--ink); }
-  .tune .shades { width:max-content; max-width:88cqw; flex-wrap:wrap; }
   .cards .fan { pointer-events:none; }
   .tune .song p, .tune .names p { color:var(--ink); opacity:1; }
   .tune .wheel { clip-path:inset(0 0 63%); }
   .tune .wheel svg { display:block; }
-  .shades { position:absolute; right:0; top:calc(100% + 6px); display:flex; align-items:center; gap:10px; padding:10px; border-radius:24px; background:var(--base); box-shadow:inset 0 0 0 1px var(--edge); }
-  .ground .kind { white-space:nowrap; font-size:13px; padding:4px 10px; border-radius:18px; }
-  .ground .kind.chosen { color:var(--base); background:var(--ink); }
-  .ground .divider { width:1px; height:16px; background:var(--edge); }
-  .ground .dot { flex:none; width:24px; height:24px; border-radius:50%; box-shadow:inset 0 0 0 1px #8885; }
-  .ground .dot.chosen { outline:2px solid currentColor; outline-offset:2px; }
-  .ribs { position:absolute; inset:6% 8%; border-radius:5cqh; background:repeating-linear-gradient(90deg, color-mix(in srgb,var(--base),white 18%),color-mix(in srgb,var(--base),black 12%) 2cqh); box-shadow:0 1cqh 4cqh #0002; }
-  .tune .names, .tune .pane, .tune .total { color:var(--ink); background:var(--base); border-radius:3cqh; text-shadow:none; }
-  .tune .names { padding:1.4cqh; box-sizing:border-box; }
-  .tune .ground { color:var(--ink); }
+  .tune .pane, .tune .total { color:var(--ink); background:var(--base); border-radius:3cqh; text-shadow:none; }
   .tune:not(.active) .card img { animation:none; }
-  .tune .names, .tune .pane, .tune .total, .disc, .ground { background-color:var(--base); }
+  .tune .pane, .tune .total, .disc { background-color:var(--base); }
   .tune .names .soft, .tune .song small, .tune .names b { color:inherit; opacity:1; }
-  .tune.cards .pane, .tune.cards .names { left:2cqw; width:calc(46cqw - var(--album) / 2); max-width:38cqh; }
-  .tune.cards .names { bottom:auto; top:14cqh; }
+  .tune.cards .pane { left:2cqw; width:calc(46cqw - var(--album) / 2); max-width:38cqh; }
+
   .tune.cards .pane { bottom:8cqh; }
   .tune.cards .total { width:min(70cqh, 74cqw); left:50%; right:auto; transform:translateX(-50%); display:grid; justify-items:center; }
   .cards .keys { grid-template-columns:repeat(5,minmax(0,1fr)); gap:0; }
@@ -221,7 +225,7 @@
   .tune .keys .key { color:var(--ink); }
   .tune .keys .key.on { color:var(--base); background:var(--ink); }
 
-  .tune .names, .tune .pane, .tune .total, .disc, .ground { transition:background-color 650ms ease; }
+  .tune .pane, .tune .total, .disc { transition:background-color 650ms ease; }
   @media (prefers-reduced-motion: reduce) { .tune, .tune * { transition:none!important; } }
   .card img { animation: appear 320ms ease-out; }
   @media (prefers-reduced-motion: reduce) { .card img { animation: none; } }
@@ -249,4 +253,23 @@
   .pale .ticks i { background: #17191d38; } .pale .ticks .hot { background: #17191d; } .pale .key.play { background: #17191d14; } .pale .key.on { background: #17191d; color: #fff; } .pale .key.over:not(.on) { background: #17191d1a; } .pale .key.down { background: #17191d33; }
   .pale .lists { background: #fffffff2; } .pale .lists .over { background: #17191d14; } .pale .lists .down { background: #17191d2b; } .pale .photo { box-shadow: 0 2cqh 5cqh #0003; }
   @media (prefers-reduced-motion: reduce) { .song img { animation: none; } .card, .key { transition: none; } }
+  .lamp, .ribs { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .ribs { background: repeating-linear-gradient(90deg, #ffffff17 0 1px, #00000040 1px 2px, transparent 2px calc(100% / var(--ribs))); -webkit-mask-image: linear-gradient(#0000, #000 14% 62%, #0000 96%); mask-image: linear-gradient(#0000, #000 14% 62%, #0000 96%); }
+  .plain .ribs { background: repeating-linear-gradient(90deg, #ffffff2e 0, #ffffff08 12%, #00000000 45%, #00000073 calc(100% / var(--ribs))); }
+  .glass .lamp { opacity:var(--lamp-opacity); }
+  .glass .pane { background:color-mix(in srgb,var(--base) 45%,transparent); }
+  .tune { isolation:isolate; }
+  .tune .names, .tune .names p {
+    background:transparent;
+    color:white;
+    text-shadow:none;
+    box-shadow:none;
+  }
+  .tune .names { mix-blend-mode:difference; box-sizing:border-box; }
+  .tune.cards .names b { font-size:clamp(16px, 5cqh, 6cqw); }
+  .tune.cards .names p b { font-size:clamp(12px, 2.7cqh, 4cqw); }
+  .card[data-fill] { pointer-events:none; }
+  .tune.cards .names { top:auto; bottom:24cqh; width:30cqw; max-width:45cqh; }
+  .remote:global(.above) small { top:auto; bottom:100%; }
+  .remote small { position:absolute; top:calc(100% + 2px); white-space:nowrap; inset-inline:0; text-align:center; font-size:11px; }
 </style>

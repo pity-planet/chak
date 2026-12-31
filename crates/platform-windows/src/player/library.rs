@@ -1,6 +1,6 @@
 use windows::core::BOOL;
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, RECT},
+    Foundation::{HWND, LPARAM},
     System::{
         Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
         Variant::VARIANT,
@@ -28,7 +28,9 @@ fn meaning(id: &str, name: &str, toggled: Option<bool>) -> Option<bool> {
         | "add to liked songs"
         | "add to your library"
         | "save to your library"
+        | "좋아요 표시한 곡에 추가하기"
         | "좋아요 표시한 곡에 추가"
+        | "add to your liked songs"
         | "내 라이브러리에 저장"
         | "내 라이브러리에 추가"
         | "좋아요" => Some(false),
@@ -41,7 +43,6 @@ fn spotify() -> Option<HWND> {
         // SAFETY: EnumWindows calls synchronously with the pointer below.
         unsafe {
             if IsWindowVisible(h).as_bool()
-                && !IsIconic(h).as_bool()
                 && crate::windows::program(h).is_some_and(|s| s.eq_ignore_ascii_case("spotify"))
             {
                 *(data.0 as *mut HWND) = h;
@@ -58,90 +59,146 @@ fn spotify() -> Option<HWND> {
     (!h.0.is_null()).then_some(h)
 }
 
-fn footer(r: RECT, frame: RECT) -> bool {
-    let h = frame.bottom - frame.top;
-    let w = frame.right - frame.left;
-    r.left >= frame.left
-        && r.right <= frame.left + w * 2 / 5
-        && r.top >= frame.bottom - (h / 4).min(220)
-        && r.bottom <= frame.bottom
-        && r.right > r.left
-        && r.bottom > r.top
+
+#[derive(Debug, PartialEq)]
+struct Heart {
+    index: usize,
+    liked: bool,
+    actionable: bool,
 }
 
-fn find(ui: &IUIAutomation, h: HWND, title: &str) -> Option<(IUIAutomationElement, bool)> {
-    // SAFETY: COM is initialized by media::run. All interfaces stay on this thread.
+// Only the ordered buttons under one contentinfo landmark count, even off screen.
+fn heart(names: &[String]) -> Option<Heart> {
+    let mut groups = names.windows(4).enumerate().filter(|(_, row)| {
+        matches!(row[0].as_str(), "셔플" | "shuffle" | "enable shuffle" | "disable shuffle" | "셔플 켜기" | "셔플 끄기" | "셔플 재생" | "셔플 사용" | "셔플 사용 안 함")
+            && matches!(row[1].as_str(), "이전" | "이전 곡" | "previous" | "previous track")
+            && matches!(row[2].as_str(), "일시 정지하기" | "일시정지하기" | "일시정지" | "재생하기" | "일시 정지" | "재생" | "play" | "pause")
+            && matches!(row[3].as_str(), "다음" | "다음 곡" | "next" | "next track")
+    });
+    let index = groups.next()?.0.checked_sub(1)?;
+    if groups.next().is_some() {
+        return None;
+    }
+    let name = names[index].as_str();
+    let state = meaning("", name, None);
+    if state.is_none() && !matches!(name, "플레이리스트에 추가" | "add to playlist" | "add to playlists" | "플레이리스트 편집" | "edit playlists") {
+        return None;
+    }
+    Some(Heart { index, liked: state.unwrap_or(true), actionable: state.is_some() })
+}
+
+fn find(ui: &IUIAutomation, h: HWND, title: &str) -> Option<(IUIAutomationElement, Heart)> {
+    // SAFETY: UIA objects stay in the media worker's COM apartment.
     unsafe {
-        if IsIconic(h).as_bool() {
-            return None;
-        }
         let root = ui.ElementFromHandle(h).ok()?;
-        let frame = root.CurrentBoundingRectangle().ok()?;
-        let elements = |kind: UIA_CONTROLTYPE_ID| {
-            let condition = ui.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(kind.0)).ok()?;
-            root.FindAll(TreeScope_Descendants, &condition).ok()
-        };
-        let mut candidate = None;
-        let mut titles = Vec::new();
-        for kind in [UIA_ButtonControlTypeId, UIA_HyperlinkControlTypeId, UIA_TextControlTypeId] {
-            let Some(items) = elements(kind) else { continue };
-            for i in 0..items.Length().ok()? {
-                let Ok(item) = items.GetElement(i) else { continue };
-                let Ok(r) = item.CurrentBoundingRectangle() else { continue };
-                if !footer(r, frame) || item.CurrentIsOffscreen().ok()?.as_bool() {
-                    continue;
-                }
-                let name = String::from_utf16_lossy(&item.CurrentName().ok()?);
-                if name == title {
-                    titles.push(r);
-                    continue;
-                }
-                if kind != UIA_ButtonControlTypeId || !item.CurrentIsEnabled().ok()?.as_bool() {
-                    continue;
-                }
-                let toggle: Option<IUIAutomationTogglePattern> = item.GetCurrentPatternAs(UIA_TogglePatternId).ok();
-                let on = toggle.and_then(|p| match p.CurrentToggleState().ok()? {
-                    v if v == ToggleState_On => Some(true),
-                    v if v == ToggleState_Off => Some(false),
-                    _ => None,
-                });
-                let id = item.CurrentAutomationId().map(|s| String::from_utf16_lossy(&s)).unwrap_or_default();
-                if let Some(state) = meaning(&id, &name, on) {
-                    if candidate.is_some() {
-                        return None;
-                    }
-                    candidate = Some((item, state, r));
-                }
+        let role = |value: &str| ui.CreatePropertyCondition(UIA_AriaRolePropertyId, &VARIANT::from(value));
+        let condition = ui.CreateOrCondition(&role("contentinfo").ok()?, &role("footer").ok()?).ok()?;
+        let bars = root.FindAll(TreeScope_Descendants, &condition).ok()?;
+        let buttons = ui.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ButtonControlTypeId.0)).ok()?;
+        let song = ui.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(title)).ok()?;
+        let mut found = None;
+        for i in 0..bars.Length().ok()? {
+            let bar = bars.GetElement(i).ok()?;
+            if bar.FindFirst(TreeScope_Descendants, &song).is_err() {
+                continue;
             }
-            if let Some((_, _, r)) = &candidate {
-                if titles.iter().any(|t| t.left < r.left && t.bottom >= r.top - (r.bottom - r.top) && t.top <= r.bottom)
-                {
-                    return candidate.map(|(item, state, _)| (item, state));
+            let items = bar.FindAll(TreeScope_Descendants, &buttons).ok()?;
+            let mut names = Vec::new();
+            for j in 0..items.Length().ok()? {
+                names.push(String::from_utf16_lossy(&items.GetElement(j).ok()?.CurrentName().ok()?).trim().to_lowercase());
+            }
+            if let Some(hit) = heart(&names) {
+                if found.is_some() {
+                    return None;
                 }
+                let item = items.GetElement(hit.index as i32).ok()?;
+                found = Some((item, hit));
             }
         }
-        None
+        found
     }
 }
 
-pub(super) fn button(title: &str, request: Option<bool>) -> Option<bool> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = LOCK.lock().ok()?;
+/// Read only the already open queue. A heading for the next source ends the list.
+pub fn spotify_queue() -> Vec<(String, String)> {
+    crate::media::run(|| Ok(open_queue().unwrap_or_default())).unwrap_or_default()
+}
+
+fn open_queue() -> Option<Vec<(String, String)>> {
     let h = spotify()?;
-    // SAFETY: use the provider's own action on the verified button, without activation.
+    // SAFETY: UI Automation is confined to the worker's apartment and reads only Spotify.
     unsafe {
         let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
-        let (item, state) = find(&ui, h, title)?;
-        let Some(want) = request.filter(|v| *v != state) else { return Some(state) };
-        if let Ok(toggle) = item.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
-            toggle.Toggle().ok()?;
-        } else {
-            item.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).ok()?.Invoke().ok()?;
+        let root = ui.ElementFromHandle(h).ok()?;
+        let named = |value: &str| ui.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(value));
+        let queue = ui.CreateOrCondition(&named("재생 대기열").ok()?, &named("Queue").ok()?).ok()?;
+        let panels = root.FindAll(TreeScope_Descendants, &queue).ok()?;
+        let link = ui.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_HyperlinkControlTypeId.0)).ok()?;
+        let heading = ui.CreatePropertyCondition(UIA_AriaRolePropertyId, &VARIANT::from("heading")).ok()?;
+        let rows = ui.CreateOrCondition(&link, &heading).ok()?;
+        for i in 0..panels.Length().ok()? {
+            let pane = panels.GetElement(i).ok()?;
+            if pane.CurrentIsOffscreen().ok()?.as_bool() {
+                continue;
+            }
+            let nodes = pane.FindAll(TreeScope_Descendants, &rows).ok()?;
+            let mut next = false;
+            let mut songs = Vec::new();
+            for j in 0..nodes.Length().ok()?.min(32) {
+                let node = nodes.GetElement(j).ok()?;
+                let label = String::from_utf16_lossy(&node.CurrentName().ok()?);
+                if node.CurrentControlType().ok()? != UIA_HyperlinkControlTypeId {
+                    if next { break; }
+                    next = matches!(label.as_str(), "다음 곡" | "다음 재생 곡" | "Next up" | "Next in queue")
+                        || label.starts_with("Next from:");
+                } else if next && !label.is_empty() {
+                    let href = String::from_utf16_lossy(&node.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).ok()?.CurrentValue().ok()?);
+                    if href.contains("/track/") {
+                        if songs.len() == 2 { break; }
+                        songs.push((label, String::new()));
+                    } else if href.contains("/artist/") {
+                        if let Some((_, artist)) = songs.last_mut().filter(|(_, artist)| artist.is_empty()) {
+                            *artist = label;
+                        }
+                    }
+                }
+            }
+            if next {
+                return Some(songs.into_iter().filter(|(_, a)| !a.is_empty()).collect());
+            }
         }
-        for delay in [80, 160, 280] {
-            std::thread::sleep(std::time::Duration::from_millis(delay));
-            if find(&ui, h, title).is_some_and(|(_, on)| on == want) {
-                return Some(want);
+    }
+    None
+}
+
+pub(super) fn button(title: &str, request: Option<bool>, start: std::time::Instant) -> Option<bool> {
+    use std::time::Duration;
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.try_lock().ok()?;
+    let h = spotify()?;
+    // SAFETY: Invoke does not activate or restore the window.
+    unsafe {
+        let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        let mut invoked = false;
+        for at in [0, 200, 500, 900, 1300, 1750, 2100, 2400, 2700] {
+            std::thread::sleep(Duration::from_millis(at).saturating_sub(start.elapsed()));
+            if start.elapsed() >= Duration::from_secs(3) {
+                break;
+            }
+            let Some((item, hit)) = find(&ui, h, title) else { continue };
+            if request.is_none_or(|want| want == hit.liked) {
+                return Some(hit.liked);
+            }
+            if !invoked {
+                if !hit.actionable || !item.CurrentIsEnabled().ok()?.as_bool() || start.elapsed() >= Duration::from_secs(3) {
+                    return None;
+                }
+                let action = item.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).ok()?;
+                if start.elapsed() >= Duration::from_millis(2700) {
+                    return None;
+                }
+                action.Invoke().ok()?;
+                invoked = true;
             }
         }
     }
@@ -149,12 +206,19 @@ pub(super) fn button(title: &str, request: Option<bool>) -> Option<bool> {
 }
 
 #[test]
-fn spotify_state_requires_a_specific_control() {
-    assert_eq!(meaning("like-button", "", Some(true)), Some(true));
-    assert_eq!(meaning("", "내 라이브러리에 추가", None), Some(false));
-    assert_eq!(meaning("", "Add to playlist", Some(false)), None);
-    assert!(!footer(
-        RECT { left: 20, top: 50, right: 42, bottom: 72 },
-        RECT { left: 0, top: 0, right: 800, bottom: 600 }
-    ));
+fn spotify_footer() {
+    let parse = |row: &str| heart(&row.split('|').map(str::to_lowercase).collect::<Vec<_>>());
+    assert_eq!(parse(""), None);
+    assert_eq!(parse("Add to Liked Songs|Previous|Play|Next"), None);
+    // Minimized snapshot has no bounds. The panel duplicate precedes the transport.
+    let row = "좋아요 표시한 곡에 추가|지금 재생 중 보기|곡 숨기기|좋아요 표시한 곡에 추가|셔플|이전|일시 정지하기|다음";
+    assert_eq!(parse(&format!("{row}|{row}")), None);
+    assert_eq!(parse(row), Some(Heart { index: 3, liked: false, actionable: true }));
+    assert_eq!(parse("플레이리스트에 추가|셔플|이전|재생하기|다음"),
+        Some(Heart { index: 0, liked: true, actionable: false }));
+    assert_eq!(parse("Remove from Liked Songs|Shuffle|Previous|Pause|Next"),
+        Some(Heart { index: 0, liked: true, actionable: true }));
+    assert_eq!(parse("Add to Liked Songs|Shuffle|Previous|Play|Next"),
+        Some(Heart { index: 0, liked: false, actionable: true }));
+    assert_eq!(parse("곡 숨기기|셔플|이전|재생하기|다음"), None);
 }

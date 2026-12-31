@@ -55,4 +55,11 @@
 - 139 Edge 긴 메모 40개·밀기 통과. 실제 저장 메모 확인 대기. today/NoteList.svelte:225
 - 144 기존 배치 통합과 7일·날짜 및 클릭 시험 통과. 실제 달력 펼치기 대기. bar_win.rs:1047, Shelf.svelte:257
 - 137 PE·INF·ID·선택 수정. Claude의 x64 교체 및 설치 확인 대기. scripts/release-win.ps1:19, setup.rs:104, tap.rs:146
-- 138 상세 작업 목록에 없어 미착수. ISSUES.md:204
+
+- 138 UIA 재생 줄·최소화·재조회·읽기 전용 상태, Spotify 시험 2개 통과. 실제 단추와 지연 확인은 crates/platform-windows/src/player/library.rs:71.
+- 140 바탕 선택 막대 제거, 아이콘 좌표와 장면 요소를 피해 배치. 실제 바탕화면은 Ambient.svelte:171, remote.rs:97.
+- 141 기존 Glass와 줄무늬 복원. 실기 재질 비교는 Tune.svelte:44.
+- 142 부채꼴과 세션 앨범 보충, 앞뒤 이동 시험 통과. 실제 대기열 매칭은 ambient_commands.rs:466, library.rs:125.
+- 145 WebView2 선택색 #fff/#111 확인. 다른 테마는 MusicGround.svelte:43.
+- 계절 효과 봄·겨울 WebView2 픽셀 확인. 여름·가을은 Tune.svelte:44.
+- 143 WebView2 검정·흰색·컬러의 바탕과 앨범 위 글자 픽셀 반전 확인. 긴 제목은 Tune.svelte:275.

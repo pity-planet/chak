@@ -203,6 +203,8 @@ struct Now {
     // Reserve places at playback time. Only this session keeps artwork.
     recent: Vec<Played>,
     ahead: Vec<Played>,
+    artwork: Vec<Played>,
+    queue: Vec<(String, String)>,
     play_id: u64,
     next_id: u64,
     liked: Option<bool>,
@@ -422,6 +424,8 @@ impl Ambient {
             n.next_id += 1;
             n.play_id = n.next_id;
             n.ahead.clear();
+            n.artwork.clear();
+            n.queue.clear();
             n.recent = vec![Played { seq: n.play_id, song: n.tracks[&slot(id)].track.clone(), cover: n.cover.clone() }];
             n.liked = Some(true);
         }
@@ -466,10 +470,18 @@ impl Ambient {
             "slots": (prefs.scene == Scene::Cards).then(|| {
                 let past = n.recent.iter().enumerate().map(|(i, p)| (p, -(i as i32)));
                 let future = n.ahead.iter().enumerate().map(|(i, p)| (p, i as i32 + 1));
-                past.chain(future).filter(|(_, place)| place.abs() <= 2)
-                    .map(|(p, place)| json!({"id":p.seq,"place":place,"cover":p.cover})).collect::<Vec<_>>()
+                let mut slots = past.chain(future).filter(|(_, place)| place.abs() <= 2)
+                    .map(|(p, place)| json!({"id":p.seq,"place":place,"cover":p.cover})).collect::<Vec<_>>();
+                for (i, (title, artist)) in n.queue.iter().skip(n.ahead.len()).take(2).enumerate() {
+                    let place = n.ahead.len() + i + 1;
+                    if place > 2 { break; }
+                    if let Some(p) = n.artwork.iter().find(|p| p.song.title == *title && p.song.artist == *artist) {
+                        slots.push(json!({"id":-(place as i32)-10,"place":place,"cover":p.cover}));
+                    }
+                }
+                slots
             }),
-            "covers": (prefs.scene == Scene::Cards).then(|| n.recent.iter().skip(1).map(|p| &p.cover).collect::<Vec<_>>()),
+            "covers": (prefs.scene == Scene::Cards).then(|| n.artwork.iter().map(|p| &p.cover).collect::<Vec<_>>()),
             "today": self.today(),
             "liked": n.liked,
             // Only this player takes a favourite or a song for a playlist from others.
@@ -549,6 +561,7 @@ impl Ambient {
             if other {
                 n.next_id += 1;
                 let play = n.next_id;
+                n.queue.clear();
                 n.step(play, &track);
                 n.play_id = n.recent[0].seq;
                 n.cover = n.recent[0].cover.clone();
@@ -729,6 +742,18 @@ impl Ambient {
             };
             if cfg!(windows) && song.key == "spotify:desktop" && still(&me) {
                 let _ = me.favourite(id, &song, None);
+                #[cfg(windows)]
+                if still(&me) && me.prefs().scene == Scene::Cards {
+                    let queue = ol_platform_windows::spotify_queue();
+                    if !queue.is_empty() && still(&me) {
+                        let mut n = me.now();
+                        if n.play_id == play {
+                            n.queue = queue;
+                            drop(n);
+                            me.announce();
+                        }
+                    }
+                }
             }
             #[cfg(not(windows))]
             let tell = |change: &mut dyn FnMut(&mut Now)| {
@@ -760,6 +785,9 @@ impl Ambient {
                 if let Some(url) = cover {
                     let mut guard = me.now();
                     let n = &mut *guard;
+                    n.artwork.retain(|p| p.cover.as_ref() != Some(&url));
+                    n.artwork.insert(0, Played { seq: play, song: song.clone(), cover: Some(url.clone()) });
+                    n.artwork.truncate(12);
                     if let Some(entry) = n.recent.iter_mut().chain(&mut n.ahead).find(|p| p.seq == play) {
                         entry.cover = Some(url.clone());
                         if n.play_id == play {
@@ -1251,6 +1279,9 @@ mod layer {
                     .map(|a| Rect::new(a.x * k, a.y * k, a.w * k, a.h * k));
                 if let Some((kind, x, y)) = remote.poll(h, buttons) {
                     let _ = app.emit_to(LABEL, "ol:hand", json!({ "kind":kind, "x":x/k, "y":y/k, "by":0 }));
+                }
+                if let Some(icons) = remote.icon_changes(h) {
+                    let _ = app.emit_to(LABEL, "ol:hand", json!({ "kind":"icons", "icons":icons, "scale":k }));
                 }
                 if !awake && !held {
                     continue;

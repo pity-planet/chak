@@ -40,7 +40,7 @@
   .grow { flex:1; }
   .seg { display:flex; gap:2px; border-radius:12px; padding:3px; background:#8882; }
   .seg button { cursor:pointer; border:0; background:transparent; color:inherit; padding:6px 12px; font:inherit; border-radius:9px; }
-  .seg button[aria-checked=true] { background:var(--selected, #8884); box-shadow:0 1px 4px #0002; }
+  .seg button[aria-checked=true] { background:var(--selected, #fff); color:var(--on-selected, #111); box-shadow:0 1px 4px #0002; }
   .samples, button, label { display:flex; align-items:center; gap:6px; }
   .samples { flex-wrap:wrap; padding:8px 0 12px; font-size:12px; }
   .samples button { background:none; color:inherit; border:0; padding:3px; font:inherit; border-radius:20px; }

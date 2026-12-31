@@ -73,7 +73,7 @@ pub use media::film;
 #[cfg(windows)]
 pub use media::WinMedia;
 #[cfg(windows)]
-pub use player::{WinPlayers, BROWSER_MUSIC};
+pub use player::{spotify_queue, WinPlayers, BROWSER_MUSIC};
 #[cfg(windows)]
 pub mod actions;
 #[cfg(windows)]

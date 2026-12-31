@@ -49,6 +49,9 @@ fn icons(list: HWND) -> Option<Vec<RECT>> {
 
 #[derive(Default)]
 pub struct Remote {
+    // Physical screen coordinates, refreshed along with the click-through region.
+    icons: Vec<RECT>,
+    changed: bool,
     hit: Option<Popup>,
     at: Option<Rect>,
     updated: Option<Instant>,
@@ -59,6 +62,10 @@ impl Remote {
     fn place(&mut self, r: Rect) -> Option<()> {
         let (host, list) = desktop()?;
         let holes = icons(list)?;
+        if self.icons != holes || self.at.is_none() {
+            self.icons.clone_from(&holes);
+            self.changed = true;
+        }
         // SAFETY: this window lives only on the listener thread. SetWindowRgn takes ownership on success.
         unsafe {
             if self.hit.is_none() {
@@ -91,6 +98,17 @@ impl Remote {
         }
         self.at = Some(r);
         Some(())
+    }
+
+    pub fn icon_changes(&mut self, paper: isize) -> Option<Vec<[f64; 4]>> {
+        let origin = overlay::place(paper)?;
+        if !std::mem::take(&mut self.changed) {
+            return None;
+        }
+        Some(self.icons.iter().map(|r| [
+            f64::from(r.left) - origin.x, f64::from(r.top) - origin.y,
+            f64::from(r.right) - origin.x, f64::from(r.bottom) - origin.y,
+        ]).collect())
     }
 
     pub fn poll(&mut self, paper: isize, area: Option<Rect>) -> Option<(&'static str, f64, f64)> {

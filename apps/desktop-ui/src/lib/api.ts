@@ -501,7 +501,8 @@ export interface HeardSong { id: number; at: string; player: PlayerId; title: st
 export interface SongArchive { favourites?: HeardSong[]; days: { day: string; heard: number; liked: number }[]; day: string | null; songs: HeardSong[] }
 /** A part of the scene the pointer can touch, and what it does there, in points of the page. */
 export interface Area { x: number; y: number; w: number; h: number }
-export interface Hand { kind: "over" | "down" | "drag" | "up" | "out" | "roll"; x: number; y: number; by: number }
+export type Hand = { kind: "over" | "down" | "drag" | "up" | "out" | "roll"; x: number; y: number; by: number }
+  | { kind: "icons"; icons: [number, number, number, number][]; scale: number };
 export type FileTool = "image" | "compress" | "upscale" | "edit" | "pdf" | "media" | "trim" | "text" | "zip" | "document";
 export interface Cue { start: number; end: number; text: string }
 export interface ImageOptions { background?: [number, number, number] | null; keepProfile?: boolean | null }

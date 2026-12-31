@@ -303,3 +303,11 @@ Windows 전용 설정에 PhoneSetup.svelte와 near.check, near.setup 계약을 �
 - apps/desktop-host/src/bar.rs는 두 Dock 배치 모두 week와 calendar를 먼저 나온 자리에 calendar 하나로 읽습니다. apps/desktop-ui/src/shelf/tiles.ts에서 이번 주 항목을 뺐고 apps/desktop-ui/src/Shelf.svelte는 남는 폭에 따라 7일과 날짜 하나를 전환합니다. 기존 달력 펼치기 명령을 씁니다.
 - apps/desktop-ui/src/today/Cards.svelte는 실제 그리드 너비에 맞춰 열 수를 정합니다. apps/desktop-ui/src/today/NoteList.svelte는 메모 한 줄에 44px 이상을 확보하고 민 거리만큼 삭제 영역을 보여 줍니다.
 - apps/desktop-ui/drawer-edge.mjs는 Windows용 Edge 시험입니다. Mac에서는 저장된 두 배치 전환과 드래그 순서, WebKit에서 zoom과 메모 밀기, 설정 창의 넓은 오늘 화면 확인이 남았습니다.
+
+### 0.6.7 음악 배경 추가분
+
+- apps/desktop-ui/src/look/Tune.svelte, apps/desktop-ui/src/look/covers.test.ts, apps/desktop-ui/src/look/covers.ts — 3fd1a94의 Glass와 계절 색, 크기에 맞춘 다섯 장 부채꼴, 큰 제목의 difference 합성. 설정 막대 제거. 장식 슬롯은 재생 순서에서 제외.
+- apps/desktop-ui/src/Music.svelte, apps/desktop-ui/src/look/MusicGround.svelte — 선택 상태 글자색에 --on-selected 사용. Mac 계절 설정 노출 유지.
+- apps/desktop-ui/src/Ambient.svelte, apps/desktop-ui/src/lib/api.ts — 바탕 선택 입력 제거. Windows 아이콘 영역 이벤트를 받으면 리모컨 위치 재계산.
+- apps/desktop-host/src/ambient_commands.rs — 최근 그림 12개를 메모리에서만 재사용. Windows 전용 큐와 바탕 아이콘 처리에는 cfg(windows) 적용.
+- apps/desktop-ui/ambient-scenes.mjs — 카드 외곽, 겹치는 제목, 재생 순서와 장식 카드 구분 시험. Windows Edge 전용. Mac 실기 미확인.

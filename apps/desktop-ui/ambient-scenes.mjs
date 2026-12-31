@@ -28,7 +28,7 @@ const entry = `
     window.moveToSlot = (now, pending) => {
       old.set({...s,slots:[0,1,2].slice(0, pending ? now+1 : 3).map(id=>({id,place:id-now,cover:null}))});
       flushSync();
-      return [...document.querySelectorAll(".card")].map(c => [Number(c.style.getPropertyValue("--n")),Number(c.style.zIndex)]);
+      return [...document.querySelectorAll(".card:not([data-fill])")].map(c => [Number(c.style.getPropertyValue("--n")),Number(c.style.zIndex)]);
     };
     if(playing) timer=setInterval(()=>store.update(v=>v+1),1000);
     mounted = mount(Tune, {target:document.body, props});
@@ -36,10 +36,15 @@ const entry = `
 
     const box = sel => document.querySelector(sel)?.getBoundingClientRect();
     const root=document.querySelector(".tune"), style=getComputedStyle(root);
-    const names=box(".names"), card=box(".card"), total=box(".total"), wheel=box(".wheel");
+    const card=box('.card[data-place="0"]'), total=box(".total"), wheel=box(".wheel");
     return { color:getComputedStyle(document.querySelector(".names b")).color, bg:style.backgroundColor,
       needle:wheel && getComputedStyle(document.querySelector(".wheel i")).backgroundColor,
-      ok: !card || card.bottom <= wheel.top && names.right <= card.left && total.top >= card.bottom,
+      ok: !card || card.bottom <= wheel.top && total.top >= card.bottom &&
+        [...document.querySelectorAll(".card")].every(c => {
+          const r = c.getBoundingClientRect();
+          return r.left >= 0 && r.right <= innerWidth;
+        }),
+      blend:getComputedStyle(document.querySelector(".names")).mixBlendMode,
       size:card?.height/innerHeight, time:document.querySelector(".clock")?.innerText };
   };
 `;
@@ -108,19 +113,24 @@ try {
     await wait(75);
     const {data}=await send("Page.captureScreenshot",{format:"png",clip:{x:2,y:2,width:1,height:1,scale:1}});
     const got=pixel(data);
-    assert.equal(Buffer.from(got).toString("hex"),hex,scene+" "+ground);
-    const lum=got.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
-    const L=lum[0]*.2126+lum[1]*.7152+lum[2]*.0722;
-    const ratio=out.color==="rgb(0, 0, 0)"?(L+.05)/.05:1.05/(L+.05);
-    assert.ok(ratio>=4.5,scene+" contrast "+ratio);
+    if (scene !== "glass") assert.equal(Buffer.from(got).toString("hex"),hex,scene+" "+ground);
+    assert.equal(out.blend,"difference");
+    if(scene==="cards"){
+      const pixels=await evaluate(`(() => {
+        const head=document.querySelector(".names"), title=head.querySelector("b");
+        const style=getComputedStyle(head);
+        return [getComputedStyle(title).color,style.backgroundColor,style.textShadow,document.querySelectorAll(".card").length];
+      })()`);
+      assert.deepEqual(pixels,["rgb(255, 255, 255)","rgba(0, 0, 0, 0)","none",5]);
+    }
     if(scene==="cards") assert.equal(out.needle,"rgb(255, 106, 0)");
     count++;
   }
-  console.log(count+" corner pixels, contrast >=4.5 and needles passed");
+  console.log(count+" scenes, title blending and needles passed");
   for(const framing of ["wide","medium","close","larger","full"]){
     const out=await evaluate('scene("cards","light",null,"'+framing+'")');
     assert.ok(out.ok,framing+" overlap "+JSON.stringify(out));
-    if(framing==="full")assert.ok(Math.abs(out.size-.70)<.005);
+    if(framing==="full")assert.ok(Math.abs(out.size-Math.min(.70,.43*1440/900))<.005);
   }
   console.log("5 sizes passed");
   await send("Performance.enable");

@@ -71,7 +71,9 @@
     <div class="row"><span class="grow">음악 소리에 맞춰 움직이기<span class="note" id="sound-why">{s.soundMissing ?? (s.prefs.sound && s.soundSilent ? "소리가 전달되지 않습니다. 시스템 설정 > 개인정보 보호 및 보안 > 화면 및 시스템 오디오 녹음에서 허용하세요." : "음악 앱의 소리 크기만 확인합니다. 녹음하거나 저장하지 않습니다.")}</span></span><Switch checked={s.prefs.sound} disabled={!!s.soundMissing} label="음악 소리에 맞춰 움직이기" describedby="sound-why" onchange={(sound) => set({ sound })} /></div>
     {#if s.prefs.scene !== "color"}<div class="row"><span class="grow">앨범 이미지 크기</span><div class="seg" role="radiogroup" aria-label="앨범 이미지 크기">{#each (s.prefs.scene === "cards" ? FRAMES : FRAMES.slice(0, 3)) as [id, name] (id)}<button type="button" role="radio" aria-checked={s.prefs.framing === id} onclick={() => set({ framing: id })}>{name}</button>{/each}</div></div>{/if}
     {#if s.prefs.scene === "pixels"}<div class="row"><span class="grow">앨범 픽셀</span><div class="seg" role="radiogroup" aria-label="앨범 픽셀">{#each DETAILS as [id, name] (id)}<button type="button" role="radio" aria-checked={s.prefs.detail === id} onclick={() => set({ detail: id })}>{name}</button>{/each}</div></div>{/if}
-    <label class="row"><span class="grow">계절 효과</span><select class="btn" value={s.prefs.season} onchange={(e) => set({ season: e.currentTarget.value as AmbientState["prefs"]["season"] })}>{#each SEASONS as [id, name] (id)}<option value={id}>{name}</option>{/each}</select></label>
+    {#if mac || s.prefs.scene === "glass"}
+      <label class="row"><span class="grow">계절 효과</span><select class="btn" value={s.prefs.season} onchange={(e) => set({ season: e.currentTarget.value as AmbientState["prefs"]["season"] })}>{#each SEASONS as [id, name] (id)}<option value={id}>{name}</option>{/each}</select></label>
+    {/if}
     <div class="row"><span class="grow">배경에 넣을 사진</span>
       <button class="btn" type="button" onclick={() => act(() => call("ambient.photo", { remove: false }))}>{s.prefs.hasPhoto ? "변경…" : "선택…"}</button>
       {#if s.prefs.hasPhoto}<button class="btn" type="button" onclick={() => act(() => call("ambient.photo", { remove: true }))}>제거</button>{/if}

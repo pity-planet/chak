@@ -15,13 +15,30 @@ use windows::{
 };
 
 mod library;
-fn favourite(id: PlayerId, request: Option<bool>) -> Result<Option<bool>> {
+pub use library::spotify_queue;
+// UIA can stall inside a provider. Bound the caller as well as the retry schedule.
+fn spotify_state(id: PlayerId, request: Option<bool>) -> AppResult<Option<bool>> {
+    let start = std::time::Instant::now();
+    let (tx, rx) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .spawn(move || {
+            let read = || {
+                let _apartment = Apartment::enter()?;
+                favourite(id, request, start)
+            };
+            let _ = tx.send(read().map_err(|e| e.0));
+        })
+        .map_err(|_| AppError::internal("Spotify 상태를 확인할 수 없습니다."))?;
+    rx.recv_timeout(std::time::Duration::from_secs(3).saturating_sub(start.elapsed())).unwrap_or(Ok(None))
+}
+
+fn favourite(id: PlayerId, request: Option<bool>, start: std::time::Instant) -> Result<Option<bool>> {
     let current = || track(&choose(&manager()?, true).or_else(|_| session(id))?);
     let before = current()?;
     if before.key != "spotify:desktop" || before.title.is_empty() {
         return Ok(None);
     }
-    let result = library::button(&before.title, request);
+    let result = library::button(&before.title, request, start);
     let after = current()?;
     Ok(result.filter(|_| {
         before.key == after.key
@@ -304,10 +321,10 @@ impl Players for WinPlayers {
         run(|| track(&choose(&manager()?, true).or_else(|_| session(id))?))
     }
     fn liked(&self, id: PlayerId) -> AppResult<Option<bool>> {
-        run(|| favourite(id, None))
+        spotify_state(id, None)
     }
     fn like(&self, id: PlayerId, on: bool) -> AppResult<()> {
-        if run(|| favourite(id, Some(on)))? != Some(on) {
+        if spotify_state(id, Some(on))? != Some(on) {
             return Err(AppError::unsupported("Spotify에서 좋아요를 확인할 수 없습니다."));
         }
         Ok(())

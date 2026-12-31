@@ -68,11 +68,20 @@
     if (pulled === to) pulled = null;
   }
   let dragBox: DOMRect | undefined;
+  let icons: DOMRect[] = [];
   function touch(h: Hand) {
+    if (h.kind === "icons") {
+      const k = h.scale;
+      icons = h.icons.map(([x,y,right,bottom]) => new DOMRect(x/k,y/k,(right-x)/k,(bottom-y)/k));
+      tell();
+      return;
+    }
     if (win) {
       if (h.kind === "down" && !document.elementsFromPoint(h.x,h.y).some(e => e.closest(".remote"))) return;
       const hit = document.elementsFromPoint(h.x,h.y).map(e => e.closest<HTMLElement>(".remote [data-spot]")).find(Boolean);
-      if (h.kind === "over" || h.kind === "out") hands.over = h.kind === "over" ? (hit?.dataset["spot"] ?? "") : "";
+      if (h.kind === "over" || h.kind === "out") {
+        hands.over = h.kind === "over" ? (hit?.dataset["spot"] ?? "") : "";
+      }
       if (hit && h.kind === "down" && hit.ariaDisabled !== "true") void press(hit.dataset["spot"]!);
       if (hit || h.kind === "over" || h.kind === "out") return;
     }
@@ -107,17 +116,7 @@
     hands.busy = true;
     hands.note = "";
     try {
-      if (id === "custom") {
-        await call("surface.show", { page:"music" });
-      } else if (id.startsWith("tone:")) {
-        await call("ambient.set", { ground:"color", swatch:id.slice(5) });
-      } else if (id.startsWith("scene:")) {
-        const scene = id.slice(6) as AmbientState["prefs"]["scene"];
-        await call("ambient.set", { scene });
-      } else if (id.startsWith("ground:")) {
-        const ground = id.slice(7) as AmbientState["prefs"]["ground"];
-        await call("ambient.set", { ground });
-      } else if (id === "play") await call("media.control", { action: "play_pause" });
+      if (id === "play") await call("media.control", { action: "play_pause" });
       else if (id === "next") await call("media.control", { action: "next" });
       else if (id === "back") await call("media.control", { action: "previous" });
       else if (id === "star") await call("media.like", { on: s.liked !== true });
@@ -158,7 +157,7 @@
   let requested=false;
   let told = "";
   function tell() {
-    const selector = win ? ".wheel, .ground, .shades, .clock" : "[data-area]";
+    const selector = win ? ".wheel, .clock" : "[data-area]";
     const areas = !visible || (!win && !s?.pressable) ? [] : [...document.querySelectorAll<HTMLElement>(selector)].map(el => {
       const r = el.getBoundingClientRect();
       const pad = el.dataset["clock"] !== undefined ? 0.02 * innerHeight : 0;
@@ -170,17 +169,21 @@
     }).filter(a => a.w > 0 && a.h > 0);
     const dock = win && visible ? document.querySelector<HTMLElement>(".remote") : null;
     if (dock) {
-      const bars = [...document.querySelectorAll<HTMLElement>(".wheel,.disc,.total,.names,.pane,.photo,.fan img,.ground,.shades")];
-      const obstacles = bars.map(el => el.getBoundingClientRect()).filter(r => r.width && r.height);
+      const bars = [...document.querySelectorAll<HTMLElement>(".wheel,.disc,.total,.names,.pane,.photo,.card")];
+      const obstacles = bars.map(el => el.getBoundingClientRect()).filter(r => r.width && r.height).concat(icons);
       const w = dock.offsetWidth, h = dock.offsetHeight;
       const x = Math.max(0, Math.min(innerWidth * .03, innerWidth - w));
       const y = Math.max(0, innerHeight - h - innerHeight * .02);
       const slots = [[x, y], [x, innerHeight * .58], [innerWidth-w-x, y], [x, 0], [innerWidth/2-w/2, 0]];
+      for (let b = y; b >= 0; b -= h + 8) {
+        for (let a = x; a + w <= innerWidth; a += 24) slots.push([a,b]);
+      }
       const free = slots.find(([a = 0,b = 0]) => a >= 0 && a + w <= innerWidth && b + h <= innerHeight &&
         obstacles.every(r => a + w <= r.left || a >= r.right || b + h <= r.top || b >= r.bottom));
       dock.style.visibility = free ? "visible" : "hidden";
       dock.style.left = (free?.[0] ?? x) + "px";
       dock.style.top = (free?.[1] ?? y) + "px";
+      dock.classList.toggle("above", (free?.[1] ?? y) + h + 24 > innerHeight);
     }
     const box = dock?.style.visibility === "visible" ? dock.getBoundingClientRect() : null;
     const remote = box ? { x:box.x, y:box.y, w:box.width, h:box.height } : undefined;
