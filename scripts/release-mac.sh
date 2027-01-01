@@ -9,7 +9,7 @@ v="$(python3 -I -c 'import json;print(json.load(open("apps/desktop-host/tauri.co
 (cd apps/desktop-host && ../desktop-ui/node_modules/.bin/tauri build --bundles app)
 app="target/release/bundle/macos/Operating Layer.app"
 mkdir -p release
-python3 -I scripts/licenses.py release/THIRD_PARTY_LICENSES.txt
+python3 -I scripts/licenses.py release/THIRD_PARTY_LICENSES.txt aarch64-apple-darwin
 cp release/THIRD_PARTY_LICENSES.txt LICENSE "$app/Contents/Resources/"
 # 시험용 코드가 섞여 나가지 않았는지 본다.
 if strings -a "$app/Contents/MacOS/operating-layer" | grep -q -e '--operator-test' -e '--over-test'; then echo "시험 코드가 들어 있습니다."; exit 1; fi

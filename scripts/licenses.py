@@ -4,7 +4,8 @@ import json, pathlib, re, subprocess, sys
 OK = {"MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "0BSD", "Unlicense", "CC0-1.0",
       "Unicode-3.0", "BSL-1.0", "MIT-0", "MPL-2.0", "NCSA", "bzip2-1.0.6"}
 found = {}
-for target in ("aarch64-apple-darwin", "x86_64-pc-windows-msvc"):
+# 둘째 인자로 한쪽 시스템만 고를 수 있다.
+for target in sys.argv[2:] or ("aarch64-apple-darwin", "x86_64-pc-windows-msvc"):
     meta = json.loads(subprocess.check_output(["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target]))
     packages, nodes = {p["id"]: p for p in meta["packages"]}, {n["id"]: n for n in meta["resolve"]["nodes"]}
     todo = [p["id"] for p in meta["packages"] if p["name"] == "operating-layer"]
