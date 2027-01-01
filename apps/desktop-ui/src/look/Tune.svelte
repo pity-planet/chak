@@ -28,6 +28,7 @@
   const black = $derived(s.prefs.ground === "dark");
   const base = $derived(background(s.prefs, from.colours[0] ?? [0, 0, 0]));
   const pale = $derived(darkInk(base));
+  const mac = navigator.userAgent.includes("Mac");
   const words = $derived(s.prefs.words);
   const track = $derived(s.track && s.track.state !== "stopped" && s.track.title ? s.track : null);
   const share = $derived(track?.seconds && position !== null ? Math.min(1, position / track.seconds) : 0);
@@ -105,7 +106,7 @@
   <span class={["key", id, { on, down: hands?.down === id, over: hands?.over === id }]} data-spot={id} aria-disabled={id === "star" && s.liked == null}><Pix {name} size={id === "play" ? 17 : 14} /></span>
 {/snippet}
 
-<div class={["tune", scene, s.prefs.framing, `words-${words}`, { plain: scene === "glass" && !glass, black, moving, still, pale, reduced, active, playing: track?.state === "playing" }]}
+<div class={["tune", scene, s.prefs.framing, `words-${words}`, { mac, plain: scene === "glass" && !glass, black, moving, still, pale, reduced, active, playing: track?.state === "playing" }]}
   style:--ink={pale ? "#000" : "#fff"} style:background-color={base} style:--base={base} style:--l1={css(from.hue, 0.16)} style:--l2={css(from.hue, 0.3)} style:--l3={css(from.hue, 0.46)} style:--l4={css(from.hue, 0.66)} style:--l5={css(from.hue, 0.93)}  style:--lamp-opacity={black ? 1 : .72} style:--ribs={RIBS} bind:this={root} bind:clientWidth={size.w} bind:clientHeight={size.h} aria-hidden="true">
   {#if scene === "glass"}<canvas class="lamp" {@attach lamp}></canvas><div class="ribs" style:clip-path={hole}></div>{/if}
   {#if scene === "cards"}
@@ -143,7 +144,8 @@
     {/if}
   </div>
   {/if}
-  {#if desktop && remoteHands && s.prefs.remote !== false}
+  <!-- The Mac has keys beside the name already: a second set only where there is no name. -->
+  {#if desktop && remoteHands && s.prefs.remote !== false && (!mac || words === "none")}
     <div class={["remote",{near:!!remoteHands.over}]} style:color={pale ? "#121212" : "#fff"}>
       {#each ["back","play","next","star"] as id (id)}
         <span data-spot={id} aria-label={id==="star" ? "좋아요" : id==="back" ? "이전 곡" : id==="next" ? "다음 곡" : "재생 또는 일시 정지"} title={id==="star" && s.liked == null ? (s.pressable ? "음악 앱의 즐겨찾기를 확인할 수 없습니다" : s.spotify ? "Spotify 재생 줄을 확인할 수 없습니다" : "Spotify에서 사용할 수 있습니다") : undefined} aria-disabled={id==="star" && s.liked == null}
@@ -266,6 +268,10 @@
     box-shadow:none;
   }
   .tune .names { mix-blend-mode:difference; box-sizing:border-box; }
+  /* The opposite of a grey is the same grey: over the glass the words keep one ink. */
+  .tune.mac.glass .names { mix-blend-mode:normal; }
+  .tune.mac.glass .names, .tune.mac.glass .names p { color:#fff; }
+  .tune.mac.glass.pale .names, .tune.mac.glass.pale .names p { color:#121212; }
   .tune.cards .names b { font-size:clamp(16px, 5cqh, 6cqw); }
   .tune.cards .names p b { font-size:clamp(12px, 2.7cqh, 4cqw); }
   .card[data-fill] { pointer-events:none; }

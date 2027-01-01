@@ -3544,7 +3544,6 @@ fn flow_test(app: &tauri::AppHandle) -> bool {
             // Once at full speed, so that the page is there.
             run(open.0, open.1.clone());
             pause(2200);
-            if *name == "shelf" {}
             run(close.0, close.1.clone());
             pause(1100);
             slow(speed);
@@ -5507,6 +5506,8 @@ const HANDS: &str = r"(() => {
     there: (text, sel) => !!pick(text, sel),
     text: (sel) => { const e = all(sel)[0]; return e ? (e.value ?? e.innerText).replace(/\s+/g, ' ').trim() : null; },
     count: (sel) => all(sel).length,
+    cards: () => all('[id^=w-]').map(b => b.id.slice(2)).sort(),
+    value: (sel) => all(sel)[0]?.value ?? null,
     /** Lets this page believe in another time. */
     clock: (ms) => { window.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(RealDate.now() + ms); } static now() { return RealDate.now() + ms; } }; window.dispatchEvent(new Event('ol:day')); },
   };
@@ -6221,8 +6222,9 @@ impl Today {
         self.timed("첫 화면에서 끝내기", |v| v["phase"] == "idle");
         self.see("다음 일정이 보임", "회의");
         // Those with something to show are cards, the others signs below them.
-        let all = self.until(|t| t.js("T.count('[id^=\"w-\"]')") == 13);
-        self.check("카드와 도구가 모두 있음", all, Value::Null);
+        let ids = "T.cards()";
+        let all = self.until(|t| t.js(ids) == json!(Self::CARDS));
+        self.check("카드와 도구가 모두 있음", all, self.js(ids));
         self.at("#w-calc");
         let open = self.until(|t| t.js("T.count('.open')") == 1);
         self.check("누르면 열림", open, Value::Null);
@@ -6683,14 +6685,30 @@ impl Today {
         self.check("연결 해제", off, Value::Null);
     }
 
+    // Cards and signs share the same IDs. Keep the inventory sorted for DOM comparisons.
+    const CARDS: &[&str] = &[
+        "alarm", "battery", "calc", "checks", "clock", "days", "habits", "notes", "pager", "pomodoro", "schedule",
+        "timer", "usage", "weather",
+    ];
+
+    fn layout_matches(view: &Value, pair: [&str; 2], notes_last: bool) -> bool {
+        let Some(layout) = view["layout"].as_array() else { return false };
+        let mut ids: Vec<_> = layout.iter().map(|card| card["id"].as_str().unwrap_or_default()).collect();
+        if !ids.windows(2).any(|w| w == pair) || (notes_last && ids.last() != Some(&"notes")) {
+            return false;
+        }
+        ids.sort_unstable();
+        ids.into_iter().eq(Self::CARDS.iter().copied().filter(|id| notes_last || *id != "notes"))
+    }
+
     fn layout(&mut self) {
         self.settings("카드");
         self.click("메모 숨기기");
-        self.viewed("숨기기", |v| v["layout"].as_array().is_some_and(|l| l.len() == 12));
+        self.viewed("숨기기", |v| Self::layout_matches(v, ["habits", "days"], false));
         self.click("습관 뒤로");
-        self.viewed("순서 바꾸기", |v| v["layout"][3]["id"] == "days" && v["layout"][4]["id"] == "habits");
+        self.viewed("순서 바꾸기", |v| Self::layout_matches(v, ["days", "habits"], false));
         self.click("+ 메모");
-        self.viewed("다시 보이기", |v| v["layout"].as_array().is_some_and(|l| l.len() == 13));
+        self.viewed("다시 보이기", |v| Self::layout_matches(v, ["days", "habits"], true));
         self.first_screen();
         let first = self.until(|t| t.js("[...document.querySelectorAll('.head')].at(-1)?.id") == "w-notes");
         self.check("첫 화면에도 바로", first, Value::Null);
@@ -6764,9 +6782,10 @@ impl Today {
         self.stored("이어 쓰면 같은 메모", "note", |l| {
             l.len() == count && l.iter().any(|n| n["text"] == "Dock에서 고친 메모")
         });
-        self.click("다음 메모");
-        let other = self.until(|t| t.js("T.text('.tile textarea')").as_str().is_some_and(|s| !s.contains("Dock")));
-        self.check("다음 메모로", other, Value::Null);
+        self.click("메모 목록");
+        self.act("T.click('장보기', '.tile .entry')", "목록에서 장보기 선택");
+        let other = self.until(|t| t.js("T.value('.tile textarea')") == "장보기\n두부와 파와 달걀");
+        self.check("선택한 메모의 본문", other, Value::Null);
         self.run("modules.set", json!({ "id": "focus", "enabled": false }));
         self.see("꺼져 있으면 그 자리에 스위치", "켜기");
         self.click("켜기");
@@ -6863,7 +6882,7 @@ impl Today {
         self.stored("메모", "note", |l| l.len() >= 4);
         self.stored("D-day", "day", |l| l.len() == 2);
         self.stored("습관과 오늘 한 것", "habit", |l| l.len() == 2 && l.iter().any(|h| h["doneToday"] == true));
-        self.viewed("카드 순서", |v| v["layout"][3]["id"] == "days" && v["layout"][12]["id"] == "notes");
+        self.viewed("카드 순서", |v| Self::layout_matches(v, ["days", "habits"], true));
         let place = self.value("weather.get", json!({}))["weather"]["place"].clone();
         self.check("날씨의 도시", place == "서울", place);
         self.card("clock", "앱을 다시 켠 뒤");

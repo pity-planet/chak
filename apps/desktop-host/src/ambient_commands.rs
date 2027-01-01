@@ -414,7 +414,8 @@ impl Ambient {
             seconds: Some(if again { 725.0 } else { 214.0 }),
             position: Some(if again { 2.0 } else { 83.0 }),
             key: String::new(),
-            ..Track::default()
+            #[cfg(windows)]
+            excluded_from_music: false,
         };
         {
             let mut n = self.now();
