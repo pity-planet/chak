@@ -314,6 +314,8 @@ Windows 전용 설정에 PhoneSetup.svelte와 near.check, near.setup 계약을 �
 
 ## 0.6.8 · 아이폰 화면과 에어드롭
 
+- 공통 파일 `apps/desktop-ui/src/settings/index.ts`도 바뀌었다(설정 검색의 낱말). 맥의 설정 검색에서 나오는 항목을 본다.
+
 - 공통 버전 파일은 Cargo.toml, Cargo.lock, apps/desktop-host/tauri.conf.json입니다. 워크스페이스와 앱 버전을 0.6.8로 올렸습니다.
 - apps/desktop-ui/src/settings/Iphone.svelte에서 화면 열기와 선택한 기기 조작을 나눴습니다. Windows의 iphone.drive 명령과 PC 복귀 단축키가 들어 있어 맥에서 병합할 때 플랫폼 분기를 확인하세요. 같은 파일의 에어드롭 재시도는 airdrop.air를 호출합니다.
 - apps/desktop-ui/src/lib/api.ts의 AirDrop에 선택 필드 reason을 추가했습니다. Windows 도우미가 보내는 한국어 안내입니다. 맥에서는 이 필드를 생략할 수 있습니다.
