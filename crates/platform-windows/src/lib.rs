@@ -21,6 +21,7 @@ mod windows;
 pub use adapter::WinAdapter;
 #[cfg(windows)]
 pub use vault::CredentialVault;
+#[cfg(windows)]
 pub use windows::raise as raise_window;
 #[cfg(windows)]
 pub mod air;
@@ -143,6 +144,7 @@ pub mod shade;
 mod share;
 #[cfg(windows)]
 pub mod shot;
+#[cfg(windows)]
 pub mod snap;
 #[cfg(windows)]
 pub mod swipe;
@@ -171,7 +173,9 @@ pub fn on_main<R>(f: impl FnOnce(Main) -> R) -> ol_core::AppResult<R> {
     Ok(f(Main))
 }
 
+#[cfg(windows)]
 pub(crate) const BACKGROUND: &str = "Windows에서는 사용할 수 없습니다.";
+#[cfg(windows)]
 pub(crate) const PATH: &str = "실행 파일은 여기서 바로 열지 않습니다. 파일 탐색기에서 여세요.";
 /// Why this command does nothing here.
 pub fn unavailable(command: &str) -> Option<&'static str> {

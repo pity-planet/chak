@@ -986,6 +986,14 @@ mod tests {
         s.add_song(&favourite).unwrap();
         assert!(s.favourites().unwrap().is_empty());
         assert!(s.songs_of("x' OR 1", 540).unwrap().is_empty());
+        for (day, event, liked) in [("01", "liked", true), ("02", "heard", true), ("03", "unliked", false)] {
+            s.conn.execute(
+                "INSERT INTO songs(at,player,title,artist,album,key,what) VALUES(?1,'apple_music','곡','','','',?2)",
+                [format!("2026-12-{day}T00:00:00Z"), event.into()],
+            ).unwrap();
+            assert_eq!(s.last_favourite("apple_music", "곡", "", "").unwrap(), Some(liked));
+            assert_eq!(s.favourites().unwrap().len(), usize::from(liked));
+        }
     }
 
     #[cfg(unix)]

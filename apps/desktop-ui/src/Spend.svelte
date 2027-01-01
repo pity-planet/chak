@@ -43,7 +43,7 @@
   const money = (v: number | null) => (v === null ? "알 수 없음" : v >= 100 ? `$${Math.round(v).toLocaleString("en-US")}` : `$${v.toFixed(2)}`);
   const sum = $derived({ tokens: s?.lines.reduce((a, l) => a + l.tokens, 0) ?? 0, cost: s?.lines.reduce((a, l) => a + (l.cost ?? 0), 0) ?? 0 });
   const budget = $derived(String(s?.budgets.filter((b) => b <= (s?.prefs.budget ?? 0)).pop() ?? 0));
-  type Plan = Spend["plans"][number] & { agy_tokens?: number | null; tokens?: number | null; action?: "install" | "retry" | "login" | "geminiinstall" | "claudeinstall" | "refresh" };
+  type Plan = Spend["plans"][number] & { agy_tokens?: number | null; tokens?: number | null; action?: "install" | "retry" | "login" | "geminiinstall" | "claudeinstall" | "refresh" | "unavailable" };
   let hidden = $state<string[]>(["codex", "claude", "gemini"].filter(id => localStorage.getItem("spend.hide." + id)));
   let pendingLogin = false;
   function hide(id: string, yes: boolean) {
@@ -75,7 +75,7 @@
 
 {#if s && !s.prefs.on}
   <section class="card" aria-label="AI 사용량" {@attach light("violet")}>
-    <b>AI 사용량</b><p>{win ? "기록에서 한도와 토큰 수를 읽고, 기록이 없거나 오래되면 Codex에 한도를 묻습니다." : "이 컴퓨터의 기록에서 한도와 토큰 수만 읽습니다"}</p>
+    <b>AI 사용량</b><p>{win ? "기록에서 한도와 토큰 수를 읽고, 기록이 없거나 오래되면 Codex에 한도를 묻습니다." : "이 컴퓨터의 기록을 읽습니다. Gemini 한도는 직접 확인할 때만 조회합니다."}</p>
     <button class="btn strong" type="button" aria-label="AI 사용량 보기" onclick={() => set({ on: true })}>보기</button>
   </section>
 {:else if s && (full || plans.some(p => !hidden.includes(p.id)))}
@@ -83,18 +83,18 @@
     {#each plans.filter(p => !hidden.includes(p.id)) as p (p.id)}
       <div class="card" role="group" aria-label={p.name} {@attach light(() => glow(p))}>
         <div class="line"><b class="grow">{p.id === "codex" ? "GPT (Codex)" : p.name}</b>{#if win && full}<button class="btn" type="button" onclick={() => hide(p.id,true)}>숨기기</button>{/if}{#if p.age}<small>{p.age}</small>{/if}</div>
-        {#each usageRows(win && p.id === "claude", p.windows) as row (row.name)}
+        {#each usageRows(!win || p.id === "claude", p.windows) as row (row.name)}
           {const w = $derived(row.value)}
           {#if w}
             <div class="window"><span>{w.name} <strong>{Math.round(w.used)}%</strong></span><small>{w.reset}</small>
               <i role="meter" aria-label={`${p.name} ${w.name} 사용량`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(w.used)} aria-valuetext={`${Math.round(w.used)}% ${w.reset}`}><b style:width={`${w.used}%`}></b></i></div>
           {:else}
             <div class="window"><span>{row.name}</span><small>아직 받지 못했습니다</small>
-              <button class="btn" onclick={() => usage("claude")}>사용량 보기</button>
+              {#if win}<button class="btn" onclick={() => usage("claude")}>사용량 보기</button>{/if}
             </div>
           {/if}
         {/each}
-        {#if win}
+        {#if win || p.id === "gemini"}
           {#if p.agy_tokens != null}<strong>{p.agy_tokens.toLocaleString("ko-KR")} 토큰 <small>Antigravity CLI</small></strong>{/if}
           {#if p.tokens != null}<strong>{p.tokens.toLocaleString("ko-KR")} 토큰{#if p.id === "gemini"} <small>Gemini CLI</small>{/if}</strong>{/if}
           {#if p.action === "claudeinstall" || p.action === "geminiinstall" || p.action === "install"}
@@ -102,7 +102,7 @@
             <button class="btn strong" onclick={() => codexProbe(p.action as "install" | "geminiinstall" | "claudeinstall")}>설치 안내</button>
           {:else if p.id === "gemini"}
             <small>{p.hint}</small>
-            <button class="btn strong" onclick={() => act(async () => { geminiFeedback = "확인 중…"; geminiFeedback = await call("spend.probe", { codex: "geminirefresh" }); await load(); })}>한도 확인</button>
+            <button class="btn strong" disabled={!win && p.action !== "refresh"} onclick={() => act(async () => { geminiFeedback = "확인 중…"; geminiFeedback = await call("spend.probe", { codex: "geminirefresh" }); await load(); })}>한도 확인</button>
             {#if geminiFeedback}<small role="status">{geminiFeedback}</small>{/if}
           {:else if p.id === "codex"}
             {#if p.hint}<p role="status">{p.hint}</p>{/if}
@@ -120,9 +120,12 @@
           {:else}
             <p>{p.id === "codex" ? "이 PC의 Codex 기록과 CLI가 알려 준 한도입니다." : "이 PC의 Claude Code 상태 표시줄에서 받습니다."}</p>
           {/if}
-          {#if (p.id !== "claude" || p.windows.every(Boolean)) && (p.windows.some(Boolean) || p.tokens != null || p.agy_tokens != null)}
+          {#if win && (p.id !== "claude" || p.windows.every(Boolean)) && (p.windows.some(Boolean) || p.tokens != null || p.agy_tokens != null)}
             <button class="btn" onclick={() => usage(p.id)}>{p.id === "gemini" ? "한도 안내" : "공식 사용량"}</button>
           {/if}
+        {:else if p.id === "codex"}
+          <small>이 컴퓨터의 Codex 기록에서 한도를 읽습니다.</small>
+          <button class="btn" onclick={load}>기록 새로 고침</button>
         {:else if words(p)}<p role="status">{words(p)}</p>{/if}
         {#if !win}
         {#if p.state === "connect"}<button class="btn strong" type="button" aria-label="Claude 연결" onclick={connect}>연결</button>{/if}
@@ -150,8 +153,8 @@
 {/if}
 {#if s?.prefs.on && full}
   <div class="group">
-    {#if win}<Toggle name="사용량 초기화 알림" checked={s.prefs.alerts} onchange={(alerts) => set({ alerts })} />{/if}
-    <Toggle name="사용량 보기" note={win ? "기록이 없거나 10분이 지나면 Codex에 한도를 묻습니다." : "기록에서 한도와 토큰 수만 읽습니다"} checked onchange={(on) => set({ on })} />
+    <Toggle name="사용량 초기화 알림" checked={s.prefs.alerts} onchange={(alerts) => set({ alerts })} />
+    <Toggle name="사용량 보기" note={win ? "기록이 없거나 10분이 지나면 Codex에 한도를 묻습니다." : "Claude와 Codex는 기록을 읽고, Gemini 한도는 버튼을 누르면 확인합니다."} checked onchange={(on) => set({ on })} />
     <div class="row"><span class="grow">화면에 표시할 위치</span><div class="seg" role="radiogroup" aria-label="화면에 표시할 위치">{#each [["left", "왼쪽"], ["right", "오른쪽"]] as const as [edge, text] (edge)}<button type="button" role="radio" aria-checked={s.prefs.edge === edge} onclick={() => set({ edge })}>{text}</button>{/each}</div></div>
     <div class="row"><span class="grow">높이<span class="why">화면에서 끌어 옮길 수도 있습니다.</span></span><div class="seg" role="radiogroup" aria-label="높이">{#each HEIGHTS as [height, text] (height)}<button type="button" role="radio" aria-checked={Math.abs(s.prefs.height - height) < 0.05} onclick={() => set({ height })}>{text}</button>{/each}</div></div>
     <label class="row"><span class="grow">하루 예산</span><select class="btn" value={budget} onchange={(e) => set({ budget: Number(e.currentTarget.value) })}>{#each s.budgets as b (b)}<option value={String(b)}>{b ? `$${b}` : "없음"}</option>{/each}</select></label>

@@ -54,6 +54,8 @@ pub enum CardEvent {
     Lifted,
     /// Let go near its place again.
     Settled,
+    /// A drag on the live window ended. Its size may have changed.
+    Released,
     /// The window behind the picture is gone.
     Ended,
     /// Another app's window came before the real one.
@@ -932,7 +934,20 @@ fn watch_clicks(m: MainThreadMarker) {
     };
     // SAFETY: valid for the call.
     let is_down = |e: std::ptr::NonNull<NSEvent>| unsafe { e.as_ref() }.r#type() == NSEventType::LeftMouseDown;
-    let block = RcBlock::new(move |e| pressed(is_down(e)));
+    let start = Cell::new(None::<NSPoint>);
+    let block = RcBlock::new(move |e| {
+        let down = is_down(e);
+        let p = NSEvent::mouseLocation();
+        if down {
+            start.set(STRIP.get().then_some(p));
+        } else if start.take().is_some_and(|s| (s.x - p.x).hypot(s.y - p.y) >= 2.)
+            && STRIP.get()
+            && RIMMED.with_borrow(|r| r.as_ref().is_some_and(|r| r.look(m) == Seen::Gone))
+        {
+            tell(CardEvent::Released);
+        }
+        pressed(down);
+    });
     // The windows of this program are ordinary ones as well, and presses on them are only told in another way.
     let ours = RcBlock::new(move |e: std::ptr::NonNull<NSEvent>| {
         pressed(is_down(e));
@@ -1033,12 +1048,12 @@ fn rim(m: MainThreadMarker) {
                     now
                 })
             });
-            gone.set(if now == Some(Seen::Gone) { gone.get() + 1 } else { 0 });
+            let held = NSEvent::pressedMouseButtons() != 0;
+            gone.set(if now == Some(Seen::Gone) && !held { gone.get() + 1 } else { 0 });
             // Closed, hidden or put into the Dock: the system does not always say so.
             if gone.get() == 4 {
                 tell(CardEvent::Ended);
             }
-            let held = NSEvent::pressedMouseButtons() != 0;
             below.set(if now == Some(Seen::Below) && !held { below.get() + 1 } else { 0 });
             if below.get() == 1 {
                 stand_in(m);

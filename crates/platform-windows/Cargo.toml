@@ -13,9 +13,9 @@ probe = []
 [dependencies]
 serde.workspace = true
 ol-core.workspace = true
-ol-near.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+ol-near.workspace = true
 # Already here through others: a socket that several programs may listen at.
 sha2 = "0.11"
 socket2 = "0.6"

@@ -46,12 +46,10 @@ impl Prefs {
 
 #[derive(Default)]
 pub struct Spend {
-    #[cfg(windows)]
     history: Mutex<[Option<Limits>; 2]>,
     book: Mutex<Book>,
     #[cfg(windows)]
     codex: Mutex<Codex>,
-    #[cfg(windows)]
     gemini: Mutex<Option<(i64, [Option<f64>; 2])>>,
     #[cfg(windows)]
     watching: std::sync::atomic::AtomicBool,
@@ -133,10 +131,8 @@ struct Window {
 /// How far the plan of one assistant is used.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 struct Plan {
-    #[cfg(windows)]
     #[serde(skip_serializing_if = "Option::is_none")]
     tokens: Option<u64>,
-    #[cfg(windows)]
     #[serde(skip_serializing_if = "Option::is_none")]
     agy_tokens: Option<u64>,
     id: &'static str,
@@ -150,7 +146,6 @@ struct Plan {
     /// The same for the page, which has a button for it. A connection that is missing is told even while there still
     /// are figures of before: there will be no new ones.
     state: Option<&'static str>,
-    #[cfg(windows)]
     #[serde(skip_serializing_if = "Option::is_none")]
     action: Option<&'static str>,
 }
@@ -178,16 +173,13 @@ fn plan(id: &'static str, s: [Option<Standing>; 2], need: Need, now: i64, offset
     let windows = [window(0), window(1)];
     let none = windows.iter().all(Option::is_none);
     Plan {
-        #[cfg(windows)]
         tokens: None,
-        #[cfg(windows)]
         agy_tokens: None,
         id,
         name: if id == "claude" { "Claude" } else { "Codex" },
         age: s.iter().flatten().filter_map(|s| s.age).max().map(since),
         hint: none.then_some(need.hint),
         state: (none || need.state == "connect").then_some(need.state),
-        #[cfg(windows)]
         action: None,
         windows,
     }
@@ -335,7 +327,6 @@ pub fn hear(app: &AppHandle, news: Limits) {
     let old = told(&state);
     // An earlier status line is not proof of an early reset. The existing merge keeps
     // the high figure for the same period, so compare the incoming sample before that merge.
-    #[cfg(windows)]
     observe(app, 1, news, crate::focus::unix());
     let new = old.hear(news);
     // The status line is drawn for every answer; the same figures again only say that they still hold.
@@ -371,14 +362,15 @@ fn count_up(app: &AppHandle, p: &Prefs) -> AppResult<(Vec<Plan>, Vec<Line>)> {
     let records = book.codex_limits();
     let report = book.report(p.days(), now, offset);
     drop(book);
-    #[cfg(windows)]
     observe(app, 1, figures, now);
+    #[cfg(target_os = "macos")]
+    observe(app, 0, records, now);
     #[cfg(windows)]
     let codex = codex_plan(app, records, now, offset, false);
     #[cfg(not(windows))]
     let codex = plan("codex", records.standing(now, None), CODEX_NEEDS, now, offset);
     let plans = vec![codex, plan("claude", claude, claude_needs(crate::progress::status_line(app)), now, offset)];
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let plans = {
         let mut cards = plans;
         let shift = i64::from(offset) * 60;
@@ -386,6 +378,12 @@ fn count_up(app: &AppHandle, p: &Prefs) -> AppResult<(Vec<Plan>, Vec<Line>)> {
         let tokens = if state.demo || state.is_paused() { None } else { ol_spend::gemini::total(&home, since) };
         let local = if state.demo || state.is_paused() { None } else { ol_spend::gemini::antigravity(&home, since) };
         let installed = !state.demo && agy().is_some();
+        #[cfg(target_os = "macos")]
+        let (action, hint) = (
+            if installed { "refresh" } else { "unavailable" },
+            Some(if installed { "Antigravity CLI · agy usage" } else { "Antigravity CLI가 필요합니다." }),
+        );
+        #[cfg(windows)]
         let (action, hint) = if installed {
             ("refresh", Some("Antigravity CLI · agy login"))
         } else {
@@ -440,6 +438,19 @@ mod shape {
             .iter()
             .map(|p| meter::Plan {
                 name: p.name.into(),
+                #[cfg(target_os = "macos")]
+                bars: p
+                    .windows
+                    .iter()
+                    .enumerate()
+                    .map(|(i, w)| Bar {
+                        name: ["5시간", "주간"][i],
+                        share: w.as_ref().map_or(0., |w| w.used / 100.),
+                        value: w.as_ref().map_or_else(|| "–".into(), |w| format!("{:.0}%", w.used)),
+                        reset: w.as_ref().map_or_else(String::new, |w| w.reset.clone()),
+                    })
+                    .collect(),
+                #[cfg(windows)]
                 bars: p
                     .windows
                     .iter()
@@ -469,7 +480,6 @@ mod shape {
             .into_iter()
             .zip(all)
             .map(|(says, p)| {
-                #[cfg(windows)]
                 if p.id == "gemini" && p.windows[0].is_none() {
                     if let Some(week) = &p.windows[1] {
                         return Ring {
@@ -699,7 +709,6 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
 #[cfg(windows)]
 mod probe;
 
-#[cfg(any(test, windows))]
 fn reset_seen(old: ol_spend::limits::Window, new: ol_spend::limits::Window, now: i64, claude: bool) -> bool {
     if !old.used.is_finite() || !new.used.is_finite() || old.used <= 60.0 || old.at > new.at || now < new.at {
         return false;
@@ -709,7 +718,7 @@ fn reset_seen(old: ol_spend::limits::Window, new: ol_spend::limits::Window, now:
     crossed || early
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn observe(app: &AppHandle, index: usize, limits: Limits, now: i64) {
     let state = app.state::<Arc<App>>();
     let prefs = load(&state);
@@ -733,6 +742,22 @@ fn observe(app: &AppHandle, index: usize, limits: Limits, now: i64) {
     }
     history[index] = Some(next);
     drop(history);
+    #[cfg(target_os = "macos")]
+    if prefs.alerts && !names.is_empty() && !state.platform.is_locked() {
+        let assistant = if index == 0 { "Codex" } else { "Claude" };
+        crate::alarm::say(
+            app,
+            crate::alarm::Note {
+                about: crate::alarm::About::Usage,
+                title: format!("{assistant} 사용량"),
+                text: format!("{} 사용량이 초기화되었습니다.", names.join(" 및 ")),
+                buttons: Vec::new(),
+                hold: Some(4.5),
+                page: "progress",
+            },
+        );
+    }
+    #[cfg(windows)]
     if prefs.alerts && !names.is_empty() && crate::meter::can_notify(app) {
         state.bus.publish(
             "meter.changed",
@@ -775,24 +800,42 @@ fn agy() -> Option<std::path::PathBuf> {
         })
 }
 
-#[cfg(windows)]
+#[cfg(target_os = "macos")]
+fn agy() -> Option<std::path::PathBuf> {
+    // Finder launches with a minimal PATH. Never search the working directory.
+    let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
+    [
+        home.join(".local/bin/agy"),
+        home.join(".agy/bin/agy"),
+        "/opt/homebrew/bin/agy".into(),
+        "/usr/local/bin/agy".into(),
+    ]
+    .into_iter()
+    .find(|p| p.is_absolute() && p.is_file())
+}
+
+#[cfg(any(windows, target_os = "macos"))]
 fn usage() -> Result<[Option<f64>; 2], &'static str> {
     use std::{
         io::Read,
-        os::windows::process::CommandExt,
         process::{Command, Stdio},
         time::{Duration, Instant},
     };
     let exe = agy().ok_or("Antigravity CLI 설치 경로를 확인해 주세요.")?;
-    let mut child = Command::new(&exe)
+    let mut command = Command::new(&exe);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let mut child = command
         .current_dir(exe.parent().ok_or("agy.exe 경로를 확인해 주세요.")?)
         .arg("usage")
-        .creation_flags(0x08000000)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(|_| "agy.exe를 열지 못했습니다.")?;
+        .map_err(|_| if cfg!(windows) { "agy.exe를 열지 못했습니다." } else { "agy를 열지 못했습니다." })?;
     let pipe = child.stdout.take().ok_or("agy usage 출력을 열지 못했습니다.")?;
     let reader = std::thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -841,6 +884,24 @@ fn watch(app: &AppHandle) {
 pub fn register(r: &mut Router, handle: &AppHandle) {
     let on = |s: CommandSpec| CommandSpec { module: Some(ModuleId::Agent), ..s };
     let h = handle.clone();
+    #[cfg(target_os = "macos")]
+    {
+        let app = handle.clone();
+        r.register(on(write("spend.probe")), move |_, args| {
+            if args != json!({"codex":"geminirefresh"}) {
+                return Err(AppError::invalid("Gemini 한도만 직접 확인할 수 있습니다."));
+            }
+            let state = app.state::<Arc<App>>();
+            if state.demo || !active(load(&state).on, state.is_enabled(ModuleId::Agent), state.is_paused()) {
+                return Err(AppError::invalid("사용량을 먼저 켜 주세요."));
+            }
+            let result = usage();
+            *app.state::<Spend>().gemini.lock().unwrap_or_else(PoisonError::into_inner) =
+                result.ok().map(|values| (crate::focus::unix(), values));
+            shape::paint(&app);
+            Ok(json!(result.map_or_else(|why| why, |_| "한도를 확인했습니다.")))
+        });
+    }
     #[cfg(windows)]
     {
         let app = handle.clone();
@@ -944,6 +1005,12 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         let before = load(&state);
         let p = change(&state, |p| *p = wanted)?;
         if !p.on {
+            #[cfg(target_os = "macos")]
+            {
+                let spend = h.state::<Spend>();
+                *spend.history.lock().unwrap_or_else(PoisonError::into_inner) = [None; 2];
+                *spend.gemini.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            }
             #[cfg(windows)]
             {
                 let spend = h.state::<Spend>();
@@ -1009,7 +1076,6 @@ mod tests {
         assert!((lines(rows(), &Prefs { period: 1, ..p })[0].share - 6.0 / 35.0).abs() < 1e-9);
         assert_eq!(Prefs::default().on, cfg!(windows));
     }
-    #[cfg(windows)]
     #[test]
     fn gemini_tokens_are_not_a_plan_percentage() {
         let card = Plan {

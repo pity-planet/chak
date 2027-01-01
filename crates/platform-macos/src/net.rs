@@ -12,8 +12,23 @@ use std::time::Duration;
 
 const LARGEST: usize = 1 << 20;
 
+fn long_limit(requested: usize) -> usize {
+    requested.min(8 << 20)
+}
+
+#[test]
+fn calendar_limit_is_bounded() {
+    assert_eq!(long_limit(2 << 20), 2 << 20);
+    assert_eq!(long_limit(usize::MAX), 8 << 20);
+    assert_eq!(long_limit(1024), 1024);
+}
+
 pub fn fetch(url: &str) -> AppResult<Vec<u8>> {
-    match send(url, None, Duration::from_secs(8))? {
+    fetch_long(url, LARGEST)
+}
+
+pub fn fetch_long(url: &str, largest: usize) -> AppResult<Vec<u8>> {
+    match send(url, None, Duration::from_secs(8), long_limit(largest))? {
         (200, body) => Ok(body),
         _ => Err(offline()),
     }
@@ -23,14 +38,14 @@ pub fn fetch(url: &str) -> AppResult<Vec<u8>> {
 type Payload<'a> = (&'a [(&'a str, &'a str)], &'a [u8]);
 
 pub fn post(url: &str, headers: &[(&str, &str)], body: &[u8], wait: Duration) -> AppResult<(u16, Vec<u8>)> {
-    send(url, Some((headers, body)), wait)
+    send(url, Some((headers, body)), wait, LARGEST)
 }
 
 fn offline() -> AppError {
     AppError::new(ErrorCode::Timeout, "인터넷에 연결하지 못했습니다. 연결을 확인하세요.")
 }
 
-fn send(url: &str, payload: Option<Payload>, wait: Duration) -> AppResult<(u16, Vec<u8>)> {
+fn send(url: &str, payload: Option<Payload>, wait: Duration, largest: usize) -> AppResult<(u16, Vec<u8>)> {
     if !url.starts_with("https://") {
         return Err(AppError::invalid("https://로 시작하는 주소만 사용할 수 있습니다."));
     }
@@ -55,7 +70,7 @@ fn send(url: &str, payload: Option<Payload>, wait: Duration) -> AppResult<(u16, 
         let status = response.and_then(|r| r.downcast_ref::<NSHTTPURLResponse>()).map(|r| r.statusCode());
         let status = status.and_then(|s| u16::try_from(s).ok());
         let answer = match data {
-            Some(d) if d.length() > LARGEST => Err(AppError::invalid("Mac에서는 1MB 이하의 응답만 읽을 수 있습니다.")),
+            Some(d) if d.length() > largest => Err(AppError::invalid("응답이 너무 큽니다.")),
             _ => status.zip(data.map(NSData::to_vec)).ok_or_else(offline),
         };
         let _ = tx.send(answer);

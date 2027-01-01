@@ -1,8 +1,13 @@
 //! Looking at the clipboard without touching it.
 
 use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::ClassType;
+use objc2_app_kit::NSPasteboardURLReadingFileURLsOnlyKey;
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardTypeString};
+use objc2_foundation::{NSArray, NSNumber, NSURL};
 use objc2_foundation::{NSData, NSDictionary, NSString};
+use std::path::PathBuf;
 
 /// Marks agreed on by password managers and clipboard tools (nspasteboard.org).
 const PRIVATE: &[&str] = &[
@@ -31,11 +36,67 @@ pub fn count() -> i64 {
 /// What lies there, unless it is private or a file. Files are copied as addresses; their names alone would only be noise.
 fn open_board() -> Option<Retained<NSPasteboard>> {
     let board = board();
-    let types = board.types()?;
-    if types.iter().any(|t| PRIVATE.contains(&t.to_string().as_str())) {
-        return None;
+    (!has_files(&board)?).then_some(board)
+}
+
+fn has_files(board: &NSPasteboard) -> Option<bool> {
+    classify(board.types()?.iter().map(|t| t.to_string()))
+}
+
+fn classify(types: impl Iterator<Item = impl AsRef<str>>) -> Option<bool> {
+    let mut files = false;
+    for t in types {
+        if PRIVATE.contains(&t.as_ref()) {
+            return None;
+        }
+        files |= t.as_ref() == "public.file-url";
     }
-    (!types.containsObject(&*NSString::from_str("public.file-url"))).then_some(board)
+    Some(files)
+}
+
+const MAX_FILES: usize = 5000;
+fn valid_count(n: usize) -> bool {
+    (1..=MAX_FILES).contains(&n)
+}
+
+#[test]
+fn file_privacy_and_count() {
+    for mark in PRIVATE {
+        assert_eq!(classify(["public.file-url", mark].into_iter()), None);
+    }
+    assert_eq!(classify(["public.file-url"].into_iter()), Some(true));
+    assert_eq!([0, 1, 5000, 5001].map(valid_count), [false, true, true, false]);
+}
+
+pub fn files(board: &NSPasteboard) -> Vec<PathBuf> {
+    let change = board.changeCount();
+    if has_files(board) != Some(true) {
+        return vec![];
+    }
+    let classes = NSArray::from_slice(&[NSURL::class()]);
+    // SAFETY: a framework constant and the boolean option it expects.
+    let only = NSDictionary::from_slices(
+        &[unsafe { NSPasteboardURLReadingFileURLsOnlyKey }],
+        &[&*NSNumber::new_bool(true) as &AnyObject],
+    );
+    // SAFETY: only NSURL instances are requested.
+    let Some(urls) = (unsafe { board.readObjectsForClasses_options(&classes, Some(&only)) }) else { return vec![] };
+    if !valid_count(urls.len()) || board.changeCount() != change {
+        return vec![];
+    }
+    urls.iter().filter_map(|url| url.downcast_ref::<NSURL>()?.path()).map(|p| PathBuf::from(p.to_string())).collect()
+}
+
+pub fn set_files(board: &NSPasteboard, paths: &[PathBuf]) -> bool {
+    if !valid_count(paths.len()) || paths.iter().any(|p| !p.is_absolute() || p.to_str().is_none()) {
+        return false;
+    }
+    let urls: Vec<_> = paths
+        .iter()
+        .map(|p| ProtocolObject::from_retained(NSURL::fileURLWithPath(&NSString::from_str(&p.to_string_lossy()))))
+        .collect();
+    board.clearContents();
+    board.writeObjects(&NSArray::from_retained_slice(&urls))
 }
 pub fn text() -> Option<String> {
     // SAFETY: a framework constant.
@@ -62,4 +123,21 @@ pub fn set_picture(png: &[u8]) -> bool {
     board.clearContents();
     let put = |d: &NSData, kind: &str| board.setData_forType(Some(d), &NSString::from_str(kind));
     put(&data, "public.png") & put(&tiff, "public.tiff")
+}
+
+#[test]
+fn private_file_board() {
+    let b =
+        NSPasteboard::pasteboardWithName(&NSString::from_str(&format!("local.chak.files.test.{}", std::process::id())));
+    let path = std::env::current_dir().unwrap().join("Cargo.toml");
+    assert!(set_files(&b, std::slice::from_ref(&path)));
+    assert_eq!(files(&b), std::slice::from_ref(&path));
+    assert!(!set_files(&b, &vec![path.clone(); MAX_FILES + 1]));
+    for mark in PRIVATE {
+        assert!(set_files(&b, std::slice::from_ref(&path)));
+        // SAFETY: the named board has no owner to call back.
+        unsafe { b.addTypes_owner(&NSArray::from_slice(&[&*NSString::from_str(mark)]), None) };
+        assert!(files(&b).is_empty());
+    }
+    b.clearContents();
 }

@@ -6,7 +6,7 @@
 
 <div class="row"><span class="grow">여는 방법</span><div class="seg" role="radiogroup" aria-label="여는 방법">{#each HOW as [id, name] (id)}<button type="button" role="radio" aria-checked={p.edgeCalls === id} onclick={() => set({ edgeCalls: id })}>{name}</button>{/each}</div></div>
 
-{#if p.edgeCalls === "push" && navigator.userAgent.includes("Windows")}
+{#if p.edgeCalls === "push"}
   <div class="row">
     <span class="grow">미는 감도</span>
     <label class="effort">가볍게

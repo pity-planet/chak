@@ -314,19 +314,20 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
     });
     let h = handle.clone();
     r.register(on(write("slide.drag")), move |_, args| {
-        #[cfg(target_os = "macos")]
-        parse_args::<NoArgs>(args)?;
-        #[cfg(windows)]
         #[derive(Deserialize)]
+        #[cfg_attr(target_os = "macos", serde(deny_unknown_fields))]
         struct Drag {
             page: Option<String>,
             width: Option<f64>,
             #[serde(default)]
             save: bool,
         }
-        #[cfg(windows)]
         let drag: Drag = parse_args(args)?;
-        #[cfg(windows)]
+        #[cfg(target_os = "macos")]
+        if let (Some(page), None) = (&drag.page, drag.width) {
+            slide::select_page(&h, page)?;
+            return Ok(Value::Null);
+        }
         if let (Some(page), Some(width)) = (drag.page, drag.width) {
             slide::resize(&h, page, width, drag.save)?;
             return Ok(Value::Null);
@@ -372,7 +373,6 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
             p.edge = a.edge.unwrap_or(p.edge);
             if let Some(width) = a.width {
                 p.width = width;
-                #[cfg(windows)]
                 for page in PAGES {
                     p.widths.insert((*page).into(), width);
                 }
