@@ -70,3 +70,5 @@
 - 달력 narrow 조건을 class 배열로 변경. 외부 Svelte 경고 확인 대기 — apps/desktop-ui/src/Shelf.svelte:349
 - 147 · 0.6.8 화면 열기와 입력 조작 분리, 아이패드 선택 시험 통과. 실기기에서 Slide Over·단축키·수신기 확인 → apps/desktop-host/src/iphone_win.rs:188,623, apps/desktop-ui/src/settings/Iphone.svelte:121. 남은 작업 148의 실기 확인.
 - 148 · 0.6.8 저장 실패와 재연결 시간 초과 구분, 설정에서 다시 시도, 프로필 판정 시험 통과. 실제 실패 단계와 복원 여부 미확인 → apps/air-helper/src/card.rs:478,576, wlan.rs:190, apps/desktop-host/src/airdrop_win.rs:188.
+- 149 · Prefs 초기화 수정. 링크 오류 LNK1104로 시험 미실행, 외부 스크립트에서 짧은 target 경로로 screen_with_tablet_selected와 Clippy 확인 필요 → apps/desktop-host/src/iphone_win.rs:202.
+- 150 · 아이폰 화면 열기 버튼과 설정 색인 이름 통일, 기존 검색어 유지. 해당 시험 통과, 남은 작업 없음 → apps/desktop-ui/src/settings/index.ts:113.

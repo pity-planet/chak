@@ -160,7 +160,10 @@ fn failure(app: &AppHandle, why: &'static str, count: usize) {
     if held(&RETRIES).fail_many(ORIGIN.elapsed(), count) {
         AUTO.store(false, Ordering::SeqCst);
         let _ = app.state::<Arc<App>>().store().set_setting(ALWAYS, "0");
-        reason(app, network_reason(&helper::state()).unwrap_or("자동 연결을 중지했습니다. Wi-Fi 연결을 확인해 주세요."));
+        reason(
+            app,
+            network_reason(&helper::state()).unwrap_or("자동 연결을 중지했습니다. Wi-Fi 연결을 확인해 주세요."),
+        );
         say(
             app,
             "에어드롭 자동 연결 중지".into(),
@@ -189,7 +192,9 @@ fn network_reason(state: &str) -> Option<&'static str> {
     Some(match state {
         "failed: net-save-offline" => "Wi-Fi 연결을 확인할 수 없습니다. 이 PC를 Wi-Fi에 연결해 주세요.",
         "failed: net-save-profile" => "연결한 Wi-Fi를 저장 목록에서 찾지 못했습니다. 저장된 Wi-Fi에 연결해 주세요.",
-        "failed: net-save-scope" => "사용자별 또는 정책으로 관리하는 Wi-Fi 설정을 안전하게 복원할 수 없어 중단했습니다.",
+        "failed: net-save-scope" => {
+            "사용자별 또는 정책으로 관리하는 Wi-Fi 설정을 안전하게 복원할 수 없어 중단했습니다."
+        }
         "failed: net-save-station" => "Wi-Fi 채널이나 보안 설정을 읽지 못했습니다. 다른 Wi-Fi에 연결해 주세요.",
         "failed: net-save" => "Wi-Fi 설정을 저장하지 못했습니다. 저장 공간과 권한을 확인해 주세요.",
         "failed: net-wait" => "시간 안에 Wi-Fi에 다시 연결하지 못했습니다. 공유기 가까이에서 다시 시도해 주세요.",
@@ -198,15 +203,11 @@ fn network_reason(state: &str) -> Option<&'static str> {
     })
 }
 fn returned(state: &str) -> bool {
-    network_reason(state).is_some() || matches!(
-        state,
-        "off"
-            | "failed: radio"
-            | "failed: link"
-
-            | "failed: missing firmware"
-            | "failed: unsupported card"
-    )
+    network_reason(state).is_some()
+        || matches!(
+            state,
+            "off" | "failed: radio" | "failed: link" | "failed: missing firmware" | "failed: unsupported card"
+        )
 }
 
 pub fn restore_for_update() -> AppResult<()> {

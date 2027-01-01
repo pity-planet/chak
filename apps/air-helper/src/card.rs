@@ -574,11 +574,7 @@ pub fn run() -> Done {
     crate::tap::check_selected()?;
     // No driver change or reconnect when the snapshot could not be made.
     wlan::save(&card)?;
-    let went = if stop.is_up() {
-        Ok(())
-    } else {
-        card.lend().and_then(|()| speak(&card, &stop, &alive))
-    };
+    let went = if stop.is_up() { Ok(()) } else { card.lend().and_then(|()| speak(&card, &stop, &alive)) };
     note("returning");
     let cleared = wlan::clear();
     card.take_back()?;

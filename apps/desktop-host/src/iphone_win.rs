@@ -199,9 +199,7 @@ fn screen_for(p: &Prefs, paired: bool, receiver: bool) -> Screen {
 
 #[test]
 fn screen_with_tablet_selected() {
-    let mut p = Prefs::default();
-    p.model = "iPhone14,7".to_owned();
-    p.device = Some("phone".to_owned());
+    let mut p = Prefs { model: "iPhone14,7".to_owned(), device: Some("phone".to_owned()), ..Default::default() };
     p.turn_to("tablet", "iPad13,4");
     assert_eq!(screen_for(&p, true, false), Screen::Direct);
     assert_eq!(screen_for(&p, true, true), Screen::Direct);
