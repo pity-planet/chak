@@ -183,6 +183,8 @@ fn act(app: &AppHandle, deed: Deed, to: Option<&str>) -> AppResult<()> {
         (Deed::Share, Selected::Files(f)) => hold::airdrop(&f),
         #[cfg(not(windows))]
         (Deed::Airdrop, Selected::Files(f)) => hold::airdrop(&f),
+        #[cfg(target_os = "macos")]
+        (Deed::Send, Selected::Files(_)) if to.is_none() => call("surface.show", json!({"page":"share"})),
         (Deed::Send, Selected::Files(f)) => app.state::<Arc<crate::share::Shares>>().send(to.unwrap_or_default(), &f),
         (Deed::Convert | Deed::Zip, Selected::Files(f)) => {
             crate::file_commands::hold(app, &f);

@@ -102,7 +102,7 @@
 
 
 {#snippet key(id: string, name: Pic, on = false)}
-  <span class={["key", id, { on, down: hands?.down === id, over: hands?.over === id }]} data-spot={id}><Pix {name} size={id === "play" ? 17 : 14} /></span>
+  <span class={["key", id, { on, down: hands?.down === id, over: hands?.over === id }]} data-spot={id} aria-disabled={id === "star" && s.liked == null}><Pix {name} size={id === "play" ? 17 : 14} /></span>
 {/snippet}
 
 <div class={["tune", scene, s.prefs.framing, `words-${words}`, { plain: scene === "glass" && !glass, black, moving, still, pale, reduced, active, playing: track?.state === "playing" }]}
@@ -134,7 +134,7 @@
     {:else if scene === "glass"}<div class="way"><i style:width={`${share * 100}%`}></i></div>{/if}
     {#if hands}
       <div class={["keys", { busy: hands.busy }]}>
-        {#if s.keeps && track}{@render key("star", "star", s.liked === true)}{:else}<span></span>{/if}
+        {#if s.keeps && track}{@render key("star", s.pressable ? (s.liked ? "loved" : "heart") : "star", s.liked === true)}{:else}<span></span>{/if}
         {@render key("back", "back")}{@render key("play", s.track?.state === "playing" ? "pause" : "play")}{@render key("next", "next")}
         {#if s.keeps && track}{@render key("plus", "plus", !!hands.lists)}{:else}<span></span>{/if}
       </div>
@@ -146,12 +146,12 @@
   {#if desktop && remoteHands && s.prefs.remote !== false}
     <div class={["remote",{near:!!remoteHands.over}]} style:color={pale ? "#121212" : "#fff"}>
       {#each ["back","play","next","star"] as id (id)}
-        <span data-spot={id} aria-label={id==="star" ? "좋아요" : id==="back" ? "이전 곡" : id==="next" ? "다음 곡" : "재생 또는 일시 정지"} title={id==="star" && s.liked == null ? (s.spotify ? "Spotify 재생 줄을 확인할 수 없습니다" : "Spotify에서 사용할 수 있습니다") : undefined} aria-disabled={id==="star" && s.liked == null}
+        <span data-spot={id} aria-label={id==="star" ? "좋아요" : id==="back" ? "이전 곡" : id==="next" ? "다음 곡" : "재생 또는 일시 정지"} title={id==="star" && s.liked == null ? (s.pressable ? "음악 앱의 즐겨찾기를 확인할 수 없습니다" : s.spotify ? "Spotify 재생 줄을 확인할 수 없습니다" : "Spotify에서 사용할 수 있습니다") : undefined} aria-disabled={id==="star" && s.liked == null}
           class={{lit:id==="star" && s.liked===true, tapped:remoteHands.down===id}}>
           <Pix name={id==="star" ? (s.liked ? "loved" : "heart") : id==="back" ? "back" : id==="next" ? "next" : track?.state==="playing" ? "pause" : "play"} size={19}/>
         </span>
       {/each}
-      {#if remoteHands.note || (remoteHands.over === "star" && s.liked == null)}<small>{remoteHands.note || (s.spotify ? "Spotify 재생 줄을 확인할 수 없습니다" : "Spotify에서 사용할 수 있습니다")}</small>{/if}
+      {#if remoteHands.note || (remoteHands.over === "star" && s.liked == null)}<small>{remoteHands.note || (s.pressable ? "음악 앱의 즐겨찾기를 확인할 수 없습니다" : s.spotify ? "Spotify 재생 줄을 확인할 수 없습니다" : "Spotify에서 사용할 수 있습니다")}</small>{/if}
     </div>
   {/if}
   {#if track?.seconds}<div class="total"><SongClock {track} {exact} {position} {active} {still} {aim} {held} {pale} /></div>{/if}

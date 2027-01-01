@@ -17,6 +17,7 @@ use ol_core::window::{Edge, Rect};
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,9 +68,13 @@ const fn ms(n: u64) -> Duration {
 }
 /// The movement that brought the pointer to the edge is over after this long without a word.
 const PAUSE: Duration = ms(110);
-/// So far it has to be pushed, in points of the pointer. One jerk alone counts for no more than `JERK`.
-const WAY: f64 = 46.0;
-const JERK: f64 = 24.0;
+static EFFORT: AtomicU8 = AtomicU8::new(3);
+pub fn set_effort(level: u8) {
+    EFFORT.store(level.clamp(1, 5), Ordering::Relaxed);
+}
+fn distance(level: u8) -> f64 {
+    [18., 30., 46., 70., 100.][usize::from(level - 1)]
+}
 /// A push that was given up counts for nothing after this.
 const FORGET: Duration = ms(1500);
 /// Away from the edge by this much and back in time is a second push, too.
@@ -129,14 +134,16 @@ impl Push {
         if quiet > PAUSE || into < -0.5 {
             self.calm = true;
         }
+        let way = distance(EFFORT.load(Ordering::Relaxed));
+        let jerk = way * 24. / 46.;
         if self.calm {
-            self.way = (self.way + into.clamp(-JERK, JERK)).max(0.0);
+            self.way = (self.way + into.clamp(-jerk, jerk)).max(0.0);
         }
-        if self.way >= WAY {
+        if self.way >= way {
             self.open = true;
             return Told::Open;
         }
-        Told::Near(self.way / WAY)
+        Told::Near(self.way / way)
     }
 }
 
@@ -366,6 +373,10 @@ mod tests {
         t.iter().filter(|t| **t == Told::Open).count()
     }
 
+    #[test]
+    fn default_effort_preserves_the_original_distance() {
+        assert_eq!((1..=5).map(distance).collect::<Vec<_>>(), [18., 30., 46., 70., 100.]);
+    }
     #[test]
     fn throwing_the_pointer_at_the_edge_opens_nothing() {
         let mut p = Push::default();

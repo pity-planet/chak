@@ -455,8 +455,8 @@ impl Meter {
             write(&s.budget, 12.0, Weight::Medium, 1.0, at(162.0, y + 6.0, 64.0, 16.0), Align::Center);
             write(&s.note, 10.0, Weight::Regular, 0.5, at(18.0, 377.0, wide, 14.0), Align::Left);
         } else {
-            let mut y = 52.0;
-            for p in s.plans.iter().take(2) {
+            let mut y = 44.0;
+            for p in s.plans.iter().take(3) {
                 write(&p.name, 13.0, Weight::Bold, 1.0, at(18.0, y, 120.0, 17.0), Align::Left);
                 if p.bars.is_empty() {
                     let place = at(18.0, y + 22.0, wide, 46.0);
@@ -467,7 +467,7 @@ impl Meter {
                     write(&p.note, 10.5, Weight::Regular, 0.5, at(138.0, y + 2.0, wide - 120.0, 14.0), Align::Right);
                 }
                 for (k, b) in p.bars.iter().enumerate() {
-                    let y = y + 24.0 + 35.0 * k as f64;
+                    let y = y + 18.0 + 27.0 * k as f64;
                     write(b.name, 12.0, Weight::Regular, 0.7, at(18.0, y, 40.0, 16.0), Align::Left);
                     write(&b.value, 13.0, Weight::Bold, 1.0, at(52.0, y - 0.5, 44.0, 17.0), Align::Left);
                     write(&b.reset, 10.5, Weight::Regular, 0.6, at(96.0, y + 1.5, wide - 78.0, 14.0), Align::Right);
@@ -481,7 +481,7 @@ impl Meter {
                         g.addSublayer(&full);
                     }
                 }
-                y += 108.0;
+                y += 77.0;
             }
             choice(278.0, "표시할 값", &SHOWS, s.show, &MeterEvent::Show);
             let left = self.stage.point(0.0, 0.0).x < 1.0;

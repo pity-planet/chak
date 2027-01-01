@@ -517,14 +517,10 @@ fn ui(e: tauri::Error) -> AppError {
 }
 
 impl Slide {
-    pub fn load(app: &App) -> AppResult<Self> {
-        let saved = app.store().setting(KEY)?;
-        let prefs: Prefs = saved.as_ref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
-        #[cfg(windows)]
-        let mut prefs = prefs;
-        #[cfg(windows)]
+    fn stored_prefs(saved: Option<&str>) -> Prefs {
+        let mut prefs: Prefs = saved.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
         if let Some(legacy) = saved
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
             .filter(|v| v.get("widths").is_none())
             .and_then(|v| v["width"].as_f64())
         {
@@ -532,9 +528,13 @@ impl Slide {
                 prefs.widths.insert((*page).into(), legacy);
             }
         }
+        prefs.cleaned()
+    }
+    pub fn load(app: &App) -> AppResult<Self> {
+        let saved = app.store().setting(KEY)?;
         Ok(Self {
             page: Mutex::new("windows".into()),
-            prefs: Mutex::new(prefs.cleaned()),
+            prefs: Mutex::new(Self::stored_prefs(saved.as_deref())),
             subject: Mutex::default(),
             held: Mutex::default(),
             passive: Mutex::new(false),
@@ -549,21 +549,12 @@ impl Slide {
     /// As they count for a place: the slider is at the side of what it holds, wherever the panel is.
     fn prefs_at(&self, place: Place) -> Prefs {
         let mut p = self.prefs();
-        if cfg!(windows) && place == Place::Side {
+        if place == Place::Side {
             let page = self.page();
             let saved = p.widths.get(&page).copied();
             p.width = drawer_width(&page, saved, WIDTH.1);
             if let Some(r) = &mut p.floating {
                 r.w = p.width;
-            }
-        }
-        #[cfg(target_os = "macos")]
-        if place == Place::Side {
-            // Keep the shared Mac width, but leave room for this page's controls.
-            let min = drawer(&self.page()).0;
-            p.width = p.width.max(min);
-            if let Some(r) = &mut p.floating {
-                r.w = r.w.max(min);
             }
         }
         if place == Place::Strip {
@@ -805,7 +796,7 @@ pub fn show(app: &AppHandle, page: Option<&str>, take_keyboard: bool) -> AppResu
     let displays = app.state::<Arc<App>>().platform.list_displays()?;
     let display = display_in_use(app)?;
     let mut target = place.target(&prefs, &display);
-    if cfg!(windows) && place == Place::Side {
+    if place == Place::Side {
         target.w = target.w.min(room(&display).w);
     }
     // A floating place on a display that is gone comes back to one that exists.
@@ -988,6 +979,8 @@ pub fn refresh_edges(app: &AppHandle) -> AppResult<()> {
     let p = app.state::<Slide>().prefs();
     #[cfg(windows)]
     ol_platform_windows::push::set_effort(p.push_effort);
+    #[cfg(target_os = "macos")]
+    ol_platform_macos::push::set_effort(p.push_effort);
     let state = app.state::<Arc<App>>();
     let live = !state.is_paused();
     #[cfg(feature = "selftest")]
@@ -1034,14 +1027,37 @@ pub fn displays_changed(app: &AppHandle) {
     let _ = refresh(app);
 }
 
-#[cfg(windows)]
+#[cfg(target_os = "macos")]
+pub fn select_page(app: &AppHandle, page: &str) -> AppResult<()> {
+    let slide = app.state::<Slide>();
+    if !crate::window_commands::PAGES.contains(&page) || place_of(&slide.page()) != Place::Side {
+        return Err(AppError::invalid("열 수 없는 화면입니다."));
+    }
+    *slide.page.lock().unwrap_or_else(PoisonError::into_inner) = page.to_owned();
+    resize(app, page.to_owned(), slide.prefs_at(Place::Side).width, false)
+}
+
+#[cfg(any(windows, target_os = "macos"))]
 pub fn resize(app: &AppHandle, page: String, width: f64, save: bool) -> AppResult<()> {
     let slide = app.state::<Slide>();
     if slide.page() != page || place_of(&page) != Place::Side || !width.is_finite() {
         return Ok(());
     }
     let width = drawer_width(&page, (width > 0.).then_some(width), WIDTH.1);
+    #[cfg(windows)]
     surface::resize(app, width)?;
+    #[cfg(target_os = "macos")]
+    {
+        let p = slide.prefs();
+        let edge = p.slides_from();
+        let available = display_in_use(app)?.work_area;
+        let (min, _, max) = drawer(&page);
+        ol_platform_macos::on_main(move |m| {
+            use ol_platform_macos::panel;
+            panel::width_range(m, Some((min.min(available.w), max.min(available.w))));
+            panel::resize(m, edge, width, available);
+        })?;
+    }
     if save {
         slide.change(app, |p| {
             p.widths.insert(page, width);
@@ -1178,6 +1194,7 @@ mod surface {
             PanelEvent::Moved(r) if place_of(&slide.page()) == Place::Side => {
                 static LATEST: AtomicU64 = AtomicU64::new(0);
                 let turn = LATEST.fetch_add(1, Ordering::SeqCst) + 1;
+                let page = slide.page();
                 let app = app.clone();
                 std::thread::spawn(move || {
                     // Store the place where a drag ends, not every step of it.
@@ -1185,9 +1202,11 @@ mod surface {
                     if LATEST.load(Ordering::SeqCst) != turn {
                         return;
                     }
-                    let _ = app.state::<Slide>().change(&app, |p| match p.mode {
-                        Mode::Docked => p.width = r.w,
-                        Mode::Floating => p.floating = Some(r),
+                    let _ = app.state::<Slide>().change(&app, |p| {
+                        p.widths.insert(page.clone(), drawer_width(&page, Some(r.w), WIDTH.1));
+                        if p.mode == Mode::Floating {
+                            p.floating = Some(r);
+                        }
                     });
                 });
             }
@@ -1330,7 +1349,14 @@ mod surface {
         if looks_only() {
             return on_main(move |m| panel::show(m, to, from, false, reduce, shape, look));
         }
-        on_main(move |m| panel::show(m, to, from, keyboard, reduce, shape, look))?;
+        let range = (place == Place::Side).then(|| {
+            let (min, _, max) = drawer(&app.state::<Slide>().page());
+            (min.min(to.w), max)
+        });
+        on_main(move |m| {
+            panel::width_range(m, range);
+            panel::show(m, to, from, keyboard, reduce, shape, look);
+        })?;
         if !keyboard && !NOTICE.load(Ordering::SeqCst) {
             let app = app.clone();
             std::thread::spawn(move || leave_with_pointer(&app));
@@ -1489,7 +1515,7 @@ mod tests {
     fn a_narrow_legacy_panel_leaves_room_for_the_timer_without_changing_the_setting() {
         let slide = Slide {
             page: Mutex::new("progress".into()),
-            prefs: Mutex::new(serde_json::from_str(r#"{"width":320}"#).unwrap()),
+            prefs: Mutex::new(Slide::stored_prefs(Some(r#"{"width":320}"#))),
             subject: Mutex::default(),
             held: Mutex::default(),
             passive: Mutex::new(false),
@@ -1497,6 +1523,12 @@ mod tests {
         assert_eq!(slide.prefs_at(Place::Side).width, 400.);
         assert_eq!(slide.prefs().width, 320.);
         assert_eq!(slide.prefs_at(Place::Strip).width, 320.);
+        let mut prefs = Slide::stored_prefs(Some(r#"{"width":490}"#));
+        assert!(crate::window_commands::PAGES.iter().all(|page| prefs.widths[*page] == 490.));
+        prefs.widths.insert("today".into(), 432.);
+        let restored = Slide::stored_prefs(Some(&serde_json::to_string(&prefs).unwrap()));
+        assert_eq!(restored.widths["today"], 432.);
+        assert_eq!(restored.widths["windows"], 490.);
     }
 
     #[test]

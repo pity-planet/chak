@@ -105,6 +105,15 @@ define_class!(
                 }
             }
         }
+        #[unsafe(method(windowWillResize:toSize:))]
+        fn will_resize(&self, _window: &NSWindow, mut size: NSSize) -> NSSize {
+            if self.ivars().zone == Zone::Panel {
+                if let Some((min,max)) = WIDTH_RANGE.get() {
+                    size.width = size.width.clamp(min,max);
+                }
+            }
+            size
+        }
         /// A card follows a resize by itself; the outline of what hangs on the frame is drawn anew.
         #[unsafe(method(windowDidResize:))]
         fn did_resize(&self, _n: &NSNotification) {
@@ -180,6 +189,7 @@ thread_local! {
     static LOOK: Cell<Look> = const { Cell::new(Look { ground: [0.0; 3], glow: None }) };
     static LEAVING: Cell<bool> = const { Cell::new(false) };
     static TURN: Cell<u64> = const { Cell::new(0) };
+    static WIDTH_RANGE: Cell<Option<(f64,f64)>> = const { Cell::new(None) };
     static DRAGGING: Cell<bool> = const { Cell::new(false) };
     /// Listens to the pointer while the panel hangs on it.
     static CARRY: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
@@ -385,6 +395,26 @@ pub fn has_keyboard(_mtm: MainThreadMarker) -> bool {
 }
 pub fn frame(mtm: MainThreadMarker) -> Option<Rect> {
     window().map(|w| from_appkit(w.frame(), mtm))
+}
+
+pub fn width_range(_: MainThreadMarker, range: Option<(f64, f64)>) {
+    WIDTH_RANGE.set(range);
+}
+
+pub fn resize(m: MainThreadMarker, edge: Option<Edge>, width: f64, area: Rect) {
+    let Some(w) = window().filter(|w| w.isVisible()) else { return };
+    let mut r = from_appkit(w.frame(), m);
+    let width = width.min(area.w);
+    if edge == Some(Edge::Right) {
+        r.x += r.w - width;
+    } else if edge.is_none() {
+        r.x = r.x.clamp(area.x, area.x + (area.w - width));
+    }
+    r.w = width;
+    w.setFrame_display(to_appkit(&r, m), true);
+    if let (Some(e), Some(content)) = (edge, w.contentView()) {
+        cut(&content, Shape::Sheet(e), w.frame().size);
+    }
 }
 
 pub(crate) fn reduced(app_setting: bool) -> bool {

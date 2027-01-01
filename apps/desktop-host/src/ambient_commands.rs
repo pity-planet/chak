@@ -98,8 +98,9 @@ pub struct Prefs {
     pub connected: Vec<PlayerId>,
     /// The light follows how loud the player is.
     pub sound: bool,
-    /// Heard songs are written down.
+    /// Show playback controls on the desktop.
     pub remote: bool,
+    /// Heard songs are written down.
     pub history: bool,
 }
 impl Default for Prefs {
@@ -661,10 +662,14 @@ impl Ambient {
                 if cfg!(windows) && (old.is_none() || song.key != "spotify:desktop") {
                     return Err(AppError::unsupported("Spotify에서 좋아요를 확인할 수 없습니다."));
                 }
-                #[cfg(windows)]
+                #[cfg(target_os = "macos")]
+                if id != PlayerId::AppleMusic || old.is_none() {
+                    return Err(AppError::unsupported("음악 앱의 즐겨찾기를 확인할 수 없습니다."));
+                }
                 {
                     let live = self.players.now(id)?;
-                    if live.key != song.key || !same(&live, song) {
+                    let known = cfg!(windows) || (!live.key.is_empty() && !song.key.is_empty());
+                    if (known && live.key != song.key) || !same(&live, song) {
                         return Err(AppError::unsupported("재생 중인 곡이 바뀌었습니다."));
                     }
                 }
@@ -689,7 +694,7 @@ impl Ambient {
                 let prior = if cfg!(windows) {
                     self.app.store().last_favourite("system", &song.title, &song.artist, &song.album)?
                 } else {
-                    old
+                    self.app.store().last_favourite("apple_music", &song.title, &song.artist, &song.album)?
                 };
                 if favourite_event(prior, Some(on), request.is_some(), prefs.history) {
                     let what = if on { ol_storage::SongEvent::Liked } else { ol_storage::SongEvent::Unliked };
@@ -755,17 +760,10 @@ impl Ambient {
                     }
                 }
             }
-            #[cfg(not(windows))]
-            let tell = |change: &mut dyn FnMut(&mut Now)| {
-                if still(&me) {
-                    let mut n = me.now();
-                    if n.play_id != play {
-                        return;
-                    }
-                    change(&mut n);
-                    me.announce();
-                }
-            };
+            #[cfg(target_os = "macos")]
+            if id == PlayerId::AppleMusic && still(&me) {
+                let _ = me.favourite(id, &song, None);
+            }
             if unplaced {
                 me.ask_place(id);
             }
@@ -801,10 +799,6 @@ impl Ambient {
             }
             if !still(&me) {
                 return;
-            }
-            #[cfg(not(windows))]
-            if let Ok(liked) = me.players.liked(id) {
-                tell(&mut |n| n.liked = liked);
             }
             if let Some(list) = me.players.list_now(id).ok().filter(|l| !l.is_empty()) {
                 if still(&me) && me.app.store().setting(LAST_LIST).ok().flatten().as_ref() != Some(&list) {
@@ -1390,6 +1384,12 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         }
         let status: Status = parse_args(args)?;
         let m = me(&h);
+        #[cfg(target_os = "macos")]
+        if status.card {
+            if let Some((PlayerId::AppleMusic, t)) = m.current().filter(|(id, _)| m.prefs().connected.contains(id)) {
+                let _ = m.favourite(PlayerId::AppleMusic, &t, None);
+            }
+        }
         if cfg!(windows) && status.card {
             if let Some((id, t)) = m.current().filter(|(_, t)| t.key == "spotify:desktop") {
                 m.favourite(id, &t, None)?;

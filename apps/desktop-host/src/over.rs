@@ -40,6 +40,8 @@ struct State {
     items: Vec<Item>,
     /// Slot of the card that is out, or was last.
     current: Option<u32>,
+    /// Actual size after the app applies its minimum, before any manual resize.
+    placed: Option<(Rect, bool)>,
     shown: bool,
     /// The real window is in front and the card has stepped aside.
     live: bool,
@@ -319,7 +321,7 @@ fn come(app: &AppHandle, over: &Arc<Over>, slot: u32, keyboard: bool) -> AppResu
     }
     let prefs = app.state::<Slide>().prefs();
     let area = slide::display_in_use(app)?.work_area;
-    let wanted = seat(&prefs, &area);
+    let wanted = seat_for(over, &i, &prefs, &area);
     let _ = card::tools(over.state().items.len() > 1, prefs.over_wide);
     // Before it is shown again: an app on one desktop would take the person there.
     os.everywhere(i.pid, true);
@@ -354,6 +356,7 @@ fn come(app: &AppHandle, over: &Arc<Over>, slot: u32, keyboard: bool) -> AppResu
     {
         let mut s = over.state();
         s.current = Some(slot);
+        s.placed = Some((at, prefs.over_wide));
         s.shown = true;
         s.live = false;
         s.apart = apart;
@@ -403,6 +406,81 @@ fn seat(prefs: &slide::Prefs, area: &Rect) -> Rect {
     Rect::new(x, area.y + GAP, width, area.h - 2.0 * GAP)
 }
 
+fn size_key(i: &Item, wide: bool) -> String {
+    format!("over.size.{wide}.{}", i.app_id)
+}
+
+fn seat_for(over: &Over, i: &Item, prefs: &slide::Prefs, area: &Rect) -> Rect {
+    let saved = over
+        .app
+        .store()
+        .setting(&size_key(i, prefs.over_wide))
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str::<(f64, f64)>(&s).ok());
+    fit_card(seat(prefs, area), prefs.edge, area, saved)
+}
+
+fn fit_card(mut r: Rect, edge: Edge, area: &Rect, saved: Option<(f64, f64)>) -> Rect {
+    if let Some((w, h)) = saved.filter(|(w, h)| *w > 0. && *h > 0.) {
+        r.w = w.min(area.w);
+        r.h = h.min(area.h);
+        r.y = area.y + (area.h - r.h) / 2.;
+        if edge == Edge::Right {
+            r.x = area.x + area.w - r.w;
+        }
+    }
+    r
+}
+
+fn resized(old: Rect, new: Rect) -> bool {
+    new.is_valid() && ((old.w - new.w).abs() > 1. || (old.h - new.h).abs() > 1.)
+}
+
+fn remember(over: &Over, i: &Item, w: &WindowInfo) {
+    let s = over.state();
+    if !s.live || s.current != Some(i.slot) || w.fullscreen || w.minimized || i.app_id.is_empty() {
+        return;
+    }
+    let Some((at, wide)) = s.placed else { return };
+    drop(s);
+    let r = w.bounds;
+    if resized(at, r) {
+        log(over.app.store().set_setting(&size_key(i, wide), &json!([r.w, r.h]).to_string()));
+    }
+}
+
+fn finish_resize(app: &AppHandle, over: &Over, i: &Item) -> AppResult<()> {
+    let Some((old, wide)) = over.state().placed else { return Ok(()) };
+    let os = &over.app.platform;
+    let w = os.window(&i.window)?;
+    if !over.state().live || w.fullscreen || w.minimized || !w.resizable || !resized(old, w.bounds) {
+        return Ok(());
+    }
+    let displays = os.list_displays()?;
+    let Some(d) = ol_core::window::display_for(&old, &displays) else { return Ok(()) };
+    let area = d.work_area;
+    let mut at = w.bounds;
+    at.x = if app.state::<Slide>().prefs().edge == Edge::Right { area.x + area.w - at.w } else { area.x };
+    at = at.clamped_to(&area);
+    if at.distance(&w.bounds) > 1. {
+        at = os.place_window(&i.window, at)?;
+    }
+    remember(over, i, &WindowInfo { bounds: at, ..w });
+    app.state::<WindowService>().note_place(i.slot, at)?;
+    over.state().placed = Some((at, wide));
+    card::reframe(at)
+}
+
+#[test]
+fn saved_card_fits_and_stays_attached() {
+    let area = Rect::new(100., 20., 800., 600.);
+    assert!(!resized(area, Rect::new(120., 30., 800., 600.)));
+    assert!(resized(area, Rect::new(120., 30., 780., 600.)));
+    assert_eq!(fit_card(area, Edge::Right, &area, Some((500., 400.))), Rect::new(400., 120., 500., 400.));
+    assert_eq!(fit_card(area, Edge::Left, &area, Some((900., 700.))), area);
+}
+
 /// The other width, for the card that is out and for all that follow.
 fn widen(app: &AppHandle) -> AppResult<()> {
     let prefs = app.state::<Slide>().change(app, |p| p.over_wide = !p.over_wide)?;
@@ -411,9 +489,11 @@ fn widen(app: &AppHandle) -> AppResult<()> {
     let Some(i) = over.out() else { return Ok(()) };
     let area = slide::display_in_use(app)?.work_area;
     let os = &over.app.platform;
-    let mut wanted = seat(&prefs, &area);
-    let now = os.window(&i.window)?.bounds.w;
-    if prefs.over_wide && wanted.w < now + 80.0 {
+    let window = os.window(&i.window)?;
+    remember(&over, &i, &window);
+    let mut wanted = seat_for(&over, &i, &prefs, &area);
+    let now = window.bounds.w;
+    if prefs.over_wide && wanted == seat(&prefs, &area) && wanted.w < now + 80.0 {
         // An app that is wide by itself has to get wider all the same.
         let more = (now + 200.0).min(area.w - 2.0 * GAP) - wanted.w;
         wanted.w += more;
@@ -427,6 +507,7 @@ fn widen(app: &AppHandle) -> AppResult<()> {
     }
     app.state::<WindowService>().note_place(i.slot, at)?;
     let _ = card::tools(over.state().items.len() > 1, prefs.over_wide);
+    over.state().placed = Some((at, prefs.over_wide));
     card::reframe(at)?;
     if over.state().live {
         return Ok(());
@@ -449,7 +530,10 @@ fn put_away(app: &AppHandle, over: &Arc<Over>, i: &Item, reduce: bool) -> AppRes
     if over.state().live {
         // The picture takes the window's place first, then the window can go unseen.
         match over.app.platform.window(&i.window) {
-            Ok(w) => card::cover(w.bounds)?,
+            Ok(w) => {
+                remember(over, i, &w);
+                card::cover(w.bounds)?;
+            }
             Err(e) if lost(&e) && is_closed(over, i) => return take_out(app, over, i.slot),
             // It does not answer right now; the card goes all the same.
             Err(_) => {}
@@ -570,6 +654,7 @@ fn on_event(app: &AppHandle, e: CardEvent) {
     let os = &over.app.platform;
     match e {
         CardEvent::PushedAway | CardEvent::Next | CardEvent::Elsewhere | CardEvent::Tool(_) => {}
+        CardEvent::Released => log(finish_resize(app, &over, &i)),
         CardEvent::Lifted => {
             over.state().live = false;
             let _ = hide_real(&over, &i, true);
@@ -865,6 +950,9 @@ fn remove(app: &AppHandle, slot: u32) -> AppResult<()> {
 fn take_out(app: &AppHandle, over: &Arc<Over>, slot: u32) -> AppResult<()> {
     let i = over.item(slot)?;
     if over.out().is_some_and(|o| o.slot == slot) {
+        if let Ok(w) = over.app.platform.window(&i.window) {
+            remember(over, &i, &w);
+        }
         clear_card(over);
     }
     over.app.platform.everywhere(i.pid, false);

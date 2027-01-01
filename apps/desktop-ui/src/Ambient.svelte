@@ -94,7 +94,7 @@
     else if (h.kind === "over") { if (hands.over !== spot) hands.over = spot; aim = on ? share : null; }
     else if (h.kind === "down") {
       if (on) { dragBox = target; held = true; aim = share; tick(true); pull(share * seconds); }
-      else if (spot) void press(spot);
+      else if (spot && el?.getAttribute("aria-disabled") !== "true") void press(spot);
     } else if (h.kind === "drag") { if (held) { aim = share; pull(share * seconds); } }
     else if (h.kind === "up") { if (held) void let_go(); }
     else if (h.kind === "roll" && on && !held) {
@@ -167,7 +167,7 @@
         w: Math.round(r.width + 2 * pad), h: Math.round(Math.min(innerHeight, bottom + pad) - r.top + pad),
       };
     }).filter(a => a.w > 0 && a.h > 0);
-    const dock = win && visible ? document.querySelector<HTMLElement>(".remote") : null;
+    const dock = visible ? document.querySelector<HTMLElement>(".remote") : null;
     if (dock) {
       const bars = [...document.querySelectorAll<HTMLElement>(".wheel,.disc,.total,.names,.pane,.photo,.card")];
       const obstacles = bars.map(el => el.getBoundingClientRect()).filter(r => r.width && r.height).concat(icons);
@@ -187,6 +187,7 @@
     }
     const box = dock?.style.visibility === "visible" ? dock.getBoundingClientRect() : null;
     const remote = box ? { x:box.x, y:box.y, w:box.width, h:box.height } : undefined;
+    if (!win && remote && s?.pressable) areas.push(remote);
     const now = JSON.stringify({areas,remote,painted});
     if (now === told) return;
     told = now;
@@ -209,7 +210,7 @@
   $effect(() => { if (!all) return; const o = new ResizeObserver(tell); o.observe(all); return () => o.disconnect(); });
 </script>
 
-{#if s}<div class={["all",{shown:shown||!win,reduced,win}]} bind:this={all}><Tune {s} desktop {active} {reduced} moving={active && !reduced && playing && s.prefs.sound} position={pulled ?? at.now} {exact} {aim} {held} {pulse} hands={s.pressable ? hands : null} remoteHands={win ? hands : null} /></div>{/if}
+{#if s}<div class={["all",{shown:shown||!win,reduced,win}]} bind:this={all}><Tune {s} desktop {active} {reduced} moving={active && !reduced && playing && s.prefs.sound} position={pulled ?? at.now} {exact} {aim} {held} {pulse} hands={s.pressable ? hands : null} remoteHands={win || s.pressable ? hands : null} /></div>{/if}
 
 <style>
   :global(:root[data-page="ambient"]), :global([data-page="ambient"] body) { background: transparent; }

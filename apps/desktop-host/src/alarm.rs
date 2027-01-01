@@ -624,6 +624,8 @@ pub enum About {
     Alarm,
     Timer,
     Rest,
+    #[cfg(target_os = "macos")]
+    Usage,
     /// Something that was asked for could not be done.
     Trouble,
     /// A notice of the phone, and a call on it.
@@ -672,14 +674,14 @@ fn show(app: &AppHandle, n: Note, token: Option<u64>) {
             icon: match n.about {
                 About::Alarm => "pager",
                 About::Timer => "timer",
-                About::Rest => "timer",
+                About::Rest | About::Usage => "timer",
                 About::Trouble => "close",
             }
             .into(),
             hue: match n.about {
                 About::Alarm => light::Hue::Coral,
                 About::Timer => light::Hue::Ember,
-                About::Rest => light::Hue::Lime,
+                About::Rest | About::Usage => light::Hue::Lime,
                 About::Trouble => light::Hue::Steel,
             },
             title: n.title,

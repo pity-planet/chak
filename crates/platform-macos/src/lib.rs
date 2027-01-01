@@ -376,6 +376,9 @@ impl PlatformAdapter for MacAdapter {
     fn local_offset(&self, at: i64) -> i32 {
         presence::local_offset(at)
     }
+    fn fetch_long(&self, url: &str, largest: usize) -> AppResult<Vec<u8>> {
+        net::fetch_long(url, largest)
+    }
     fn fetch(&self, url: &str) -> AppResult<Vec<u8>> {
         net::fetch(url)
     }
@@ -395,6 +398,19 @@ impl PlatformAdapter for MacAdapter {
         } else {
             Err(AppError::internal("파일을 열지 못했습니다."))
         }
+    }
+    fn clipboard_files(&self) -> Vec<std::path::PathBuf> {
+        clipboard::files(&clipboard::board())
+    }
+    fn set_clipboard_files(&self, paths: &[std::path::PathBuf]) -> AppResult<()> {
+        if clipboard::set_files(&clipboard::board(), paths) {
+            Ok(())
+        } else {
+            Err(AppError::internal("받은 파일을 클립보드에 넣지 못했습니다."))
+        }
+    }
+    fn copies_files(&self) -> bool {
+        true
     }
     fn clipboard_count(&self) -> Option<i64> {
         Some(clipboard::count())

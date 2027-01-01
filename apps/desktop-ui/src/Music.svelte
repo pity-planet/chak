@@ -66,7 +66,7 @@
     {#if navigator.userAgent.includes("Windows")}
       <div class="row"><span class="grow">브라우저 음악 허용</span><Switch checked={s.prefs.browserMusic} label="브라우저 음악 허용" onchange={(browserMusic) => set({ browserMusic })} /></div>
     {/if}
-    {#if !mac}<div class="row"><span class="grow">바탕화면에 리모컨 보기</span><Switch checked={s.prefs.remote !== false} label="바탕화면에 리모컨 보기" onchange={(remote) => set({ remote })} /></div>{/if}
+    <div class="row"><span class="grow">바탕화면에 리모컨 보기</span><Switch checked={s.prefs.remote !== false} label="바탕화면에 리모컨 보기" onchange={(remote) => set({ remote })} /></div>
     <div class="row"><span class="grow">재생 중에만 표시</span><Switch checked={s.prefs.onlyPlaying} label="재생 중에만 표시" onchange={(onlyPlaying) => set({ onlyPlaying })} /></div>
     <div class="row"><span class="grow">음악 소리에 맞춰 움직이기<span class="note" id="sound-why">{s.soundMissing ?? (s.prefs.sound && s.soundSilent ? "소리가 전달되지 않습니다. 시스템 설정 > 개인정보 보호 및 보안 > 화면 및 시스템 오디오 녹음에서 허용하세요." : "음악 앱의 소리 크기만 확인합니다. 녹음하거나 저장하지 않습니다.")}</span></span><Switch checked={s.prefs.sound} disabled={!!s.soundMissing} label="음악 소리에 맞춰 움직이기" describedby="sound-why" onchange={(sound) => set({ sound })} /></div>
     {#if s.prefs.scene !== "color"}<div class="row"><span class="grow">앨범 이미지 크기</span><div class="seg" role="radiogroup" aria-label="앨범 이미지 크기">{#each (s.prefs.scene === "cards" ? FRAMES : FRAMES.slice(0, 3)) as [id, name] (id)}<button type="button" role="radio" aria-checked={s.prefs.framing === id} onclick={() => set({ framing: id })}>{name}</button>{/each}</div></div>{/if}

@@ -130,7 +130,8 @@
   /** The settings are a window of their own; the panel makes room for it. */
   const openSettings = (at?: string) => act(async () => { menu = false; await call("surface.show", at ? { page: at } : {}); await leave(); });
   $effect(() => setEntry(prefs.edge));
-  function go(next: Page) {
+  function go(next: Page, fromHost = false) {
+    if (mac && !fromHost && !isSpecial(next)) void act(async () => { await call("slide.drag", { page: next }); });
     page = next;
     setTimeout(() => flow(entry(), 0), 30);
     menu = false;
@@ -159,7 +160,7 @@
     search?.focus();
     const stop = subscribe(({ type, payload }) => {
       const p = (payload ?? {}) as Record<string, unknown>;
-      if (type === "slide.navigate" && isPage(p["page"])) go(p["page"]);
+      if (type === "slide.navigate" && isPage(p["page"])) go(p["page"], true);
       else if (type === "slide.changed") prefs = payload as SlidePrefs;
       else if (type === "over.changed") { beside = (payload as OverState).items; seePhone(payload as OverState); }
       else if (type === "settings.changed") settings = payload as Settings;
@@ -538,7 +539,7 @@
     </section>
   {/if}
 </main>
-{#if !isSpecial(page) && navigator.userAgent.includes("Windows")}
+{#if !isSpecial(page) && (mac || navigator.userAgent.includes("Windows"))}
   <button type="button" class="resize" aria-label="기본 너비로 되돌리기" style:left={sheet && prefs.edge === "right" ? "0" : "auto"} style:right={sheet && prefs.edge === "right" ? "auto" : "0"} onpointerdown={resize} ondblclick={() => call("slide.drag", { page, width: 0, save: true })}></button>
 {/if}
 <Bar left={{ pic: "search", label: "검색", act: () => void act(async () => { await call("palette.toggle", {}); }) }} right={page === "dock" ? { pic: "ring", label: "원형으로 보기", act: () => { localStorage.setItem("palette.look", "ring"); void act(async () => { await call("palette.toggle", {}); }); } } : { pic: "today", label: "오늘", act: () => go("today") }}><Pill label="메뉴" open={menu} onclick={openMenu} /></Bar>

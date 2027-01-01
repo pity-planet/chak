@@ -66,7 +66,7 @@
     <div class="group">
       {#each a.favourites ?? [] as h (h.id)}
         <button class="row song" type="button" onclick={() => act(() => call("media.play", {id:h.id}))}>
-          <Pix name={h.player === "system" ? "loved" : "star"} size={14}/>
+          <Pix name={h.player === "system" || h.player === "apple_music" ? "loved" : "star"} size={14}/>
           <span class="grow">{h.title}</span><small>{h.artist}</small>
         </button>
       {:else}<p class="dim">즐겨찾기한 곡이 없습니다</p>{/each}
@@ -94,7 +94,7 @@
         <button class={["row", "song", h.what]} type="button" aria-label={h.what === "heard" ? `${h.title}, ${h.artist} 재생` : `${h.title}, ${h.what === "liked" ? "즐겨찾기에 추가함" : "즐겨찾기를 취소함"}`} onclick={() => act(() => call("media.play", { id: h.id }))}>
           <time datetime={h.at}>{hour(h.at)}</time>
           <span class="grow">{h.title}</span>
-          {#if h.what === "heard"}<small>{h.artist}</small>{:else}<small class="mark"><Pix name={h.player === "system" ? h.what === "liked" ? "loved" : "heart" : "star"} size={12} />{h.what === "liked" ? "즐겨찾기" : "즐겨찾기 취소"}</small>{/if}
+          {#if h.what === "heard"}<small>{h.artist}</small>{:else}<small class="mark"><Pix name={h.player === "system" || h.player === "apple_music" ? h.what === "liked" ? "loved" : "heart" : "star"} size={12} />{h.what === "liked" ? "즐겨찾기" : "즐겨찾기 취소"}</small>{/if}
         </button>
       {/each}
     </div>
