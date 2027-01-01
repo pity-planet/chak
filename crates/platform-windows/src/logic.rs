@@ -51,6 +51,57 @@ pub fn adjust(r: Rect, outer: Rect, visible: Rect) -> Option<[i32; 4]> {
     .then_some([x as _, y as _, w as _, h as _])
 }
 
+/// Whether a window as large as the screen is in full screen. An ordinary one that was only made so large has kept its
+/// title bar; with a taskbar that hides, that is every window that fills the screen. A store app keeps the bar in full
+/// screen, too, and can only be told where the taskbar takes room.
+pub fn without_frame(caption: bool, store_app: bool, no_taskbar: bool) -> bool {
+    !caption || store_app && !no_taskbar
+}
+#[test]
+fn a_window_that_fills_the_screen_is_not_full_screen() {
+    assert!(!without_frame(true, false, true) && !without_frame(true, false, false));
+    assert!(without_frame(false, false, true) && without_frame(true, true, false));
+    assert!(!without_frame(true, true, true));
+}
+
+/// Files that run instead of being shown.
+pub fn runs(path: &std::path::Path) -> bool {
+    const RUN: [&str; 24] = [
+        "exe",
+        "com",
+        "bat",
+        "cmd",
+        "ps1",
+        "psm1",
+        "vbs",
+        "vbe",
+        "js",
+        "jse",
+        "wsf",
+        "wsh",
+        "msi",
+        "msp",
+        "scr",
+        "hta",
+        "reg",
+        "cpl",
+        "pif",
+        "jar",
+        "msc",
+        "gadget",
+        "appref-ms",
+        "lnk",
+    ];
+    path.extension().is_some_and(|e| RUN.iter().any(|r| e.eq_ignore_ascii_case(r)))
+}
+#[test]
+fn programs_are_not_opened_like_papers() {
+    for (name, run) in [("a.EXE", true), ("설치.msi", true), ("b.pdf", false), ("폴더", false), ("c.exe.txt", false)]
+    {
+        assert_eq!(runs(std::path::Path::new(name)), run, "{name}");
+    }
+}
+
 #[derive(Default)]
 pub struct Filter {
     pub own: bool,
@@ -84,8 +135,8 @@ pub fn hardware_level(level: f64, min: u32, max: u32) -> Option<u32> {
         return None;
     }
     let span = f64::from(max - min);
-    let floor = ol_core::platform::MIN_BRIGHTNESS * span;
-    Some(min + (level.min(1.) * span).round().max(floor.ceil()) as u32)
+    // How low it may go is the choice of the person, and was looked at before. The lowest is where the screen goes dark.
+    Some(min + (level.clamp(0., 1.) * span).round() as u32)
 }
 pub fn panel_id(instance: &str) -> Option<String> {
     let (device, index) = instance.rsplit_once('_')?;
@@ -163,8 +214,8 @@ mod tests {
     }
     #[test]
     fn monitor_range() {
-        assert_eq!(hardware_level(0., 10, 111), Some(16));
-        assert_eq!(hardware_level(-1., 0, 100), Some(5));
+        assert_eq!(hardware_level(0., 10, 111), Some(10));
+        assert_eq!(hardware_level(-1., 0, 100), Some(0));
         assert_eq!(hardware_level(2., 10, 110), Some(110));
         assert_eq!(hardware_level(f64::NAN, 10, 110), None);
         assert_eq!(hardware_level(1., 20, 20), None);
@@ -255,17 +306,8 @@ pub fn selection(a: (i32, i32), b: (i32, i32)) -> Option<Rect> {
     adjust(r, r, r).map(|_| r)
 }
 
-pub fn meter(area: Rect, scale: f64, left: bool) -> Rect {
-    let w = (12. * scale).round();
-    let h = (176. * scale).round().min(area.h);
-    Rect::new(if left { area.x + 2. * w } else { area.x + area.w - 3. * w }, area.y + (area.h - h) / 2., w, h)
-}
-
 #[test]
-fn mixed_dpi_and_reverse_drag() {
-    let area = Rect::new(-1920., -200., 1920., 1080.);
-    assert_eq!(meter(area, 1.5, true).x, -1884.);
-    assert_eq!(meter(area, 2., false).x, -72.);
+fn reverse_drag() {
     assert_eq!(selection((20, 30), (-100, -50)), Some(Rect::new(-100., -50., 120., 80.)));
     assert!(selection((1, 1), (1, 10)).is_none());
 }

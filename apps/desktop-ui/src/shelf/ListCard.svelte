@@ -19,7 +19,7 @@
   }
   async function loadFiles() {
     files = await call("tray.list", { shots });
-    return files.length ? "" : shots ? "스크린샷 없음" : "파일 타일에 놓으세요";
+    return files.length ? "" : shots ? "스크린샷 없음" : "파일 없음";
   }
   onMount(() => {
     void perform(async () => {
@@ -58,7 +58,7 @@
       return report.refs.some(r => r.outcome === "failed") ? "일부 열기 실패" : "열었습니다";
     });
   }
-  function file(path:string, what:"open"|"drag"|"copy"|"convert"|"remove") {
+  function file(path:string, what:"open"|"reveal"|"drag"|"copy"|"convert"|"remove") {
     return perform(async () => {
       const index = files.findIndex(f => f.path === path);
       await call("tray.act", { shots, path, what });
@@ -91,12 +91,13 @@
     })}>{w.workflow.name}{w.running ? " · 실행 중" : ""}</button>
   {/each}
   {#each files as f (f.path)}
-    {const name = $derived(f.path.split("/").at(-1))}
+    {const name = $derived(f.path.split(/[\\/]/).at(-1))}
     <div class="item">
-      <button class="open" type="button" title={f.path} aria-label={f.path+" 열기"}
-        onpointerdown={e => { start = [e.clientX,e.clientY]; e.currentTarget.setPointerCapture(e.pointerId); }}
+      <button class="open" type="button" title={(f.path.includes("\\") ? name : f.path)+" · 폴더에서 보기 (Alt+클릭)"} aria-label={(f.path.includes("\\") ? name : f.path)+" 열기, Alt+클릭으로 폴더에서 보기"}
+        onpointerdown={e => { if (e.button !== 0) return; start = [e.clientX,e.clientY]; e.currentTarget.setPointerCapture(e.pointerId); }}
         onpointermove={e => drag(e,f.path)}
-        onclick={e => { if (!e.detail || start) void file(f.path,"open"); start = undefined; }}>
+        oncontextmenu={e => { e.preventDefault(); start = undefined; void file(f.path,"reveal"); }}
+        onclick={e => { if (!e.detail || start) void file(f.path,e.altKey ? "reveal" : "open"); start = undefined; }}>
         {#if f.image}<img src={f.image} alt="" draggable="false"/>{:else}{name}{/if}
       </button>
       <button type="button" aria-label={name+" 복사"} onclick={() => file(f.path,"copy")}>복사</button>

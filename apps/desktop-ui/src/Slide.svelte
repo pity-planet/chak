@@ -12,6 +12,7 @@
   import State from "./lib/State.svelte";
   import Twice from "./lib/Twice.svelte";
   import Bar from "./look/Bar.svelte";
+  import { liquid } from "./look/liquid";
   import Ground from "./look/Ground.svelte";
   import { pageHue } from "./look/hues";
   import { back } from "./look/alive";
@@ -21,11 +22,11 @@
   import Pill from "./look/Pill.svelte";
   import Pix from "./look/Pix.svelte";
 
-  const PAGES = [["today", "오늘"], ["windows", "창"], ["dock", "앱"], ["layouts", "프로젝트"], ["progress", "타이머와 AI"], ["recall", "복사 기록"], ["games", "게임"]] as const;
+  const PAGES = [["today", "오늘"], ["windows", "창"], ["dock", "앱"], ["layouts", "프로젝트"], ["progress", "타이머와 AI"], ["recall", "복사 기록"], ["pomodoro", "뽀모도로"]] as const;
   /** What the menu shows. The settings are a window of their own. */
   const MENU = [...PAGES.map(([id, name]) => ({ id, name, pic: id, hue: pageHue(id) })), { id: "settings", name: "설정", pic: "settings", hue: "steel" }] as const;
   /** Pages with a shape of their own, shown without the tab bar. */
-  const SPECIAL = ["now", "palette", "ring", "shot", "dial", "slider", "drop", "challenge", "confirm", "tile-memo", "tile-calc", "tile-clock", "tile-files", "tile-shots", "tile-projects", "tile-runs", "tile-media"] as const;
+  const SPECIAL = ["now", "palette", "ring", "shot", "dial", "slider", "drop", "challenge", "confirm", "tile-memo", "tile-calc", "tile-clock", "tile-calendar", "tile-weather", "tile-files", "tile-shots", "tile-projects", "tile-runs", "tile-media"] as const;
   type Page = (typeof PAGES)[number][0] | (typeof SPECIAL)[number];
   const isSpecial = (v: unknown): v is (typeof SPECIAL)[number] => SPECIAL.some((id) => id === v);
   const isPage = (v: unknown): v is Page => isSpecial(v) || PAGES.some(([id]) => id === v);
@@ -58,6 +59,9 @@
   let pending = $state(0);
   /** Null where this system cannot float other apps. */
   let beside = $state<OverState["items"] | null>(null);
+  /** Windows only: how the phone can be brought here. Nothing where it is among them already, or cannot be. */
+  let phone = $state<"ready" | "new" | null>(null);
+  const seePhone = (o: OverState) => { if (o.phone) phone = "ready"; else void call("near.get", {}).then((n) => (phone = n.paired ? null : "new"), () => (phone = null)); };
   let apps = $state<AppInfo[]>([]);
   let dock = $state<string[]>([]);
   let layouts = $state<Layout[]>([]);
@@ -71,8 +75,8 @@
 
   /** Hangs on the edge of the screen, with room above and below for the hollows it flows out of (flow.rs). */
   const mac = navigator.userAgent.includes("Mac");
-  const sheet = $derived(mac && !isSpecial(page) && prefs.mode === "docked");
-  $effect(() => { const d = document.documentElement.dataset; if (sheet) d["sheet"] = prefs.edge; else if (mac && (page === "now" || page === "palette" || page === "shot" || page === "confirm" || page === "challenge")) d["sheet"] = "top"; else delete d["sheet"]; });
+  const sheet = $derived(!isSpecial(page) && prefs.mode === "docked");
+  $effect(() => { const d = document.documentElement.dataset; if (sheet) d["sheet"] = prefs.edge; else if ((page === "now" || page === "palette" || page === "shot" || page === "confirm" || page === "challenge")) d["sheet"] = "top"; else delete d["sheet"]; });
   $effect(() => paint(settings));
   // What went wrong stays until the next thing is done.
   let bad = $state(false);
@@ -95,7 +99,7 @@
   }
 
   async function load() {
-    if (page === "windows" || page === "dock") beside = await call("over.list", {}).then((o) => o.items, () => null);
+    if (page === "windows" || page === "dock") beside = await call("over.list", {}).then((o) => { seePhone(o); return o.items; }, () => null);
     if (page === "windows") {
       try {
         [front, windows] = await Promise.all([call("window.foreground", {}), call("window.list", {})]);
@@ -157,7 +161,7 @@
       const p = (payload ?? {}) as Record<string, unknown>;
       if (type === "slide.navigate" && isPage(p["page"])) go(p["page"]);
       else if (type === "slide.changed") prefs = payload as SlidePrefs;
-      else if (type === "over.changed") beside = (payload as OverState).items;
+      else if (type === "over.changed") { beside = (payload as OverState).items; seePhone(payload as OverState); }
       else if (type === "settings.changed") settings = payload as Settings;
       else if (type === "slide.visibility" && !p["visible"]) {
         shown = false;
@@ -173,7 +177,10 @@
         if (perf) painted();
       }
     }, () => void refresh());
+    // On the Mac the window server lets the panel flow.
+    const still = mac ? null : liquid(() => call("slide.flow", {}), "slide.flow");
     return () => {
+      still?.();
       void stop.then((f) => f());
     };
   });
@@ -210,7 +217,8 @@
   });
   const leave = async () => { if (!prefs.pinned) await call("slide.hide", {}); };
   const openWindow = (w: WindowInfo) => act(async () => { await call("window.activate", { id: w.id }); await leave(); });
-  const openApp = (a: AppInfo) => act(async () => { const r = await call("apps.launch", { id: a.id }); if (!r?.asked) await leave(); });
+  /** Where the list was opened to put an app into Slide Over, that is where it goes. */
+  const openApp = (a: AppInfo) => act(async () => { if ((await call("over.list", {}).catch(() => null))?.adding) { await call("over.open_app", { id: a.id }); return; } const r = await call("apps.launch", { id: a.id }); if (!r?.asked) await leave(); });
   /** Another place or another window for a slot: the old one is let go first, which puts its window back. */
   const again = (s: Slot, to: { edge?: Slot["edge"]; fold?: Slot["fold"]; id?: string | null }) => slotAct(async () => {
     await call("window.release_slot", { slot: s.id });
@@ -284,6 +292,29 @@
 
   const outcomeText = { done: "완료", partial: "일부만 맞춤", refused: "이 앱은 옮길 수 없음", app_not_running: "앱이 열려 있지 않음", window_missing: "창이 없음", failed: "실패" } as const;
   const slotText = { folded: "접혀 있음", shown: "펼쳐져 있음", stale: "창이 닫혔음" } as const;
+  function resize(e: PointerEvent) {
+    if (e.button !== 0) return;
+    const grip = e.currentTarget as HTMLButtonElement;
+    grip.setPointerCapture(e.pointerId);
+    const start = window.innerWidth;
+    const side = sheet && prefs.edge === "right" ? -1 : 1;
+    const current = page;
+    let shifted = false;
+    let last = e;
+    const change = (p: PointerEvent, save: boolean) => {
+      const width = start + side * (p.screenX - e.screenX);
+      if (!save && Math.abs(width - start) < 2 && !shifted) return;
+      if (Math.abs(p.screenX - e.screenX) >= 2 || shifted) {
+        shifted = true;
+        void call("slide.drag", { page: current, width: Math.max(1, width), save });
+      }
+    };
+    grip.onpointermove = p => { last = p; change(p, false); };
+    grip.onlostpointercapture = () => {
+      grip.onpointermove = null;
+      change(last, true);
+    };
+  }
 </script>
 
 <svelte:window onkeydown={onWindowKey} />
@@ -308,8 +339,8 @@
   {#if shown}{#key page}<Lazy load={() => import("./Tile.svelte")} props={{ tile: page.slice(5) as import("./shelf/tiles").ListTile, act }} />{/key}{/if}
 {:else if page === "tile-media"}
   {#if shown}<Lazy load={() => import("./Tile.svelte")} props={{ tile: "media", act }} />{/if}
-{:else if page === "tile-memo" || page === "tile-calc" || page === "tile-clock"}
-  {#key page}<Lazy load={() => import("./Tile.svelte")} props={{ tile: page === "tile-memo" ? "memo" : page === "tile-calc" ? "calc" : "clock", act }} />{/key}
+{:else if page === "tile-memo" || page === "tile-calc" || page === "tile-clock" || page === "tile-calendar" || page === "tile-weather"}
+  {#key page}<Lazy load={() => import("./Tile.svelte")} props={{ tile: page === "tile-calendar" ? "calendar" : page === "tile-weather" ? "weather" : page === "tile-memo" ? "memo" : page === "tile-calc" ? "calc" : "clock", act }} />{/key}
 {:else}
 <Ground hue={pageHue(page)} x={0.22} y={0.03} root={sheet ? [prefs.edge] : []} />
 <!-- The pointer handler only moves the panel; every function inside has its own control. -->
@@ -382,7 +413,7 @@
           {/if}
         </section>
         {#if beside}
-          {#if beside.length}
+          {#if beside.length || phone}
             <h2>Slide Over 앱</h2>
             <section class="group">
               {#each beside as o (o.slot)}
@@ -393,6 +424,13 @@
                   <button class="btn" type="button" onclick={() => act(async () => { beside = (await call("over.remove", { slot: o.slot })).items; })}>제거</button>
                 </div>
               {/each}
+              {#if phone}
+                <div class="row">
+                  <Pix name="phone" size={20} />
+                  <span class="grow"><b>아이폰</b><small>{phone === "ready" ? "화면을 옆에 띄우고 조작합니다" : "처음 한 번 페어링하면 여기서 바로 엽니다"}</small></span>
+                  <button class="btn strong" type="button" onclick={() => (phone === "ready" ? act(async () => { await call("over.tool", { what: "phone" }); await leave(); }) : openSettings("iphone"))}>{phone === "ready" ? "연결" : "페어링"}</button>
+                </div>
+              {/if}
             </section>
           {/if}
         {:else if slots.length}
@@ -427,7 +465,7 @@
               </button>
               {#if beside && !w.fullscreen}<button class="star" type="button" aria-label={`${w.appName} Slide Over로 열기`} title="Slide Over로 열기" onclick={() => floatWindow(w.id)}><Pix name="beside" size={13} /></button>{/if}
               {#if !w.minimized}<button class="star" type="button" aria-label={`${w.appName} 최소화`} title="최소화" onclick={() => act(async () => { await call("window.minimize", { id: w.id, minimized: true }); await load(); })}><Pix name="minus" size={13} /></button>{/if}
-              <button class="star" type="button" aria-label={closing === w.id ? `${w.appName} 창을 정말 닫을까요?` : `${w.appName} 창 닫기`} title={closing === w.id ? "한 번 더 누르면 닫습니다" : "닫기"} onblur={() => (closing = null)} onpointerleave={() => (closing = null)} onclick={() => { if (closing !== w.id) { closing = w.id; return; } closing = null; void act(async () => { await call("window.close", { id: w.id }); await load(); }); }}>{#if closing === w.id}<b class="sure">닫기</b>{:else}<Pix name="close" size={12} />{/if}</button>
+              <button class="star" type="button" aria-label={closing === w.id ? `${w.appName} 창을 정말 닫을까요?` : `${w.appName} 창 닫기`} title={closing === w.id ? "닫기 확인" : "닫기"} onblur={() => (closing = null)} onpointerleave={() => (closing = null)} onclick={() => { if (closing !== w.id) { closing = w.id; return; } closing = null; void act(async () => { await call("window.close", { id: w.id }); await load(); }); }}>{#if closing === w.id}<b class="sure">닫기</b>{:else}<Pix name="close" size={12} />{/if}</button>
             </div>
           {/each}
         </section>
@@ -465,8 +503,8 @@
     {:else}
       <p class="dim pad">{query ? "검색 결과가 없습니다" : ""}</p>
     {/if}
-  {:else if page === "games"}
-    <Gate id="games" pic="games" name="게임" hue="lime" {act}><Lazy load={() => import("./games/Games.svelte")} props={{ act }} /></Gate>
+  {:else if page === "pomodoro"}
+    <Gate id="focus" pic="timer" name="뽀모도로" hue="lime" {act}><Lazy load={() => import("./Pomodoro.svelte")} props={{ act }} /></Gate>
   {:else if page === "recall"}
     <Lazy load={() => import("./Recall.svelte")} props={{ act, onset: () => void openSettings("recall") }} />
   {:else if page === "progress"}
@@ -500,12 +538,17 @@
     </section>
   {/if}
 </main>
+{#if !isSpecial(page) && navigator.userAgent.includes("Windows")}
+  <button type="button" class="resize" aria-label="기본 너비로 되돌리기" style:left={sheet && prefs.edge === "right" ? "0" : "auto"} style:right={sheet && prefs.edge === "right" ? "auto" : "0"} onpointerdown={resize} ondblclick={() => call("slide.drag", { page, width: 0, save: true })}></button>
+{/if}
 <Bar left={{ pic: "search", label: "검색", act: () => void act(async () => { await call("palette.toggle", {}); }) }} right={page === "dock" ? { pic: "ring", label: "원형으로 보기", act: () => { localStorage.setItem("palette.look", "ring"); void act(async () => { await call("palette.toggle", {}); }); } } : { pic: "today", label: "오늘", act: () => go("today") }}><Pill label="메뉴" open={menu} onclick={openMenu} /></Bar>
 {/if}
 <div class="notice" role="status" aria-live="polite">{notice}</div>
 {/if}
 
 <style>
+  .resize:hover { background:color-mix(in srgb,currentColor 9%,transparent); border-radius:4px }
+  .resize { position:fixed; right:0; top:12%; bottom:12%; width:8px; padding:0; background:transparent; border:none; cursor:ew-resize; touch-action:none; z-index:20 }
   :global(#app) { display: flex; flex-direction: column; } :global(:root:is([data-sheet="left"], [data-sheet="right"])) :global(#app) { padding-block: var(--end); }
   header { position: relative; z-index: 6; display: flex; align-items: center; gap: 2px; padding: 16px 12px 10px 20px; flex: none; }
   h1 { flex: 1; margin: 0; }

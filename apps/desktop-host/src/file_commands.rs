@@ -293,13 +293,48 @@ fn on(spec: CommandSpec) -> CommandSpec {
 }
 
 /// Files from elsewhere in the app, held for the next tool.
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn hold(app: &AppHandle, paths: &[PathBuf]) {
     app.state::<Arc<Files>>().take(paths);
 }
+/// Files over a window of ours, wherever they come from.
+#[cfg(windows)]
+fn catch(app: &AppHandle) {
+    use ol_platform_windows::catch::{self, Event};
+    let h = app.clone();
+    // Whoever carries the files waits for our answer, and that may be the thread of our own windows. So nothing is asked
+    // of them while it waits.
+    let (tx, rx) = std::sync::mpsc::channel();
+    catch::watch(Arc::new(move |window, event, x, y| {
+        let _ = tx.send((window, event, x, y));
+    }));
+    let work = move |(window, event, x, y): (isize, Event, f64, f64)| {
+        let label = h.webview_windows().into_iter().find(|(_, w)| w.hwnd().is_ok_and(|w| w.0 as isize == window));
+        let Some((label, _)) = label else { return };
+        let position = tauri::PhysicalPosition::new(x, y);
+        let event = match event {
+            Event::Enter(paths) => DragDropEvent::Enter { paths, position },
+            Event::Over => DragDropEvent::Over { position },
+            Event::Drop(paths) => DragDropEvent::Drop { paths, position },
+            Event::Leave => DragDropEvent::Leave,
+        };
+        match (label.as_str(), &event) {
+            ("shelf", DragDropEvent::Drop { paths, .. }) => crate::bar::drop_files(&h, paths, x, y),
+            ("main", e) => crate::share::on_drag(&h, e),
+            ("slide", e) => on_drag(&h, e),
+            _ => {}
+        }
+    };
+    let _ = std::thread::Builder::new().name("dropped".into()).spawn(move || rx.into_iter().for_each(work));
+}
 pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
+    #[cfg(windows)]
+    catch(handle);
+    #[cfg_attr(windows, allow(unused_variables))]
     let plugin = tauri::plugin::Builder::<tauri::Wry>::new("file-events")
         .on_event(|h, event| match event {
+            // On Windows nothing of a drag reaches the page, see `catch`.
+            #[cfg(not(windows))]
             tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::DragDrop(d), .. } if label != "slide" => {
                 #[cfg(target_os = "macos")]
                 if label == "shelf" {

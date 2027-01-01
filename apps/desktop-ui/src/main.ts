@@ -1,8 +1,11 @@
 import { mount } from "svelte";
 import { repairQuickClicks } from "./lib/quick-click";
 import { enliven } from "./look/alive";
+import { CORNER } from "./look/drop";
 import "./app.css";
+import "#font.css";
 
+document.documentElement.style.setProperty("--corner", CORNER + "px");
 const target = document.getElementById("app");
 if (!target) throw new Error("missing mount point");
 
@@ -22,6 +25,14 @@ const PAGES = {
   ambient: () => import("./Ambient.svelte"),
   pip: () => import("./Pip.svelte"),
   shelf: () => import("./Shelf.svelte"),
+  air: () => import("./Air.svelte"),
+  note: () => import("./Note.svelte"),
+  rim: () => import("./Rim.svelte"),
+  nub: () => import("./Nub.svelte"),
+  menu: () => import("./Popup.svelte"),
+  greeting: () => import("./Greeting.svelte"),
+  hud: () => import("./Hud.svelte"),
+  meter: () => import("./Meter.svelte"),
   main: () => import("./App.svelte"),
 };
 const name = document.documentElement.dataset["page"] ?? "main";

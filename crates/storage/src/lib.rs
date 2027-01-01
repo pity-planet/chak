@@ -51,6 +51,16 @@ pub struct Item {
     pub updated_at: String,
 }
 
+/// Full metadata for a note row, kept stable for future cloud sync.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteRow {
+    pub id: String,
+    pub body: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub deleted_at: Option<String>,
+}
+
 /// What happened to a song.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -121,6 +131,9 @@ fn io(e: std::io::Error) -> AppError {
 }
 fn stamp() -> String {
     ol_core::now_rfc3339().chars().filter(char::is_ascii_alphanumeric).collect()
+}
+fn parse_rfc3339(at: &str) -> Option<time::OffsetDateTime> {
+    time::OffsetDateTime::parse(at, &time::format_description::well_known::Rfc3339).ok()
 }
 
 fn connect(path: &Path) -> rusqlite::Result<Connection> {
@@ -294,6 +307,12 @@ impl Store {
         }
         Ok(out)
     }
+    /// Whether it was ever turned on or off by hand.
+    pub fn module_decided(&self, module: ModuleId) -> AppResult<bool> {
+        self.conn
+            .query_row("SELECT EXISTS(SELECT 1 FROM modules WHERE id=?1)", [module.as_str()], |r| r.get(0))
+            .map_err(db)
+    }
     pub fn set_module(&self, module: ModuleId, enabled: bool) -> AppResult<()> {
         self.conn
             .execute(
@@ -452,6 +471,84 @@ impl Store {
         Ok(())
     }
 
+    /// Notes sorted newest-first by `updated_at` (or `deleted_at` when listing recently deleted).
+    pub fn notes(&self, deleted: bool) -> AppResult<Vec<NoteRow>> {
+        let mut q = self
+            .conn
+            .prepare(
+                "SELECT id,body,created_at,updated_at,deleted_at FROM items
+                 WHERE kind='note' AND (deleted_at IS NOT NULL)=?1",
+            )
+            .map_err(db)?;
+        let rows = q
+            .query_map([deleted], |r| {
+                Ok(NoteRow {
+                    id: r.get(0)?,
+                    body: r.get(1)?,
+                    created_at: r.get(2)?,
+                    updated_at: r.get(3)?,
+                    deleted_at: r.get(4)?,
+                })
+            })
+            .map_err(db)?;
+        let mut out: Vec<NoteRow> = rows.collect::<Result<_, _>>().map_err(db)?;
+        let stamp_of = |row: &NoteRow| {
+            let raw = if deleted { row.deleted_at.as_deref().unwrap_or(&row.updated_at) } else { &row.updated_at };
+            (parse_rfc3339(raw).map_or(i128::MIN, time::OffsetDateTime::unix_timestamp_nanos), raw.to_owned())
+        };
+        out.sort_by(|a, b| stamp_of(b).cmp(&stamp_of(a)).then_with(|| a.id.cmp(&b.id)));
+        Ok(out)
+    }
+
+    pub fn note_body(&self, id: &str) -> AppResult<Option<(String, Option<String>)>> {
+        self.conn
+            .query_row("SELECT body, deleted_at FROM items WHERE id=?1 AND kind='note'", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()
+            .map_err(db)
+    }
+
+    /// Permanently deletes soft-deleted notes older than `days`.
+    pub fn purge_expired_notes(&self, days: i64) -> AppResult<usize> {
+        let cutoff = time::OffsetDateTime::now_utc() - time::Duration::days(days.max(0));
+        self.purge_notes_before(cutoff)
+    }
+
+    fn purge_notes_before(&self, cutoff: time::OffsetDateTime) -> AppResult<usize> {
+        let mut q = self
+            .conn
+            .prepare("SELECT id, deleted_at FROM items WHERE kind='note' AND deleted_at IS NOT NULL")
+            .map_err(db)?;
+        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(db)?;
+        let expired: Vec<String> = rows
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db)?
+            .into_iter()
+            .filter_map(|(id, at)| parse_rfc3339(&at).is_some_and(|t| t <= cutoff).then_some(id))
+            .collect();
+        drop(q);
+        let mut removed = 0usize;
+        for id in expired {
+            removed += self.conn.execute("DELETE FROM items WHERE id=?1 AND kind='note'", [id]).map_err(db)?;
+        }
+        Ok(removed)
+    }
+
+    pub fn remove_note_permanently(&self, id: &str, only_deleted: bool) -> AppResult<bool> {
+        self.conn
+            .execute(
+                "DELETE FROM items WHERE id=?1 AND kind='note' AND (?2=0 OR deleted_at IS NOT NULL)",
+                params![id, only_deleted],
+            )
+            .map(|n| n > 0)
+            .map_err(db)
+    }
+
+    pub fn clear_deleted_notes(&self) -> AppResult<usize> {
+        self.conn.execute("DELETE FROM items WHERE kind='note' AND deleted_at IS NOT NULL", []).map_err(db)
+    }
+
     /// Id and time are given here.
     pub fn add_song(&self, s: &Song) -> AppResult<()> {
         self.conn
@@ -466,6 +563,23 @@ impl Store {
             .map_err(db)
     }
     /// Those that were heard, the latest first; with an id, only that one, whatever it is.
+    /// Latest explicit state across days, ignoring playback events.
+    pub fn favourites(&self) -> AppResult<Vec<Song>> {
+        self.songs_where(
+            "what='liked' AND id IN (SELECT max(id) FROM songs WHERE what IN ('liked','unliked')
+             GROUP BY player,title,artist,album) ORDER BY id DESC",
+            &[],
+        )
+    }
+
+    pub fn last_favourite(&self, player: &str, title: &str, artist: &str, album: &str) -> AppResult<Option<bool>> {
+        let rows = self.songs_where(
+            "player=?1 AND title=?2 AND artist=?3 AND album=?4 AND what!='heard' ORDER BY id DESC LIMIT 1",
+            &[&player, &title, &artist, &album],
+        )?;
+        Ok(rows.first().map(|s| s.what == SongEvent::Liked))
+    }
+
     pub fn songs(&self, limit: u32, id: Option<i64>) -> AppResult<Vec<Song>> {
         self.songs_where("(?2 IS NULL AND what='heard') OR id=?2 ORDER BY id DESC LIMIT ?1", params![limit, id])
     }
@@ -606,6 +720,71 @@ mod tests {
     }
 
     #[test]
+    fn notes_sort_by_modified_time_and_keep_identity() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Store::open(d.path()).unwrap();
+        s.put_item("note-1", "note", r#"{"text":"첫 메모"}"#).unwrap();
+        s.put_item("note-2", "note", r#"{"text":"둘째 메모"}"#).unwrap();
+        s.conn
+            .execute(
+                "UPDATE items SET created_at='2026-12-01T00:00:00Z', updated_at='2026-12-20T09:00:00Z' WHERE id='note-1'",
+                [],
+            )
+            .unwrap();
+        s.conn
+            .execute(
+                "UPDATE items SET created_at='2026-12-02T00:00:00Z', updated_at='2026-12-21T09:00:00Z' WHERE id='note-2'",
+                [],
+            )
+            .unwrap();
+        let rows = s.notes(false).unwrap();
+        assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["note-2", "note-1"]);
+        // Editing note-1 preserves its id and created_at while updating updated_at.
+        s.put_item("note-1", "note", r#"{"text":"고친 첫 메모","pinned":true}"#).unwrap();
+        let rows = s.notes(false).unwrap();
+        assert_eq!(rows[0].id, "note-1");
+        assert_eq!(rows[0].created_at, "2026-12-01T00:00:00Z");
+        assert_ne!(rows[0].updated_at, "2026-12-20T09:00:00Z");
+        assert!(rows[0].deleted_at.is_none());
+    }
+
+    #[test]
+    fn deleted_notes_expire_after_thirty_days_and_can_be_cleared() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Store::open(d.path()).unwrap();
+        for id in ["live", "recent", "old"] {
+            s.put_item(id, "note", &format!(r#"{{"text":"{id}"}}"#)).unwrap();
+        }
+        s.conn.execute("UPDATE items SET deleted_at='2026-12-20T00:00:00Z' WHERE id='recent'", []).unwrap();
+        s.conn.execute("UPDATE items SET deleted_at='2026-11-29T23:59:59Z' WHERE id='old'", []).unwrap();
+        let cutoff = parse_rfc3339("2026-11-30T00:00:00Z").unwrap();
+        assert_eq!(s.purge_notes_before(cutoff).unwrap(), 1);
+        assert_eq!(s.notes(false).unwrap().iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["live"]);
+        assert_eq!(s.notes(true).unwrap().iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["recent"]);
+        assert!(!s.remove_note_permanently("live", true).unwrap());
+        assert!(s.note_body("live").unwrap().is_some());
+        assert_eq!(s.clear_deleted_notes().unwrap(), 1);
+        assert!(s.notes(true).unwrap().is_empty());
+        assert!(s.remove_note_permanently("live", false).unwrap());
+        assert!(s.notes(false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn existing_v4_notes_survive_upgrade() {
+        let d = tempfile::tempdir().unwrap();
+        {
+            let s = Store::open_with(d.path(), &MIGRATIONS[..4]).unwrap();
+            s.put_item("legacy-1", "note", r#"{"text":"예전 메모"}"#).unwrap();
+        }
+        let s = Store::open(d.path()).unwrap();
+        let rows = s.notes(false).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "legacy-1");
+        assert_eq!(rows[0].body, r#"{"text":"예전 메모"}"#);
+        assert!(rows[0].deleted_at.is_none());
+    }
+
+    #[test]
     fn failed_files_are_not_undoable() {
         let d = tempfile::tempdir().unwrap();
         let s = Store::open(d.path()).unwrap();
@@ -639,6 +818,9 @@ mod tests {
         let s = Store::open(d.path()).unwrap();
         assert_eq!(s.setting("theme").unwrap().as_deref(), Some("light"));
         assert_eq!(s.enabled_modules().unwrap(), BTreeSet::from([ModuleId::File]));
+        // What was turned off stays decided; what was never touched is not.
+        let decided = |m| s.module_decided(m).unwrap();
+        assert!(decided(ModuleId::File) && decided(ModuleId::Flow) && !decided(ModuleId::Window));
     }
 
     #[test]
@@ -780,6 +962,13 @@ mod tests {
         );
         // The list of what was heard has nothing else in it.
         assert_eq!(s.songs(9, None).unwrap().len(), 3);
+        assert!(s.favourites().unwrap().is_empty());
+        let mut favourite = of[2].clone();
+        s.add_song(&favourite).unwrap();
+        assert_eq!(s.favourites().unwrap().len(), 1);
+        favourite.what = SongEvent::Unliked;
+        s.add_song(&favourite).unwrap();
+        assert!(s.favourites().unwrap().is_empty());
         assert!(s.songs_of("x' OR 1", 540).unwrap().is_empty());
     }
 

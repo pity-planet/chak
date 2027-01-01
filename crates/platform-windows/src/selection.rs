@@ -9,11 +9,135 @@ use windows::{
     },
 };
 
+/// Walk the z order once, before the picker creates any windows.
+pub(crate) fn capture_windows() -> Vec<(isize, ol_core::window::Rect)> {
+    use windows::core::BOOL;
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    extern "system" fn visit(h: HWND, data: LPARAM) -> BOOL {
+        // SAFETY: EnumWindows is synchronous. Only copy the handle and DWM bounds.
+        unsafe {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let mut cloak = 0u32;
+            let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+            if pid == std::process::id()
+                || !IsWindowVisible(h).as_bool()
+                || IsIconic(h).as_bool()
+                || desktop(h)
+                || ex & WS_EX_TRANSPARENT.0 != 0
+                || DwmGetWindowAttribute(h, DWMWA_CLOAKED, (&raw mut cloak).cast(), 4).is_err()
+                || cloak != 0
+            {
+                return BOOL(1);
+            }
+            let mut name = [0; 64];
+            GetClassNameW(h, &mut name);
+            if matches!(crate::displays::wide(&name).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+                return BOOL(1);
+            }
+            if let Some((_, r)) = crate::windows::frames(h) {
+                let found = &mut *(data.0 as *mut Vec<(isize, ol_core::window::Rect)>);
+                found.push((h.0 as isize, r));
+            }
+        }
+        BOOL(1)
+    }
+    let mut found = Vec::new();
+    // SAFETY: vector is uniquely borrowed during enumeration.
+    let _ = unsafe { EnumWindows(Some(visit), LPARAM((&raw mut found) as isize)) };
+    found
+}
+
 pub fn explorer(h: HWND) -> bool {
     let mut name = [0; 64];
     // SAFETY: class buffer length is provided by the slice.
     unsafe { GetClassNameW(h, &mut name) };
     matches!(crate::displays::wide(&name).as_str(), "CabinetWClass" | "ExploreWClass")
+}
+/// The window behind all others, or the one that carries the icons on it.
+pub fn desktop(h: HWND) -> bool {
+    let mut name = [0; 64];
+    // SAFETY: class buffer length is provided by the slice.
+    unsafe { GetClassNameW(h, &mut name) };
+    matches!(crate::displays::wide(&name).as_str(), "Progman" | "WorkerW")
+}
+/// The list of files a window of the Explorer shows, or that of the desktop.
+fn view(h: HWND) -> Option<IFolderView2> {
+    // SAFETY: interfaces of this apartment.
+    unsafe {
+        let shell: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).ok()?;
+        let within = |d: IDispatch| {
+            let services: IServiceProvider = d.cast().ok()?;
+            let browser: IShellBrowser = services.QueryService(&SID_STopLevelBrowser).ok()?;
+            browser.QueryActiveShellView().ok()
+        };
+        if desktop(h) {
+            let (none, mut found) = (VARIANT::default(), 0);
+            let d = shell.FindWindowSW(&none, &none, SWC_DESKTOP, &mut found, SWFO_NEEDDISPATCH).ok()?;
+            return within(d)?.cast().ok();
+        }
+        // Every tab is a window of its own there; only one of them is to be seen.
+        (0..shell.Count().ok()?).find_map(|i| {
+            let d = shell.Item(&VARIANT::from(i)).ok()?;
+            let browser: IWebBrowser2 = d.cast().ok()?;
+            if browser.HWND().ok()?.0 as usize != h.0 as usize {
+                return None;
+            }
+            let v = within(d)?;
+            IsWindowVisible(v.GetWindow().ok()?).as_bool().then(|| v.cast().ok())?
+        })
+    }
+}
+/// The name of the item of a list at a place.
+fn name_at(p: POINT) -> Option<String> {
+    // SAFETY: interfaces of this apartment, asked for what lies at a point.
+    unsafe {
+        let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        let walker = automation.ControlViewWalker().ok()?;
+        let mut e = automation.ElementFromPoint(p).ok()?;
+        for _ in 0..4 {
+            let kind = e.CurrentControlType().ok()?;
+            if kind == UIA_ListItemControlTypeId || kind == UIA_DataItemControlTypeId {
+                return String::try_from(&e.CurrentName().ok()?).ok().filter(|n| !n.is_empty());
+            }
+            e = walker.GetParentElement(&e).ok()?;
+        }
+        None
+    }
+}
+/// The file at a place, with all that are chosen when it is one of them.
+pub fn at(h: HWND, p: POINT) -> Selected {
+    // So many are looked through at most: a press must not wait.
+    const MOST: i32 = 4000;
+    let h = h.0 as usize;
+    let found = crate::apps::shell(move |_| {
+        let look = || {
+            let name = name_at(p)?;
+            let view = view(HWND(h as _))?;
+            // SAFETY: interfaces of this apartment; the names are given back once read.
+            unsafe {
+                let path = |i: &IShellItem| crate::apps::string(i.GetDisplayName(SIGDN_FILESYSPATH)).map(PathBuf::from);
+                let named = |i: &IShellItem| {
+                    crate::apps::string(i.GetDisplayName(SIGDN_NORMALDISPLAY)).is_some_and(|n| n == name)
+                };
+                if let Ok(chosen) = view.GetSelection(false) {
+                    let all: Vec<IShellItem> =
+                        (0..chosen.GetCount().unwrap_or(0)).filter_map(|i| chosen.GetItemAt(i).ok()).collect();
+                    if all.iter().any(named) {
+                        return Some(all.iter().filter_map(path).collect::<Vec<_>>());
+                    }
+                }
+                let count = view.ItemCount(SVGIO_ALLVIEW).ok()?.min(MOST);
+                let one = (0..count).filter_map(|i| view.GetItem::<IShellItem>(i).ok()).find(named)?;
+                Some(vec![path(&one)?])
+            }
+        };
+        Ok(look().unwrap_or_default())
+    });
+    match found {
+        Ok(f) if !f.is_empty() => Selected::Files(f),
+        _ => Selected::Nothing,
+    }
 }
 pub fn files(h: HWND, strict: bool) -> Option<(HWND, Vec<PathBuf>)> {
     // SAFETY: apartment-local interfaces, visible child view of the requested foreground frame only.

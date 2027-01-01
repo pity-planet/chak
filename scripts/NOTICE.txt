@@ -1,0 +1,23 @@
+Chak for Windows - AirDrop components
+
+Chak starts the radio and AWDL daemon as separate programs.
+
+winawdl_radio.exe (iwxradio) - GPL-2.0-only, iwxradio-GPL-2.0.txt
+driver/ (regproxy) - MIT, winawdl.txt
+Source for both: https://github.com/zheznanohana/nekodrop/tree/v3.8.5
+
+awdld.exe - GPL-3.0-or-later, OWL on Windows, OWL-COPYING.txt
+https://github.com/raph559/winawdl/tree/0db7031589dc2bca03c0893db341176376962047
+OWL: https://github.com/seemoo-lab/owl
+Patch: https://github.com/zheznanohana/nekodrop/blob/v3.8.5/scripts/patch-awdl.py
+winawdl MIT notices: winawdl.txt
+
+wintun.dll - Wintun Prebuilt Binaries License, wintun.txt
+https://www.wintun.net/ and https://git.zx2c4.com/wintun/
+
+tap/ - tap-windows6, GPL-2.0, tap-windows.txt
+https://github.com/OpenVPN/tap-windows6
+
+firmware/ - Intel wireless firmware, Intel redistribution terms in
+../firmware/LICENCE.iwlwifi_firmware
+https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/

@@ -1,18 +1,23 @@
 <script lang="ts">
   /** Shortcuts: all of them, or only those of one page. */
   import { onMount } from "svelte";
-  import { call, subscribe, type Hotkey } from "../lib/api";
+  import { call, subscribe, type Hotkey, type SpecialKeys } from "../lib/api";
   import { keyCaps, toAccelerator } from "../lib/keys";
+  import Remap from "./Remap.svelte";
+  import Switch from "../lib/Switch.svelte";
   import Pix from "../look/Pix.svelte";
   import type { Act } from "./index";
   import { mac } from "./prefs.svelte";
   let { act, only }: { act: Act; only?: readonly string[] | undefined } = $props();
   let all = $state<Hotkey[]>([]);
   let recording = $state<string | null>(null);
+  /** Null where there is no such choice. */
+  let special = $state<SpecialKeys | null>(null);
   const shown = $derived(only ? all.filter((h) => only.includes(h.action)) : all);
   onMount(() => {
     const load = () => void call("hotkeys.list", {}).then((l) => (all = l), () => {});
     load();
+    if (!mac && !only) void call("keys.special", {}).then((k) => { if (typeof k === "object") special = k; }, () => {});
     const stop = subscribe(({ type }) => { if (type === "hotkeys.changed" || type === "modules.changed") load(); }, load);
     return () => void stop.then((f) => f());
   });
@@ -27,9 +32,20 @@
     recording = null;
     void set(action, accelerator);
   }
+  /** What a key of the upper row can do. The keyboard decides which it is; every one can be chosen anew. */
+  const DOES = [["none", "그대로"], ["mute", "음소거"], ["softer", "소리 작게"], ["louder", "소리 크게"], ["mic", "마이크"], ["darker", "어둡게"], ["lighter", "밝게"], ["screens", "화면 전환"], ["play", "재생"]] as const;
+  const put = (row: SpecialKeys["row"]) => act(async () => { const k = await call("keys.set_special", { row }); if (typeof k === "object") special = k; });
 </script>
 
 <svelte:window onkeydowncapture={key} />
+
+{#if special}
+  <div class="group">
+    <Remap bind:special {act} />
+    <div class="row"><span class="grow">기능 키(F1~F12)를 Chak이 바로 받기<span class="why" id="why-row">{special.lock === null ? "밝기 키가 느린 노트북에서 켜세요. Fn+Esc 등으로 Fn 잠금도 켜야 합니다. 방법은 제조사마다 다릅니다." : "밝기 키가 바로 반응합니다. Fn 잠금은 Chak이 켜고, 끄면 되돌립니다."} 원래 F키는 Windows 키와 함께 누르세요.</span></span><Switch checked={special.row.on} label="기능 키를 Chak이 바로 받기" describedby="why-row" onchange={(on) => put({ ...special!.row, on })} /></div>
+    {#if special.row.on}<div class="row keys">{#each special.row.keys as does, i (i)}<label><small>F{i + 1}</small><select class="btn" aria-label={`F${i + 1}`} value={does} onchange={(e) => put({ on: true, keys: special!.row.keys.map((k, n) => (n === i ? e.currentTarget.value : k)) })}>{#each DOES as [id, name] (id)}<option value={id}>{name}</option>{/each}</select></label>{/each}</div>{/if}
+  </div>
+{/if}
 
 <div class="group">
   {#each shown as h (h.action)}
@@ -41,6 +57,7 @@
 </div>
 
 <style>
+  .keys { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; } .keys label { display: grid; gap: 4px; min-width: 0; } .keys select { width: 100%; }
   .quiet { opacity: 0.45; transition: opacity 120ms; } .row:hover .quiet, .quiet:focus-visible { opacity: 0.9; }
   .caps { display: flex; gap: 4px; align-items: center; min-height: 30px; padding: 2px 6px; border: 0; border-radius: 12px; background: none; } .caps:hover { background: var(--hover); }
   kbd { min-width: 24px; padding: 2px 6px; border: 0; border-radius: 8px; background: color-mix(in srgb, var(--text), transparent 90%); font: inherit; text-align: center; }

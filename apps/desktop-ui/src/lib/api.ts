@@ -9,7 +9,61 @@ export interface Capability {
   reason: string | null;
   canOpenSettings: boolean;
 }
+/** Windows only. The bulge at an edge; `share` is how much of the push is done, null when it goes. */
+export interface NubState { turn: number; side: "left" | "right" | "top"; share: number | null; reduce: boolean }
+/** Windows only. The form a Slide Over card hangs in; `card` is where the window lies in it, all in points. */
+/** Figures of the usage shape at the edge of the screen, worked out by the host. */
+export interface MeterPlan { name: string; probe?: boolean; bars: { name: string; share: number; value: string; reset: string }[]; note: string; color: [number, number, number] }
+export interface MeterRing { name: string; share: number; label: string; second: [number, string] | null; says: { figures: [string, string][] } | { plan: MeterPlan }; color: [number, number, number]; app: string | null }
+export interface MeterView {
+  turn: number;
+  place: { side: "left" | "right"; dot: number; scale?: number; reduce: boolean } | null;
+  rings: MeterRing[];
+  sheet: { plans: MeterPlan[]; period: number; show: number; rows: [string, string, string][]; total: [string, string]; budget: string; note: string } | null;
+}
+export type MeterTell = { what: "opened" } | { what: "period" | "show" | "budget"; value: number } | { what: "moved"; value: "left" | "right" };
+/** A level, or a picture with perhaps a number, at a side of the screen. */
+export interface HudSign { turn: number; side: "left" | "right"; reduce: boolean; icon: string; number: number | null }
+/** A line of a menu; one without an id is a rule. */
+export interface MenuLine { id: string; text: string; checked?: boolean; off: boolean; sub: MenuLine[] }
+export interface MenuFlow { turn: number; way: "lay" | "open" | "gone"; lines: MenuLine[]; main?: [number, number]; sub?: [number, number] | null; reduce: boolean }
+export interface RimFlow { turn: number; way: "come" | "stay" | "shut" | "go" | "none" | "open"; edge: "left" | "right"; w: number; h: number; card: [number, number, number, number]; many: boolean; wide: boolean; phone: boolean; radius: number; reduce: boolean }
+/** Windows only. `moves`: whether this version lets it go to another side. */
+export interface Taskbar { edge: "left" | "top" | "right" | "bottom"; hides: boolean; moves: boolean; thin: boolean }
+/** Windows only. How the panel comes or goes: look/liquid.ts. */
+export interface Flow {
+  /** Raised with every change of mind, so that an older one ends. */
+  turn: number;
+  way: "come" | "go" | "none";
+  kind: "card" | "circle" | "quarter" | "bulge" | "sheet" | "hang" | "rise" | "dock";
+  /** The tile of the Dock it rises out of: from and to, in points of the window. */
+  from?: [number, number] | null;
+  edge: "left" | "right" | null;
+  w: number;
+  h: number;
+  page: string;
+  /** Nothing of it could be seen before. */
+  fresh: boolean;
+  /** Something else brings it here, so it is whole at once. */
+  whole: boolean;
+  reduce: boolean;
+}
+/** Windows only. A drop on its way between the side of the screen and a window, in points of the clear window it is drawn in. */
+export interface AirDrop {
+  turn: number;
+  way: "come" | "go";
+  side: "left" | "right" | "top" | "bottom";
+  /** Where along the side it hangs, and where that side is. */
+  at: number;
+  line: number;
+  frame: [x: number, y: number, w: number, h: number];
+  radius: number;
+  glow: { hue: string; x: number; y: number; rx: number; ry: number; rest: number } | null;
+}
+/** Windows only. What is said at the upper edge; without a title, that it is over. */
+export interface Said { turn: number; icon: string; title: string; text: string; buttons: string[]; hue: string; hold: number | null; opens: boolean; small?: boolean }
 export interface Status {
+  tourStart?: string | null;
   version: string;
   os: string;
   demo: boolean;
@@ -26,6 +80,11 @@ export interface Module {
   built: boolean;
   enabled: boolean;
 }
+/** Keys of a Windows keyboard with another meaning: the Copilot key as Alt, Caps Lock between Hangul and Latin. */
+/** `lock`: whether the upper row sends plain keys; null where that cannot be asked. */
+export type KeyPair = [number, number];
+export type KeyChange = "capture" | "cancel" | "off" | { add: KeyPair } | { remove: number } | { keep: number };
+export interface SpecialKeys { pairs: KeyPair[]; alt: boolean; hangul: boolean; row: { on: boolean; keys: string[] }; lock: boolean | null }
 export interface Hotkey {
   action: string;
   label: string;
@@ -35,6 +94,7 @@ export interface Hotkey {
   reason: string | null;
 }
 export interface Settings {
+  autoUpdate?: "1" | "0";
   theme: "dark" | "light" | "system";
   motion: "system" | "reduced";
   contrast: "system" | "high";
@@ -45,7 +105,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = { theme: "dark", motion: "system", contrast: "system", palette: "neutral", textSize: "normal" };
 export interface PagerPage { id: number; source: string; text: string; at: string }
 export interface WeatherView {
-  weather: { place: string; temperature: number; feelsLike: number | null; humidity: number | null; high: number | null; low: number | null; rain: number | null; sky: string; sunrise: string | null; sunset: string | null; wind: number | null; windFrom: number | null; hours: number[]; atUnix: number };
+  weather: { forecast?: { day: string; sky: string; low: number; high: number }[]; hourly?: [string, number][]; place: string; temperature: number; feelsLike: number | null; humidity: number | null; high: number | null; low: number | null; rain: number | null; sky: string; sunrise: string | null; sunset: string | null; wind: number | null; windFrom: number | null; hours: number[]; atUnix: number };
   /** The service could not be reached; this is the last answer. */
   old: boolean;
 }
@@ -66,9 +126,18 @@ export interface RecallState {
   leftOut: number;
   listening: boolean;
 }
-export interface SharePeer { id: string; name: string; system: "macOS" | "Windows"; clipboard: boolean; ask: boolean; linked: boolean }
-export interface Transfer { id: number; way: "in" | "out"; peer: string; peerName: string; name: string; count: number; bytes: number; done: number; state: "waiting" | "moving" | "done" | "failed" | "stopped"; message: string | null }
+export interface SharePeer { id: string; name: string; system: "macOS" | "Windows"; clipboard: boolean; ask: boolean; hands: boolean; side?: number; pressure?: number; linked: boolean }
+export interface Transfer { id: number; way: "in" | "out"; peer: string; peerName: string; name: string; count: number; bytes: number; done: number; state: "waiting" | "moving" | "done" | "failed" | "stopped"; message: string | null; clip: boolean }
+export interface BoardScreen { x:number; y:number; w:number; h:number }
+export function canDrive(state: ShareState, peer: SharePeer): boolean {
+  if (!peer.linked) return false;
+  const group = state.board?.[peer.id];
+  return group?.known ? group.desk.pointer && group.desk.keyboard : peer.system === "Windows";
+}
+
 export interface ShareState {
+ driving?:string|null;
+ board?: Record<string,{desk:{screens:BoardScreen[]; pointer:boolean; keyboard:boolean; clipboard:boolean; files:boolean}; x:number;y:number;known:boolean}>;
   running: boolean; name: string; peers: SharePeer[]; inbox: string;
   now: { visible: number; found: { place: string; name: string }[]; pairing: { name: string; system: string; code: string; answered: boolean } | null; trouble: string | null; linked: string[]; transfers: Transfer[]; blocked: boolean } | null;
 }
@@ -143,7 +212,7 @@ export interface AiStatus {
 }
 export interface AiReady { ticket: number; text: string; instruction: string; masked: Record<string, number>; characters: number; to: string; outside: boolean; mostDollars: number | null }
 interface Kept { id: string; updatedAt: string }
-export interface NoteItem extends Kept { text: string; project?: string }
+export interface NoteItem extends Kept { text: string; project?: string; pinned?: boolean; createdAt?: string; deletedAt?: string }
 /** `due` is the day it has to be done by. */
 export interface CheckItem extends Kept { title: string; done: boolean; project?: string; due?: string }
 /** `week` runs from Monday; null marks a day the habit rests. */
@@ -157,12 +226,33 @@ export interface UsageReport { days: { day: string; total: number; longestBreak:
 /** `own` was written down here and can be taken away here. */
 export interface DayEvent { uid: string; title: string; location: string | null; startUnix: number | null; endUnix: number | null; allDay: boolean; day: string; own: boolean }
 /** How things stand with a list of the Mac; null where there is none. */
+export interface AppleDevice { id: string; name: string; model: string; phone: boolean; near: boolean }
+/** The iPhone spoken to directly, without anything pressed there. Windows only. */
+export interface PhoneSetup {
+  winget: boolean;
+  apple: "missing" | "closed" | "running" | "starting" | "broken" | "unknown";
+  video: "ready" | "missing" | "failed" | "unknown";
+  receiver: boolean;
+  cached: boolean;
+}
+export interface NearState { phones?: [string, string][]; issue?: string | null; paired: boolean; waits: boolean; pin: string | null }
+/** The network this computer makes for phones and tablets. Windows only. */
+export interface DirectState { on: boolean; guests: number; name: string; svg: string }
+/** Windows only. `air`: the Wi-Fi card lent to it, which takes the network away meanwhile; `left`: seconds until that ends by itself. */
+export interface AirDrop { on: boolean; always: boolean; old: boolean; ready: boolean; can: boolean; net: boolean; air: "off" | "starting" | "standby" | "on" | "ending"; reason?: string; left: number | null; around: { name: string; at: string }[] }
+/** A screen of this computer on a tablet. Windows only. */
+export interface PadState { on: boolean; seen: boolean; address: string; svg: string }
+export interface Iphone {
+  missingPair?:boolean;
+  on: boolean; screen: boolean; receiver: boolean; seen: boolean; hands: boolean; reach: boolean; words: boolean; name: string; battery: number | null; status: "off" | "missing" | "away" | "refused" | "on"; quiet: Record<string, string>;
+  notices: { uid: number; app: string; name: string; title: string; text: string; date: string; rings: boolean; yes: string | null; no: string | null }[];
+}
 export type Link2Mac = "off" | "asking" | "on" | "refused" | null;
 export interface Reminder { id: string; title: string; day: string | null; time: string | null }
 export interface TodayState {
   layout: { id: string; size?: CardSize; wide?: boolean }[] | null;
   battery: { percent: number; charging: boolean; plugged: boolean; minutesLeft: number | null } | null;
-  schedule: { calendars: string[]; events: DayEvent[]; unreadable: string[] };
+  schedule: { calendars: string[]; links: { id: string; name: string }[]; events: DayEvent[]; unreadable: string[] };
   agenda: { calendar: Link2Mac; reminders: Link2Mac };
   usage: { apps: { id: string; name: string; seconds: number }[]; total: number; longestBreak: number; hours: number[] } | null;
   usageOn: boolean;
@@ -181,15 +271,18 @@ export interface RemoteState {
   asking: { name: string; code: string } | null;
 }
 export interface AlarmItem { id: string; time: string; label: string; weekdays: boolean[]; on: boolean; updatedAt: string; /** Rings once, on this day only. */ date?: string }
+export interface Cycle {
+  settings: {work: number; short: number; long: number; repeat: boolean};
+  resting: boolean; completed: number; until: number | null; paused: boolean; seconds: number; total: number;
+}
 export interface AlarmState { ringing: { token: number; id: string; label: string; time: string; since: number } | null; next: { id: string; at: number; label: string } | null }
 export type TimerPlan =
   | { kind: "break"; seconds: number }
   | { kind: "countdown"; seconds: number }
-  | { kind: "stopwatch" }
-  | { kind: "pomodoro"; workSeconds: number; restSeconds: number; rounds: number };
+  | { kind: "stopwatch" };
 /** How much of their plans the coding assistants used, and their tokens by model. */
 export interface Spend {
-  prefs: { on: boolean; edge: "left" | "right"; /** Share of the usable height, 0 at the top. */ height: number; period: number; show: number; budget: number };
+  prefs: { on: boolean; alerts: boolean; edge: "left" | "right"; /** Share of the usable height, 0 at the top. */ height: number; period: number; show: number; budget: number };
   /** The five hours and the week; null is not known. */
   plans: { id: string; name: string; windows: ({ name: string; used: number; reset: string } | null)[]; age: string | null; hint: string | null; /** What is missing for figures, or for new ones: a connection, the first use of it, or room beside a status line of the user's own. */ state: "connect" | "wait" | "theirs" | "use" | null }[];
   lines: { model: string; name: string; tokens: number; cost: number | null; claude: boolean; share: number }[];
@@ -201,7 +294,7 @@ export interface TimerView {
   elapsed: number;
   remaining: number | null;
   resting: boolean;
-  round: number;
+  round?: number;
   revision: number;
 }
 export interface AgentSession {
@@ -266,7 +359,12 @@ export interface BarPrefs {
 }
 /** Apps that slide in from the side, in the order they were put there. */
 export interface OverState {
-  items: { slot: number; appId: string; appName: string; shown: boolean }[];
+  /** `kept`: stays out when something else is chosen. Windows only. */
+  items: { slot: number; appId: string; appName: string; shown: boolean; kept?: boolean }[];
+  /** Windows only: a phone that is not among them can be brought. */
+  phone?: boolean;
+  /** The list of apps was opened to put one here. */
+  adding?: boolean;
 }
 export interface LedgerRow {
   at: string;
@@ -328,6 +426,7 @@ export interface SlidePrefs {
   monitor: "pointer" | "window" | "primary";
   allDisplays: boolean;
   dialHolds: DialJob[];
+  pushEffort?: number;
   edgeCalls: "touch" | "push" | "click";
   overWide: boolean;
   overLeaves: boolean;
@@ -353,15 +452,17 @@ export interface Link { id: string; label: string; url: string; path?: string }
 export type PlayerId = "apple_music" | "spotify" | "system";
 export interface Track { state: "playing" | "paused" | "stopped"; title: string; artist: string; album: string; year: number | null; seconds: number | null; position: number | null }
 export interface AmbientState {
+  sourceApp?: AppInfo | null;
   prefs: {
     on: boolean;
     scene: "glass" | "color" | "cards" | "pixels";
-    /** What it stands on; the glass is always dark. */
-    ground: "dark" | "light";
+    ground: "dark" | "light" | "color";
+    swatch?: string | null;
     /** How the song is named: large on the screen, small in the card of the buttons, or not at all. */
     words: "large" | "card" | "none";
-    framing: "wide" | "medium" | "close";
+    framing: "wide" | "medium" | "close" | "larger" | "full";
     display: string | null;
+    browserMusic: boolean;
     onlyPlaying: boolean;
     /** How finely the cover is cut into squares. */
     detail: "coarse" | "medium" | "fine";
@@ -370,17 +471,21 @@ export interface AmbientState {
     hasPhoto: boolean;
     /** The light follows how loud the music is. */
     sound: boolean;
+    remote?: boolean;
     history: boolean;
   };
   tint: string;
   player: PlayerId | null;
   track: Track | null;
+  slots?: { id: number; place: number; cover: string | null }[] | null;
+  covers?: (string | null)[] | null;
   cover: string | null;
   /** Seconds of music today; null without a record. */
   today: number | null;
   /** null: the player does not say. */
   liked: boolean | null;
   /** Takes favourites and songs for playlists. */
+  spotify?: boolean;
   keeps: boolean;
   /** Presses on the desktop reach the scene. */
   pressable: boolean;
@@ -393,10 +498,11 @@ export interface AmbientState {
 export interface Playlist { id: string; name: string }
 export interface HeardSong { id: number; at: string; player: PlayerId; title: string; artist: string; album: string; what: "heard" | "liked" | "unliked" }
 /** All days with music, the latest first, and everything of one of them in its order. */
-export interface SongArchive { days: { day: string; heard: number; liked: number }[]; day: string | null; songs: HeardSong[] }
+export interface SongArchive { favourites?: HeardSong[]; days: { day: string; heard: number; liked: number }[]; day: string | null; songs: HeardSong[] }
 /** A part of the scene the pointer can touch, and what it does there, in points of the page. */
 export interface Area { x: number; y: number; w: number; h: number }
-export interface Hand { kind: "over" | "down" | "drag" | "up" | "out" | "roll"; x: number; y: number; by: number }
+export type Hand = { kind: "over" | "down" | "drag" | "up" | "out" | "roll"; x: number; y: number; by: number }
+  | { kind: "icons"; icons: [number, number, number, number][]; scale: number };
 export type FileTool = "image" | "compress" | "upscale" | "edit" | "pdf" | "media" | "trim" | "text" | "zip" | "document";
 export interface Cue { start: number; end: number; text: string }
 export interface ImageOptions { background?: [number, number, number] | null; keepProfile?: boolean | null }
@@ -444,11 +550,14 @@ export interface Job {
 }
 
 interface Commands {
-  "shot.image": [{ id?: number }, { id: number; url: string; width: number; height: number; scale: number }];
-  "shot.apply": [{ id: number; png: string }, { id: number }]; "shot.copy": [{ id: number }, Record<string, never>];
+  "shot.auto": [{ enabled?: boolean }, boolean];
+  "shot.folder": [Record<string, never>, Record<string, never>];
+  "shot.image": [{ id?: number }, { saved: boolean; failure: string | null; id: number; url: string; width: number; height: number; scale: number }];
+  "shot.apply": [{ id: number; png: string }, { id: number; copied: boolean }]; "shot.copy": [{ id: number }, Record<string, never>];
+  "shot.reveal": [{ id: number }, Record<string, never>]; "shot.delete": [{ id: number }, Record<string, never>];
   "shot.save": [{ id: number }, { name: string }]; "shot.text": [{ id: number }, { text: string }];
   "shot.start": [{ mode: "area" | "screen" }, Record<string, never>]; "shot.close": [{ id: number }, Record<string, never>];
-  "media.status": [Record<string, never>, AmbientState];
+  "media.status": [{ card?: boolean }, AmbientState];
   "media.control": [{ player?: PlayerId; action: "play_pause" | "next" | "previous" }, AmbientState];
   "media.connect": [{ player: PlayerId; connected: boolean }, AmbientState];
   "media.like": [{ on: boolean }, AmbientState];
@@ -459,7 +568,7 @@ interface Commands {
   "media.copy_day": [{ day: string }, { copied: number }];
   "media.play": [{ id: number }, AmbientState];
   "media.forget": [Record<string, never>, { removed: number }];
-  "ambient.areas": [{ areas: Area[] }, null];
+  "ambient.areas": [{ areas: Area[];remote?: Area;ready?:boolean }, null];
   "media.seek": [{ seconds: number }, AmbientState];
   "ambient.set": [Partial<Omit<AmbientState["prefs"], "connected" | "hasPhoto">>, AmbientState];
   "ambient.toggle": [Record<string, never>, AmbientState];
@@ -517,11 +626,13 @@ interface Commands {
   "window.recall_slot": [{ slot: number }, PlaceReport];
   "window.fold_slot": [{ slot: number }, null];
   "window.release_slot": [{ slot: number }, null];
-  "items.list": [{ kind: ItemKind; today: string; query: string | null }, ItemOf[ItemKind][]];
+  "items.list": [{ kind: ItemKind; today: string; query: string | null; deleted?: boolean }, ItemOf[ItemKind][]];
   "items.put": [{ kind: ItemKind; id: string | null; body: Record<string, unknown> }, string];
   "items.delete": [{ id: string }, null];
   "items.restore": [{ id: string }, null];
+  "items.erase": [{ id: string; onlyEmpty?: boolean; onlyDeleted?: boolean }, { removed: boolean }];
   "items.order": [{ kind: ItemKind; ids: string[] }, null];
+  "notes.clear_deleted": [Record<string, never>, { removed: number }];
   "notes.export": [Record<string, never>, { saved: boolean; count?: number }];
   "calc.run": [{ text: string }, { value: string; unit: string | null; from: string | null }];
   "focus.today": [{ today: string; tomorrow: string; until?: string }, TodayState];
@@ -539,6 +650,8 @@ interface Commands {
   "pager.dismiss": [{ id: number | null }, PagerPage[]];
   "pager.open": [{ id: number }, null];
   "calendar.add": [Record<string, never>, { added: boolean }];
+  "calendar.link": [{ address: string }, { name: string }];
+  "calendar.unlink": [{ id: string }, null];
   "calendar.remove": [{ index: number }, null];
   "guard.set": [TodayState["guard"], TodayState["guard"]];
   "guard.answer": [{ choice: "code"; code: string } | { choice: "anyway" } | { choice: "leave" }, null];
@@ -575,11 +688,15 @@ interface Commands {
   "recall.preview_limit": [{ megabytes?:number; days: number }, { count: number }];
   "recall.add_files": [Record<string, never>, { count: number }];
   "recall.export": [Record<string, never>, { saved: boolean; count?: number }];
+  "share.identify": [Record<string,never>,null];
   "share.status": [Record<string, never>, ShareState];
   "share.look": [{ on: boolean }, ShareState];
   "share.pair": [{ place: string }, null];
   "share.answer": [{ code: string; yes: boolean }, null];
-  "share.set": [{ id: string; clipboard?: boolean; ask?: boolean }, ShareState];
+  "share.set": [{ id: string; clipboard?: boolean; ask?: boolean; hands?: boolean; side?: number; pressure?: number; position?:[number,number] }, ShareState];
+  "share.tablet": [{on:boolean;clipboard:boolean;portrait:boolean},ShareState];
+  "share.drive": [{ id: string }, null];
+  "share.let_go": [Record<string, never>, null];
   "share.forget": [{ id: string }, ShareState];
   "share.send": [{ id: string; what: "pick" | "pick_folder" | "dropped" | "held" | "selected" | "clipboard" }, { sent: number }];
   "share.cancel": [{ id: number }, null];
@@ -677,14 +794,14 @@ interface Commands {
   "alarm.state": [Record<string, never>, AlarmState];
   "alarm.stop": [{ token?: number }, AlarmState];
   "alarm.snooze": [{ token?: number; minutes?: number }, AlarmState];
-  "games.rule": [Record<string, never>, { breakOnly: boolean }];
-  "games.set": [{ breakOnly: boolean }, { breakOnly: boolean }];
   "tile.open": [{ tile: string; x: number; y: number; w: number; h: number }, { open: boolean; width?: number }];
+  "pomodoro.control": [{ action: "view" | "start" | "toggle" | "skip" | "save" | "reset"; settings?: Cycle["settings"] }, Cycle];
   "timer.view": [Record<string, never>, TimerView];
   "timer.start": [{ plan: TimerPlan }, TimerView];
   "timer.pause": [Record<string, never>, TimerView];
   "timer.resume": [Record<string, never>, TimerView];
   "timer.reset": [Record<string, never>, TimerView];
+  "spend.probe": [{ codex?: "install" | "retry" | "login" | "claudeinstall" | "geminiinstall" | "claudeusage" | "codexusage" | "geminiusage" | "geminirefresh" }, string];
   "spend.get": [Record<string, never>, Spend];
   "spend.set": [Spend["prefs"], Spend["prefs"]];
   "agent.status": [Record<string, never>, AgentState];
@@ -710,12 +827,14 @@ interface Commands {
   "ring.run": [{ slice: string | null; deed: string | null; to?: string }, null];
   "gestures.get": [Record<string, never>, Gestures];
   "gestures.set": [Gestures, Gestures];
-  "pip.get": [Record<string, never>, { card: string | null; size: number }];
-  "pip.set": [{ card?: string; size?: number }, { card: string | null; size: number }];
+  "gestures.taken": [Record<string, never>, boolean];
+  "pip.get": [Record<string, never>, { card: string | null; size: number; side?: "left" | "right" | null }];
+  "pip.set": [{ card?: string; size?: number }, { card: string | null; size: number; side?: "left" | "right" | null }];
+  "pip.flow": [Record<string, never>, Flow | null];
   "pip.drag": [Record<string, never>, null];
   "tray.count": [Record<string, never>, number];
   "tray.list": [{ shots: boolean }, {path:string; image:string|null}[]];
-  "tray.act": [{ shots:boolean; path:string; what:"open"|"drag"|"copy"|"remove"|"convert" }, null];
+  "tray.act": [{ shots:boolean; path:string; what:"open"|"reveal"|"drag"|"copy"|"remove"|"convert" }, null];
   "shelf.fit": [{ target?:number[]; width: number; height: number }, { room: number; visible: boolean }];
   "shelf.items": [Record<string, never>, ShelfItem[]];
   "shelf.icon": [{ at: number }, string | null];
@@ -746,7 +865,64 @@ interface Commands {
   "slide.set": [Partial<Omit<SlidePrefs, "floating">>, SlidePrefs];
   "slide.pin": [Record<string, never>, SlidePrefs];
   "slide.hide": [Record<string, never>, null];
-  "slide.drag": [Record<string, never>, null];
+  "iphone.get": [Record<string, never>, Iphone];
+  "iphone.set": [{ actual?: boolean; on?: boolean; screen?: boolean; words?: boolean }, Iphone];
+  "iphone.disconnect": [Record<string, never>, null];
+  "iphone.open": [Record<string, never>, null];
+  "iphone.learn": [Record<string, never>, null];
+  "near.check": [Record<string, never>, PhoneSetup];
+  "near.setup": [{ action: "apple" | "launch" | "receiver" | "image" | "installer" | "features" }, null];
+  "near.get": [Record<string, never>, NearState];
+  "near.pair": [Record<string, never>, NearState];
+  "airdrop.get": [Record<string, never>, AirDrop];
+  "airdrop.set": [{ on: boolean }, AirDrop];
+  "airdrop.always": [{ on: boolean }, AirDrop];
+  "airdrop.setup": [Record<string, never>, AirDrop];
+  "airdrop.air": [{ on?: boolean }, AirDrop];
+  "airdrop.release": [Record<string, never>, AirDrop];
+  "airdrop.look": [Record<string, never>, { name: string; at: string }[]];
+  "airdrop.give": [{ at: string; found?: { turn: number; at: number } }, null];
+  "airdrop.send": [{ at: string }, { sent: boolean | null }];
+  "iphone.direct": [Record<string, never>, DirectState];
+  "iphone.set_direct": [{ on: boolean }, DirectState];
+  "pad.get": [Record<string, never>, PadState];
+  "pad.start": [Record<string, never>, PadState];
+  "pad.stop": [Record<string, never>, PadState];
+  "pad.next": [Record<string, never>, null];
+  "iphone.later": [Record<string, never>, null];
+  "iphone.hush": [{ app: string; name: string; quiet: boolean }, Iphone];
+  "iphone.devices": [Record<string, never>, AppleDevice[]];
+  "iphone.choose": [{ id: string }, Iphone];
+  "iphone.copy": [{ uid: number }, null];
+  "iphone.drive": [{ on: boolean }, null];
+  "iphone.act": [{ uid: number; yes: boolean }, null];
+  "taskbar.get": [Record<string, never>, Taskbar];
+  "taskbar.set": [{ edge?: Taskbar["edge"]; hides?: boolean; thin?: boolean }, Taskbar];
+  "shelf.flow": [Record<string, never>, Flow | null];
+  "edge.nub": [Record<string, never>, NubState | null];
+  "keys.special": [{ poll?: boolean }, SpecialKeys | number | null];
+  "keys.set_special": [{ row?: SpecialKeys["row"]; change?: KeyChange }, SpecialKeys | number | null];
+  "meter.now": [Record<string, never>, MeterView];
+  "meter.covers": [{ pinned?: boolean; boxes: [number, number, number, number][] }, null];
+  "meter.under": [Record<string, never>, boolean];
+  "meter.tell": [MeterTell, null];
+  "meter.grab": [{ x: number; y: number }, null];
+  "brightness.step": [{ up: boolean }, null];
+  "tour.greeting": [{ show: boolean }, null];
+  "hud.now": [Record<string, never>, HudSign | null];
+  "menu.flow": [Record<string, never>, MenuFlow | null];
+  "menu.size": [{ turn: number; size: { w: number; h: number; sub: readonly [number, number, number] | null } }, null];
+  "menu.pick": [{ turn: number; id: string | null }, null];
+  "rim.flow": [Record<string, never>, RimFlow | null];
+  "rim.covers": [{ turn: number }, null];
+  "rim.open": [{ on: boolean; half?: number }, null];
+  "over.tool": [{ what: string }, OverState];
+  "slide.flow": [Record<string, never>, Flow | null];
+  "air.ask": [Record<string, never>, AirDrop | null];
+  "air.tell": [{ turn: number; what: string }, null];
+  "note.ask": [Record<string, never>, Said | null];
+  "note.tell": [{ turn: number; button?: number; over?: boolean }, null];
+  "slide.drag": [{ page?: string; width?: number; save?: boolean }, null];
   "slide.toggle": [{ page?: string }, { visible: boolean }];
   "app.status": [Record<string, never>, Status];
   "app.pause": [{ paused: boolean }, { paused: boolean }];
@@ -755,8 +931,12 @@ interface Commands {
   "permissions.open": [{ id: string }, null];
   "surface.show": [{ page?: string }, { visible: boolean }];
   "surface.hide": [Record<string, never>, { visible: boolean }];
+  "surface.minimize": [Record<string, never>, null];
+  "surface.grow": [Record<string, never>, null];
   "settings.get": [Record<string, never>, Settings];
   "settings.set": [{ key: keyof Settings; value: string }, Settings];
+  "update.check": [Record<string, never>, { current: string; version: string | null; notes: string | null }];
+  "update.install": [Record<string, never>, null];
   "login.get": [Record<string, never>, { enabled: boolean }];
   "login.set": [{ enabled: boolean }, { enabled: boolean }];
   "modules.list": [Record<string, never>, Module[]];
@@ -817,11 +997,11 @@ export type Corners = { on: boolean; rest: boolean; rests: string[] } & Record<"
 export type DialJob = "volume" | "brightness" | "timer" | "tracks" | "desktops";
 export interface RingView {
   prefs: { on: boolean; items: string[] };
-  about: { kind: "none" | "files" | "text"; count: number; name: string | null };
+  about: { folder?: boolean; kind: "none" | "files" | "text"; count: number; name: string | null };
   off: Record<"file" | "atlas" | "focus", boolean>;
   /** Other computers of the user that files could go to. */
   peers: { id: string; name: string; linked: boolean }[];
 }
-export interface Gestures { outside: boolean; down: boolean; sides: boolean }
+export interface Gestures { on: boolean; outside: boolean; down: boolean; sides: boolean; aside: boolean }
 
 export interface TabReview { token: string; tabs: ProjectRef[]; warnings: string[] }

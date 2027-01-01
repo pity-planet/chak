@@ -25,7 +25,7 @@
 
 {#if v}
   <div class="group">
-    <div class="row"><span class="grow">오른쪽 버튼을 길게 누르면 링 열기<span class="why" id="ring-why">짧게 누르면 원래 메뉴가 나옵니다. 파일이나 글을 선택하고 누르면 그에 맞는 링이 나옵니다.</span></span>
+    <div class="row"><span class="grow">오른쪽 버튼을 길게 누르면 링 열기<span class="why" id="ring-why">짧게 누르면 원래 메뉴가 나옵니다. 파일이나 글을 선택하고 누르면 그에 맞는 링이 나옵니다.{#if !navigator.userAgent.includes("Mac")} 파일을 선택하면 ‘에어드롭으로 보내기’와 Windows ‘공유’를 쓸 수 있습니다.{/if}</span></span>
       <Switch checked={v.prefs.on} label="오른쪽 버튼을 길게 누르면 링 열기" describedby="ring-why" onchange={(on) => set({ on })} /></div>
   </div>
   <div class={["stage", { off: !v.prefs.on }]}><div class="plate" {@attach light({ hue: "sky" })}><Ring {slices} bind:aim hue="sky" name="링에 넣을 기능" onpick={(i) => { at = at === i ? -1 : i; query = ""; }}>{#snippet core()}<div>{#if at >= 0}<b>{at + 1}번</b><small>아래에서 선택</small>{:else}<small>눌러서 바꾸기</small>{/if}</div>{/snippet}</Ring></div></div>

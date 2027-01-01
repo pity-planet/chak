@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import { call, subscribe } from "../lib/api";
   import Pix from "../look/Pix.svelte";
-  import type { Act } from "./index";
+  import { FILES, type Act } from "./index";
   let { act }: { act: Act } = $props();
   let active = $state(true);
   let sample = $state<{ of: number; here: number } | null>(null);
@@ -19,8 +19,8 @@
     changed: "그사이 선택한 파일이 바뀌어 옮기지 않았습니다.",
   };
   function describe(p: Record<string, unknown>): string {
-    if (p["result"] === "moved") return `${p["count"]}개를 휴지통으로 옮겼습니다. Finder의 실행 취소로 되돌릴 수 있습니다.`;
-    if (p["result"] === "unconfirmed") return `${p["count"]}개를 아직 옮기지 못했습니다. Finder에 확인 창이 떠 있는지 보세요.`;
+    if (p["result"] === "moved") return `${p["count"]}개를 휴지통으로 옮겼습니다. ${FILES}의 실행 취소로 되돌릴 수 있습니다.`;
+    if (p["result"] === "unconfirmed") return `${p["count"]}개를 아직 옮기지 못했습니다. ${FILES}에 확인 창이 떠 있는지 보세요.`;
     if (p["result"] === "stopped") return "응답이 늦어 이 기능이 중단되었습니다. 스위치를 껐다가 다시 켜세요.";
     return LEFT[String(p["reason"])] ?? "파일을 옮기지 않았습니다.";
   }

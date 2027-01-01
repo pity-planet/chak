@@ -18,7 +18,11 @@ use ol_core::{
     window::{Rect, WindowInfo},
     AppError, AppResult, ErrorCode,
 };
-use std::{thread::sleep, time::Duration};
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    thread::sleep,
+    time::Duration,
+};
 fn missing() -> AppError {
     AppError::new(ErrorCode::NotFound, "창을 찾지 못했습니다.")
 }
@@ -151,7 +155,8 @@ fn inspect(h: HWND) -> Option<WindowInfo> {
         }
         QueryFullProcessImageNameW(*p, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n).ok()?;
         let path = wide(&path[..n as usize]);
-        let app_name = std::path::Path::new(&path).file_stem()?.to_string_lossy().into_owned();
+        // The windows of store apps belong to one program of the system, whose name says nothing.
+        let app_name = if wide(&class) == "ApplicationFrameWindow" { title.clone() } else { crate::names::of(&path) };
         let app_id = package(*p)
             .or_else(|| {
                 if wide(&class) != "ApplicationFrameWindow" {
@@ -181,7 +186,15 @@ fn inspect(h: HWND) -> Option<WindowInfo> {
 
             _ => return None,
         };
-        let fullscreen = !minimized && !IsZoomed(h).as_bool() && bounds.distance(&display.frame) <= 1.;
+        let style = GetWindowLongW(h, GWL_STYLE) as u32;
+        let fullscreen = !minimized
+            && !IsZoomed(h).as_bool()
+            && bounds.distance(&display.frame) <= 1.
+            && crate::logic::without_frame(
+                style & WS_CAPTION.0 == WS_CAPTION.0,
+                wide(&class) == "ApplicationFrameWindow",
+                display.work_area == display.frame,
+            );
         if identity(h)?.0 != key {
             return None;
         }
@@ -195,10 +208,15 @@ fn inspect(h: HWND) -> Option<WindowInfo> {
             minimized,
             focused: GetForegroundWindow() == h,
             movable: !fullscreen,
-            resizable: !fullscreen && GetWindowLongW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0,
+            resizable: !fullscreen && style & WS_THICKFRAME.0 != 0,
             fullscreen,
         })
     }
+}
+
+/// How the other parts know this window, if it is one that can be used.
+pub(crate) fn id_of(h: HWND) -> Option<String> {
+    identity(h).map(|(k, _)| k.encode())
 }
 
 pub fn list() -> AppResult<Vec<WindowInfo>> {
@@ -221,9 +239,49 @@ pub fn app_of(pids: &[i32]) -> Option<String> {
     pids.iter().find_map(|p| all.iter().find(|w| owner(w) == Some(*p)).map(|w| w.app_id.clone()))
 }
 
+/// The window of another app that was last in front.
+static LAST: AtomicUsize = AtomicUsize::new(0);
+pub fn came(h: HWND) {
+    if inspect(h).is_some() {
+        LAST.store(h.0 as usize, Ordering::Relaxed);
+    }
+}
+
+/// Only who is in front may hand that on, so this has to come before a window of ours is hidden.
+pub fn give_back() {
+    // SAFETY: handles are only compared and looked up by the system.
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+        let last = HWND(LAST.load(Ordering::Relaxed) as _);
+        if pid == std::process::id() && IsWindowVisible(last).as_bool() && !IsIconic(last).as_bool() {
+            let _ = SetForegroundWindow(last);
+        }
+    }
+}
+
+/// The same when a panel goes. If the settings were opened out of it they are in front by now, and stay there.
+pub fn give_back_from_panel() {
+    // SAFETY: a handle that is only asked about.
+    let panel = unsafe { GetWindowLongW(GetForegroundWindow(), GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0;
+    if panel {
+        give_back();
+    }
+}
+
+/// The window the person works in. A panel of ours has to take the keyboard here, but it is not what "the current window"
+/// means to who opened it.
 pub fn foreground() -> AppResult<Option<WindowInfo>> {
     // SAFETY: no pointers.
-    Ok(inspect(unsafe { GetForegroundWindow() }).filter(|w| w.focused))
+    unsafe {
+        let h = GetForegroundWindow();
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if pid == std::process::id() && GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 {
+            return Ok(inspect(HWND(LAST.load(Ordering::Relaxed) as _)).filter(|w| !w.minimized));
+        }
+        Ok(inspect(h).filter(|w| w.focused))
+    }
 }
 
 pub fn lookup(id: &str) -> AppResult<(HWND, WindowInfo)> {
@@ -273,12 +331,83 @@ pub fn minimize(id: &str, m: bool) -> AppResult<()> {
     show(lookup(id)?.0, id, m, false)
 }
 
+/// Out of the taskbar again, without the keyboard.
+pub fn unfold(id: &str) -> AppResult<()> {
+    let h = lookup(id)?.0;
+    ready(h, id)?;
+    // SAFETY: validated window, an asynchronous request only.
+    if unsafe { ShowWindowAsync(h, SW_SHOWNOACTIVATE) }.as_bool() {
+        Ok(())
+    } else {
+        Err(failed())
+    }
+}
+/// Whether two processes run the same file, which has to be known for both.
+pub fn same_program(a: u32, b: u32) -> bool {
+    let file = |pid: u32| {
+        let mut path = vec![0; 32768];
+        let mut n = path.len() as u32;
+        // SAFETY: a handle that may only ask, and a buffer of the size given.
+        unsafe {
+            let p = Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?);
+            QueryFullProcessImageNameW(*p, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n).ok()?;
+        }
+        Some(wide(&path[..n as usize]).to_lowercase())
+    };
+    a != 0 && b != 0 && file(a).is_some_and(|f| file(b) == Some(f))
+}
+/// The app in front, also when it has no window that could be moved.
+pub fn front_app() -> Option<String> {
+    // SAFETY: a handle that is only asked about, and a buffer of the size given.
+    unsafe {
+        let h = GetForegroundWindow();
+        if let Some(w) = inspect(h) {
+            return Some(w.app_id);
+        }
+        let (_, p) = identity(h)?;
+        let mut path = vec![0; 32768];
+        let mut n = path.len() as u32;
+        QueryFullProcessImageNameW(*p, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n).ok()?;
+        Some(package(*p).unwrap_or_else(|| apps::desktop_id(&wide(&path[..n as usize]))))
+    }
+}
+
+/// Gives a window the keyboard.
+pub fn to_front(h: HWND) -> bool {
+    use ::windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE};
+    // SAFETY: the system checks the window. An input without any content.
+    unsafe {
+        // Only who had the last input may do so. An empty one of ours, which nobody receives, counts as that.
+        let done = SetForegroundWindow(h).as_bool();
+        if done && GetForegroundWindow() == h {
+            return true;
+        }
+        SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32);
+        SetForegroundWindow(h).as_bool()
+    }
+}
+
+/// Puts a window of ours above all others and gives it the keyboard. Windows refuses the second to an app that was not
+/// used just now, and the window would stay behind; going above for a moment it refuses to no one.
+pub fn raise(h: isize) {
+    use ::windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    };
+    let h = HWND(h as *mut _);
+    for place in [HWND_TOPMOST, HWND_NOTOPMOST] {
+        // SAFETY: the system checks the window; neither its place on the screen nor its size changes.
+        let _ = unsafe { SetWindowPos(h, Some(place), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW) };
+    }
+    to_front(h);
+}
+
 pub fn activate(id: &str) -> AppResult<()> {
     let h = lookup(id)?.0;
     show(h, id, false, false)?;
     // SAFETY: validated foreign window; OS controls focus policy.
     unsafe {
-        if !SetForegroundWindow(h).as_bool() {
+        let done = to_front(h);
+        if !done {
             return Err(AppError::new(ErrorCode::PermissionDenied, "창을 앞으로 가져오지 못했습니다."));
         }
         for _ in 0..20 {
@@ -353,6 +482,17 @@ pub fn place(id: &str, r: Rect) -> AppResult<Rect> {
     Ok(pair.1)
 }
 
+/// The name of the file a window belongs to, without its ending.
+pub(crate) fn program(h: HWND) -> Option<String> {
+    let (_, p) = identity(h)?;
+    let mut path = vec![0; 32768];
+    let mut n = path.len() as u32;
+    // SAFETY: a sized buffer and its length.
+    unsafe { QueryFullProcessImageNameW(*p, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n) }.ok()?;
+    let path = wide(&path[..n as usize]);
+    Some(std::path::Path::new(&path).file_stem()?.to_string_lossy().into_owned())
+}
+
 pub fn fullscreen(id: &str, on: bool) -> AppResult<()> {
     let (h, w) = lookup(id)?;
     if w.fullscreen == on {
@@ -362,10 +502,11 @@ pub fn fullscreen(id: &str, on: bool) -> AppResult<()> {
         return Err(AppError::unsupported("Windows에서는 다른 앱을 전체 화면으로 바꿀 수 없습니다."));
     }
     ready(h, id)?;
+    let program = program(h).unwrap_or_default().to_ascii_lowercase();
     // Only address the validated HWND. Never inject input into the foreground queue.
     // SAFETY: these messages contain no pointers.
     unsafe {
-        if matches!(w.app_name.to_ascii_lowercase().as_str(), "chrome" | "msedge" | "firefox" | "brave" | "vivaldi") {
+        if matches!(program.as_str(), "chrome" | "msedge" | "firefox" | "brave" | "vivaldi") {
             use ::windows::Win32::UI::Input::KeyboardAndMouse::VK_F11;
             let key = WPARAM(VK_F11.0 as usize);
             PostMessageW(Some(h), WM_KEYDOWN, key, LPARAM(0x570001)).map_err(|_| failed())?;

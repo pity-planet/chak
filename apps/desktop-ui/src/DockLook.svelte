@@ -1,6 +1,7 @@
 <script lang="ts">
   /** Settings page of the Dock. */
   import { onMount, tick as painted } from "svelte";
+  import { today, tomorrow } from "./today/dates";
   import { call, subscribe, type BarPrefs } from "./lib/api";
   import { josa } from "./lib/josa";
   import Pick from "./lib/Pick.svelte";
@@ -12,14 +13,18 @@
   import { Carry } from "./shelf/carry.svelte";
   import Face from "./shelf/Face.svelte";
   import { moved, without } from "./shelf/order";
-  import { nameOf, TILES, type Tile } from "./shelf/tiles";
+  import { known, nameOf, TILES, type Tile } from "./shelf/tiles";
 
   let { act }: { act: (work: () => Promise<unknown>, done?: string) => Promise<void> } = $props();
   let p = $state<BarPrefs | null>(null);
   let problem = $state("");
+  const mac = navigator.userAgent.includes("Mac");
   let busy = false;
+  let hasBattery = $state(false);
   onMount(() => {
-    const load = async () => { try { p = await call("bar.get", {}); } catch { problem = "macOS에서만 사용할 수 있습니다"; } };
+    void call("focus.today", { today: today(), tomorrow: tomorrow() })
+      .then(day => hasBattery = !!day.battery, () => {});
+    const load = async () => { try { p = await call("bar.get", {}); } catch { problem = "Dock 설정을 읽지 못했습니다"; } };
     void load();
     const stop = subscribe(({ type, payload }) => { if (type === "bar.changed" && !busy) p = payload as BarPrefs; }, () => void load());
     return () => { carry.free(); void stop.then((f) => f()); };
@@ -36,8 +41,8 @@
   const carry = new Carry();
   let list = $state<HTMLElement>();
   let said = $state("");
-  const widgets = $derived((p?.widgets ?? []) as Tile[]);
-  const rest = $derived<Tile[]>([...TILES.map(([id]) => id).filter((id) => !widgets.includes(id)), "line"]);
+  const widgets = $derived((p?.widgets ?? []).filter(t => t !== "battery" || hasBattery) as Tile[]);
+  const rest = $derived<Tile[]>([...TILES.map(([id]) => id).filter((id) => !widgets.includes(id) && known(id) && (id !== "battery" || hasBattery)), "line"]);
   /** Lines are alike, so they are told apart by their number. */
   const keys = $derived(widgets.map((t, i) => (t === "line" ? `line-${widgets.slice(0, i).filter((w) => w === "line").length}` : t)));
   const seats = () => [...(list?.querySelectorAll<HTMLElement>("[data-seat]") ?? [])];
@@ -45,13 +50,16 @@
   let saving = false, again = false;
   async function put(next: Tile[], words: string) {
     if (!p) return;
+    // Keep a hidden battery in the saved layout if the power source changes.
+    const batteryAt = p.widgets.indexOf("battery");
+    if (!hasBattery && batteryAt >= 0) next.splice(batteryAt, 0, "battery");
     p = { ...p, widgets: next };
     said = words;
     if (saving) { again = true; return; }
     saving = busy = true;
     await act(async () => {
       try {
-        do { again = false; const saved = await call("bar.set", { widgets: [...widgets] }); if (!again) p = saved; } while (again);
+        do { again = false; const saved = await call("bar.set", { widgets: [...(p?.widgets ?? [])] }); if (!again) p = saved; } while (again);
       } catch (e) { p = await call("bar.get", {}); throw e; }
     });
     saving = busy = false;
@@ -84,9 +92,12 @@
   <div class="group"><div class="row"><span class="grow">{problem}</span></div></div>
 {:else if p}
   <div class="group">
-    <div class="row"><span class="grow">Operating Layer Dock<span class="why" id="bar-why">화면 아래에 표시됩니다</span></span>
-      <Switch checked={p.on} label="Operating Layer Dock" describedby="bar-why" onchange={(on) => set({ on })} /></div>
+    <div class="row"><span class="grow">.wildchak Dock<span class="why" id="bar-why">화면 아래에 표시됩니다</span></span>
+      <Switch checked={p.on} label=".wildchak Dock" describedby="bar-why" onchange={(on) => set({ on })} /></div>
+    {#if mac}
     <div class="row"><span class="grow">macOS Dock{#if p.conflict}<span class="note">두 Dock이 겹칩니다. macOS Dock을 왼쪽이나 오른쪽으로 옮기거나 숨기세요.</span>{/if}</span><div class="seg" role="radiogroup" aria-label="macOS Dock">{#each [[true, "표시"], [false, "숨기기"]] as const as [keep, label] (label)}<button type="button" role="radio" aria-checked={p.keep === keep} onclick={() => set({ keep })}>{label}</button>{/each}</div></div>
+    {:else if p.conflict}<div class="row"><span class="grow">작업 표시줄<span class="note">Dock과 같은 아래쪽에 있어 겹칠 수 있습니다. ‘작업 표시줄’ 설정에서 왼쪽이나 오른쪽으로 옮기세요.</span></span></div>
+    {/if}
     <div class="row"><Mini of="hide" /><span class="grow">자동으로 숨기기<span class="why" id="hide-why">화면 아래쪽에 마우스를 대면 나타납니다</span></span>
       <Switch checked={p.autoHide} label="자동으로 숨기기" describedby="hide-why" onchange={(autoHide) => set({ autoHide })} /></div>
     <div class="row"><span class="grow">전체 화면에서도 사용</span>
@@ -156,7 +167,7 @@
   ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; list-style: none; }
   /* The Dock as it comes out of the lower edge: black, round above. Its light lies on a plate of its own, so that nothing
      that is pulled out of it is cut off. */
-  .stage { position: relative; z-index: 1; color: #fff; --focus: #fff; } .glass { position: absolute; inset: 0; border-radius: 21px 21px 0 0; }
+  .stage { position: relative; z-index: 1; color: #fff; --focus: #fff; } .glass { position: absolute; inset: 0; border-radius: var(--corner) var(--corner) 0 0; }
   .list { position: relative; min-height: 68px; padding: 8px; }
   .none { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
   .pool { position: relative; padding: 12px 8px 0; }

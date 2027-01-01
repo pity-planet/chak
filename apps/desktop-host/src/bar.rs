@@ -39,8 +39,9 @@ pub enum Kind {
 
 /// Every tile there is. The page draws them; the host only keeps which and in what order.
 const WIDGETS: &[&str] = &[
-    "over", "gauges", "clock", "week", "weather", "photo", "today", "focus", "sound", "media", "cpu", "memory",
-    "network", "heat", "busy", "dock", "line", "memo", "calc", "files", "shots", "projects", "runs",
+    "over", "gauges", "calendar", "battery", "clock", "weather", "photo", "today", "focus", "pomodoro", "sound",
+    "media", "cpu", "memory", "network", "heat", "busy", "dock", "line", "memo", "calc", "files", "shots", "projects",
+    "runs",
 ];
 /// Tiles that unfold into a card, and how large the card is.
 const CARDS: &[(&str, (f64, f64))] = &[
@@ -50,6 +51,8 @@ const CARDS: &[(&str, (f64, f64))] = &[
     ("runs", (310., 340.)),
     ("memo", (290.0, 296.0)),
     ("calc", (268.0, 392.0)),
+    ("calendar", (336.0, 448.0)),
+    ("weather", (332.0, 360.0)),
     ("clock", (300.0, 408.0)),
     ("media", (330.0, 452.0)),
 ];
@@ -82,11 +85,13 @@ impl Default for Prefs {
         Self {
             on: false,
             keep: false,
-            other: ["files", "shots", "projects", "line", "media", "memo", "calc", "clock"].map(String::from).into(),
+            other: ["files", "shots", "projects", "line", "media", "memo", "calc", "clock", "calendar"]
+                .map(String::from)
+                .into(),
             other_kind: Kind::Widgets,
-            top: Top::Now,
+            top: Top::Search,
             kind: Kind::Plain,
-            widgets: ["media", "line", "dock", "line", "memo", "calc", "clock"].map(Into::into).into(),
+            widgets: ["media", "line", "dock", "line", "memo", "calc", "clock", "calendar"].map(Into::into).into(),
             clock: "led".into(),
             look: LookName::Marks,
             color: "#f2f2f5".into(),
@@ -100,8 +105,9 @@ impl Default for Prefs {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Top {
-    #[default]
     Now,
+    /// At once, without a page in between.
+    #[default]
     Search,
     Notices,
     Off,
@@ -127,6 +133,8 @@ fn load_prefs(raw: Option<String>) -> Prefs {
     let value = raw.and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
     let legacy = value.as_ref().is_none_or(|v| v.get("keep").is_none());
     let mut p: Prefs = value.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    migrate_tiles(&mut p.widgets);
+    migrate_tiles(&mut p.other);
     if legacy && !p.on {
         p.select(true);
     }
@@ -436,7 +444,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             // Lines may repeat; every tile stands there once.
             let mut once = std::collections::HashSet::new();
             let known = |t: &String| WIDGETS.contains(&t.as_str()) && (t == "line" || once.insert(t.clone()));
-            if w.len() > 40 || !w.iter().all(known) {
+            if w.len() > 42 || !w.iter().all(known) {
                 return Err(AppError::invalid("위젯 목록이 올바르지 않습니다."));
             }
         }
@@ -833,10 +841,27 @@ fn register_tray(r: &mut Router, handle: &AppHandle, on: impl Fn(ol_core::Comman
             what: String,
         }
         let Args { path, shots, what } = parse_args(args)?;
+        if what == "reveal" && path.as_os_str().is_empty() && shots {
+            let folder = ol_platform_macos::shot::folder()
+                .ok_or_else(|| AppError::invalid("스크린샷 폴더를 찾지 못했습니다."))?;
+            std::fs::create_dir_all(&folder).map_err(|_| AppError::invalid("스크린샷 폴더를 만들지 못했습니다."))?;
+            h.state::<Arc<App>>().platform.open_path(&folder)?;
+            return Ok(json!(null));
+        }
         let bar = h.state::<Bar>();
         let mut tray = bar.tray.lock().unwrap_or_else(PoisonError::into_inner);
         let list = if shots { &tray.shots } else { &tray.files };
-        if !list.contains(&path) {
+        if what == "reveal" && path.as_os_str().is_empty() {
+            let parent = list
+                .iter()
+                .find_map(|p| p.parent())
+                .map(std::path::Path::to_owned)
+                .ok_or_else(|| AppError::invalid("목록에 파일이 없습니다."))?;
+            drop(tray);
+            h.state::<Arc<App>>().platform.open_path(&parent)?;
+            return Ok(json!(null));
+        }
+        if !list.iter().any(|p| p.as_os_str() == path.as_os_str()) {
             return Err(AppError::invalid("목록에 없습니다."));
         }
         if !shots && what == "remove" {
@@ -849,6 +874,7 @@ fn register_tray(r: &mut Router, handle: &AppHandle, on: impl Fn(ol_core::Comman
             "remove" if !shots => {
                 app.bus.publish("tray.changed", None, json!(count));
             }
+            "reveal" => return crate::shot::reveal_item(&app, &path),
             "open" => app.platform.open_path(&path)?,
             "copy" if shots => ol_platform_macos::shot::copy(&picture(&path, false)?)?,
             "copy" => {
@@ -877,7 +903,10 @@ fn tray_only_keeps_unique_paths_inside_tile() {
     assert!(t.put(&paths, 20., 5.));
     assert!(!t.put(&paths, 21., 6.));
     assert_eq!(t.files.len(), 2);
-    assert_eq!(load_prefs(None).widgets, ["files", "shots", "projects", "line", "media", "memo", "calc", "clock"]);
+    assert_eq!(
+        load_prefs(None).widgets,
+        ["files", "shots", "projects", "line", "media", "memo", "calc", "clock", "calendar"]
+    );
 }
 
 #[test]
@@ -901,4 +930,40 @@ fn only_six_newest_captures_in_the_folder() {
         assert!(WIDGETS.contains(&tile));
         assert!(CARDS.iter().any(|c| c.0 == tile));
     }
+}
+
+#[test]
+fn calendar_migration() {
+    for old in [vec!["week", "clock", "calendar"], vec!["calendar", "clock", "week"], vec!["week", "clock"]] {
+        let mut tiles: Vec<String> = old.into_iter().map(String::from).collect();
+        migrate_tiles(&mut tiles);
+        migrate_tiles(&mut tiles);
+        assert_eq!(tiles, ["calendar", "clock"]);
+    }
+}
+
+fn migrate_tiles(tiles: &mut Vec<String>) {
+    let mut seen = false;
+    tiles.retain_mut(|tile| {
+        if tile == "week" {
+            *tile = "calendar".into();
+        }
+        tile != "calendar" || !std::mem::replace(&mut seen, true)
+    });
+
+    let Some(at) = tiles.iter().position(|t| t == "gauges") else { return };
+    tiles.retain(|t| t != "gauges");
+    for tile in ["memory", "battery"] {
+        if !tiles.iter().any(|t| t == tile) {
+            tiles.insert(at, tile.to_owned());
+        }
+    }
+}
+
+#[test]
+fn combined_tile_expands_once() {
+    let mut tiles = ["memo", "gauges", "clock", "memory"].map(String::from).to_vec();
+    migrate_tiles(&mut tiles);
+    migrate_tiles(&mut tiles);
+    assert_eq!(tiles, ["memo", "battery", "clock", "memory"]);
 }

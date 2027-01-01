@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { PAGE } from "../look/hues";
-import { along, find, PAGES, pageOf, SETTINGS, TILES } from "./index";
+import { along, find, GROUPS, PAGES, pageOf, SETTINGS, TILES } from "./index";
 
 const src = join(dirname(fileURLToPath(import.meta.url)), "..");
 const host = join(src, "../../desktop-host/src");
@@ -14,6 +14,9 @@ const bodies = Object.fromEntries([...app.slice(app.indexOf("BODIES"), app.index
 const ids = PAGES.map((p) => p.id);
 
 describe("pages", () => {
+  it("keeps connections above tools on both platforms", () => {
+    expect(GROUPS.map(([name]) => name)).toEqual(["", "화면", "조작", "연결", "도구", "앱"]);
+  });
   it("are the same here and in the host, in the same order", () => {
     const rust = read(join(host, "commands.rs")), list = rust.slice(rust.indexOf("pub const PAGES"), rust.indexOf("];", rust.indexOf("pub const PAGES")));
     expect([...list.matchAll(/^\s+"(\w+)",$/gm)].map((m) => m[1])).toEqual(ids);
@@ -46,7 +49,8 @@ describe("functions", () => {
     for (const p of PAGES) if (p.module) expect(modules, p.id).toContain(p.module);
     expect(along(pageOf("search"))).toEqual(["다이얼", "링 메뉴"]);
     expect(along(pageOf("files"))).toEqual([]);
-    expect(along(pageOf("panel"), false)).not.toContain("Dock");
+    expect(along(pageOf("panel"), false)).toContain("Dock");
+    expect(along(pageOf("panel"), false)).not.toContain("메뉴 막대");
   });
 });
 
@@ -87,6 +91,11 @@ describe("the search", () => {
     expect(all).toEqual(["오늘 설정 > 보관 기간", "복사 기록 > 보관 기간"]);
     expect(find("  ")).toEqual([]);
     expect(find("없는말없는말")).toEqual([]);
+  });
+  it("offers updates only on Windows", () => {
+    expect(names("업데이트", true)).toEqual([]);
+    expect(names("업데이트", false)).toContain("일반 > 업데이트 확인");
+    expect(names("자동 업데이트", false)).toContain("일반 > 하루에 한 번 자동으로 확인");
   });
   it("leaves out on Windows what is only on the Mac", () => {
     expect(names("메뉴 막대")).toContain("메뉴 막대");

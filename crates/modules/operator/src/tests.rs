@@ -101,6 +101,8 @@ fn habits_need_three_days() {
     assert_eq!(habit(&[(1, 100), (2, 600), (3, 1100)]), None);
 }
 
+/// The sandbox is the one of macOS; elsewhere the app refuses to run programs at all.
+#[cfg(unix)]
 #[test]
 fn programs_are_boxed_in() {
     let mut s = Script {

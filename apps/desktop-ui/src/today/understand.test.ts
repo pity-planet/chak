@@ -10,6 +10,7 @@ function said(line: string, now = NOW): string {
   const days = (w: boolean[]) => ["월", "화", "수", "목", "금", "토", "일"].filter((_, i) => w[i]).join("");
   switch (m.kind) {
     case "sum": return `sum ${m.text}`;
+    case "pomodoro": return m.kind;
     case "timer": return `timer ${m.plan.kind} ${"seconds" in m.plan ? m.plan.seconds : ""}`.trim();
     case "alarm": return `alarm ${m.date?.slice(5) ?? days(m.weekdays)} ${m.time} ${m.label}`.trim();
     case "event": return `event ${m.day.slice(5)} ${m.start ?? "종일"}${m.end ? `-${m.end}` : ""} ${m.title}`;
@@ -110,14 +111,16 @@ table("timers", [
   ["한 시간", "timer countdown 3600"],
   ["반 시간", "timer countdown 1800"],
   ["25분 집중", "timer countdown 1500"],
-  ["10분 쉬기", "timer break 600"],
-  ["5분 휴식", "timer break 300"],
+  ["10분 쉬기", "timer countdown 600"],
+  ["5분 휴식", "timer countdown 300"],
   ["10분 타이머 맞춰 줘", "timer countdown 600"],
   ["10분 뒤에 알려 줘", "timer countdown 600"],
   ["스톱워치", "timer stopwatch"],
   ["지금부터 20분", "timer countdown 1200"],
   ["2시간 뒤", "timer countdown 7200"],
-  ["뽀모도로", "timer pomodoro"],
+  ["뽀모도로", "pomodoro"],
+  ["뽀모도로 시작", "pomodoro"],
+  ["pomodoro", "pomodoro"],
   ["타이머", "unfinished timer"],
 ]);
 

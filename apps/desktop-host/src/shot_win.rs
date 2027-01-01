@@ -8,27 +8,42 @@ use std::{path::PathBuf, sync::Arc};
 use tauri::{AppHandle, Manager};
 
 pub(super) fn copy(png: &[u8]) -> AppResult<()> {
-    let bad = || AppError::invalid("스크린샷을 읽지 못했습니다.");
-    let (w, h) = size_of(png).ok_or_else(bad)?;
-    if u64::from(w) * u64::from(h) > 64_000_000 {
-        return Err(bad());
+    ol_platform_windows::clipboard::set_picture(png)
+        .ok_or_else(|| AppError::internal("스크린샷을 클립보드에 복사하지 못했습니다."))
+}
+
+pub(super) fn text(s: &Shot) -> AppResult<String> {
+    let os = crate::file_commands::native();
+    let text = os.letters(&os.decode_image(&s.file)?)?.trim().to_owned();
+    if !text.is_empty() {
+        crate::system_commands::copy(text.clone())?;
     }
-    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|_| bad())?;
-    shot::copy(w, h, image.into_rgba8().into_raw())
+    Ok(text)
 }
 
-pub(super) fn text(_: &Shot) -> AppResult<String> {
-    Err(AppError::unsupported("글자 인식은 아직 Windows에서 사용할 수 없습니다."))
-}
-
-pub(super) fn folder(h: &AppHandle) -> AppResult<PathBuf> {
+pub(crate) fn folder(h: &AppHandle) -> AppResult<PathBuf> {
     let fail = || AppError::internal("스크린샷을 저장하지 못했습니다. 사진 폴더를 확인하세요.");
-    let dir = h.path().picture_dir().map_err(|_| fail())?.join("Screenshots");
-    std::fs::create_dir_all(&dir).map_err(|_| fail())?;
+    let app = h.state::<Arc<App>>();
+    let dir = match crate::bar::folder(&app) {
+        Some(dir) => dir,
+        None if app.demo => return Err(fail()),
+        None => h.path().picture_dir().map_err(|_| fail())?.join("Screenshots"),
+    };
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| AppError::internal(format!("Screenshots 폴더를 만들지 못했습니다. ({e})")))?;
     Ok(dir)
 }
 
+pub(super) fn automatic(setting: Option<&str>) -> bool {
+    setting != Some("0")
+}
+
 pub(super) fn start(h: &AppHandle, whole: bool) -> AppResult<()> {
+    // Finish returning focus before starting a new round. The panel and
+    // editor are part of the requested screen, only the launcher goes away.
+    if slide::shows(h, "ring") || slide::shows(h, "palette") {
+        slide::hide(h)?;
+    }
     let round = shots(h).held().round;
     let h = h.clone();
     std::thread::Builder::new()
@@ -56,13 +71,12 @@ fn take(h: &AppHandle, whole: bool, round: u64) -> AppResult<()> {
     if slide::is_visible(h) && !slide::shows(h, "shot") {
         slide::hide(h)?;
     }
-    let (png, scale) = shot::capture(whole, active)?;
+    let (png, scale, screen) = shot::capture_with_motion(whole, slide::reduce_motion(h), active)?;
     if !active() {
         return Ok(());
     }
     let fail = || AppError::internal("스크린샷을 저장하지 못했습니다.");
     let size = size_of(&png).ok_or_else(fail)?;
-    let screen = slide::display_in_use(h)?.frame;
     let room = Room::new().map_err(|_| fail())?;
     *HOME.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = folder(h).ok();
     let file = room.path().join(name(&app));
@@ -75,7 +89,11 @@ fn take(h: &AppHandle, whole: bool, round: u64) -> AppResult<()> {
         }
         held.last += 1;
         let id = held.last;
-        let picture = Shot { id, room, file, drawn: false, done: Arc::default(), size, scale, screen };
+        let mut picture =
+            Shot { id, room, file, drawn: false, automatic: None, done: Arc::default(), size, scale, screen };
+        if automatic(app.store().setting("shot_auto").ok().flatten().as_deref()) {
+            picture.automatic = Some(super::save_path(h, &picture).map_err(|e| e.message.to_string()));
+        }
         canvas(&picture);
         held.page.push(picture);
         id

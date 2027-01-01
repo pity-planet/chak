@@ -226,6 +226,10 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
                 let far = ctx.source == ol_core::Source::Remote;
                 let lowest = if far { lowest.max(ol_core::platform::MIN_BRIGHTNESS) } else { lowest };
                 let actual = a.platform.set_brightness(&display_id, range(level)?.max(lowest))?;
+                #[cfg(windows)]
+                if !far {
+                    crate::dark::level(&h, &display_id, actual);
+                }
                 json!({ "displayId": display_id, "level": actual })
             }
         };
@@ -234,7 +238,7 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
     });
 
     let (h, a) = (handle.clone(), app.clone());
-    r.register(CommandSpec { sources: UI_AND_HOTKEY, ..system(write("palette.toggle")) }, move |_, args| {
+    let palette = move |_: &ol_core::CallContext, args: Value| {
         parse_args::<NoArgs>(args)?;
         // Taken before the palette gets the keyboard, and only when the user allowed it.
         let picked = if h.state::<Slide>().prefs().read_selection {
@@ -244,7 +248,8 @@ pub fn register(r: &mut Router, handle: &AppHandle, app: &Arc<App>) {
         };
         h.state::<Picked>().set(picked);
         Ok(json!({ "visible": slide::toggle(&h, Some("palette"))? }))
-    });
+    };
+    r.register(CommandSpec { sources: UI_AND_HOTKEY, ..system(write("palette.toggle")) }, palette);
     let h = handle.clone();
     r.register(CommandSpec { sources: UI_AND_HOTKEY, ..system(write("quick.toggle")) }, move |_, args| {
         #[derive(Deserialize)]

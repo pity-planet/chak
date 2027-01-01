@@ -1,0 +1,19 @@
+{
+  "productName": "Chak",
+  "plugins": {
+    "updater": {
+      "requireSignedVersion": true,
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ4MkZGNTYyMzUyMUM4ODAKUldTQXlDRTFZdlV2MkxWWGVONE9sdmQ5NWRLNHYvVm10czFZbTBLOFR5VDFGMEo0SnBzRGpiSnkK",
+      "endpoints": ["https://raw.githubusercontent.com/pity-planet/chak/windows/scripts/update-windows.json"],
+      "windows": { "installMode": "passive" }
+    }
+  },
+  "bundle": {
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "installerHooks": "hooks.nsh"
+      }
+    }
+  }
+}

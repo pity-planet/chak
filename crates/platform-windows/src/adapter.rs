@@ -67,6 +67,8 @@ impl PlatformAdapter for WinAdapter {
         let uri: PCWSTR = match capability_id {
             "accessibility" => return Err(AppError::unsupported("Windows에서는 필요하지 않은 권한입니다.")),
             "displays" => w!("ms-settings:display"),
+            "bluetooth" => w!("ms-settings:bluetooth"),
+            "touchpad" => w!("ms-settings:devices-touchpad"),
             "startup_apps" => w!("ms-settings:startupapps"),
             _ => return Err(AppError::unsupported("시스템 설정에서 열 수 없는 항목입니다.")),
         };
@@ -80,38 +82,75 @@ impl PlatformAdapter for WinAdapter {
         }
     }
 
-    fn hide_app(&self, _id: &str, _hidden: bool) -> AppResult<()> {
-        Err(AppError::unsupported(crate::BACKGROUND))
+    /// A window that is hidden would be lost if this app ended before showing it again. In the taskbar it is as well out of
+    /// the way, and the person can always reach it.
+    fn hide_app(&self, id: &str, hidden: bool) -> AppResult<()> {
+        let app = win::lookup(id)?.1.app_id;
+        for w in win::list()?.into_iter().filter(|w| w.app_id == app && w.minimized != hidden) {
+            if hidden {
+                win::minimize(&w.id, true)?;
+            } else {
+                win::unfold(&w.id)?;
+            }
+        }
+        Ok(())
     }
-    fn open_behind(&self, _id: &str) -> AppResult<()> {
-        Err(AppError::unsupported(crate::BACKGROUND))
+    fn is_away(&self, id: &str) -> bool {
+        win::lookup(id).is_ok_and(|(_, w)| w.minimized)
+    }
+    fn open_behind(&self, id: &str) -> AppResult<()> {
+        apps::launch(id, true)
+    }
+    fn front_app(&self) -> Option<String> {
+        win::front_app()
+    }
+    fn load(&self) -> Option<Load> {
+        crate::load::load()
     }
     fn press_at(&self, _id: &str, _x: f64, _y: f64) -> AppResult<()> {
         Err(AppError::unsupported(crate::BACKGROUND))
     }
-    fn watch_presence(&self, _listener: std::sync::Arc<dyn Fn(Presence) + Send + Sync>) -> AppResult<()> {
-        Err(AppError::unsupported(crate::EVENTS))
+    fn watch_presence(&self, listener: std::sync::Arc<dyn Fn(Presence) + Send + Sync>) -> AppResult<()> {
+        crate::events::presence(listener)
     }
-    fn watch_displays(&self, _listener: std::sync::Arc<dyn Fn() + Send + Sync>) -> AppResult<()> {
-        Err(AppError::unsupported(crate::EVENTS))
+    fn watch_displays(&self, listener: std::sync::Arc<dyn Fn() + Send + Sync>) -> AppResult<()> {
+        crate::events::displays(listener)
     }
-    fn watch_audio(&self, _listener: std::sync::Arc<dyn Fn() + Send + Sync>) -> AppResult<()> {
-        Err(AppError::unsupported(crate::EVENTS))
+    fn watch_audio(&self, listener: std::sync::Arc<dyn Fn() + Send + Sync>) -> AppResult<()> {
+        crate::events::audio(listener)
     }
-    fn fetch(&self, _url: &str) -> AppResult<Vec<u8>> {
-        Err(AppError::unsupported(crate::WEB))
+    fn fetch(&self, url: &str) -> AppResult<Vec<u8>> {
+        crate::net::fetch(url)
+    }
+    fn fetch_long(&self, url: &str, largest: usize) -> AppResult<Vec<u8>> {
+        crate::net::fetch_long(url, largest)
     }
     fn post(
         &self,
-        _url: &str,
-        _headers: &[(&str, &str)],
-        _body: &[u8],
-        _wait: std::time::Duration,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+        wait: std::time::Duration,
     ) -> AppResult<(u16, Vec<u8>)> {
-        Err(AppError::unsupported(crate::WEB))
+        crate::net::post(url, headers, body, wait)
     }
-    fn open_path(&self, _path: &std::path::Path) -> AppResult<()> {
-        Err(AppError::unsupported(crate::PATH))
+    fn snapshot_support(&self) -> AppResult<()> {
+        Ok(())
+    }
+    fn document_url(&self, id: &str) -> AppResult<Option<String>> {
+        let (_, w) = win::lookup(id)?;
+        let file = w.title.as_deref().and_then(crate::papers::shown);
+        Ok(file.and_then(|f| crate::papers::address(&f)))
+    }
+    fn open_document(&self, _app: &str, path: &str) -> AppResult<()> {
+        self.open_path(std::path::Path::new(path))
+    }
+    fn open_path(&self, path: &std::path::Path) -> AppResult<()> {
+        // What would run instead of being shown is left to the Explorer, which asks first.
+        if crate::logic::runs(path) {
+            return Err(AppError::unsupported(crate::PATH));
+        }
+        self.open_url(&path.to_string_lossy())
     }
     fn host_name(&self) -> String {
         use windows::Win32::System::SystemInformation::{ComputerNameDnsHostname, GetComputerNameExW};
@@ -168,18 +207,7 @@ impl PlatformAdapter for WinAdapter {
             .map_err(|_| AppError::unsupported("이 앱은 창의 위치를 바꿀 수 없습니다."))
     }
     fn is_locked(&self) -> bool {
-        use windows::Win32::System::StationsAndDesktops::*;
-        // SAFETY: opens and closes a handle. While locked, or while Windows asks for an administrator, the desktop that
-        // takes input belongs to the system and cannot be opened from here.
-        unsafe {
-            match OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_SWITCHDESKTOP) {
-                Ok(d) => {
-                    let _ = CloseDesktop(d);
-                    false
-                }
-                Err(_) => true,
-            }
-        }
+        locked()
     }
     fn disk(&self, path: &std::path::Path) -> AppResult<(u64, u64)> {
         let (mut free, mut total) = (0, 0);
@@ -231,6 +259,15 @@ impl PlatformAdapter for WinAdapter {
     }
     fn clipboard_picture(&self) -> Option<Vec<u8>> {
         crate::clipboard::picture()
+    }
+    fn clipboard_files(&self) -> Vec<std::path::PathBuf> {
+        crate::clipboard::files_up_to(5_000, false)
+    }
+    fn set_clipboard_files(&self, paths: &[std::path::PathBuf]) -> AppResult<()> {
+        crate::clipboard::set_files(paths).ok_or_else(|| AppError::internal("파일을 클립보드에 넣지 못했습니다."))
+    }
+    fn copies_files(&self) -> bool {
+        true
     }
     fn set_clipboard_picture(&self, png: &[u8]) -> AppResult<()> {
         crate::clipboard::set_picture(png).ok_or_else(|| AppError::internal("받은 그림을 클립보드에 넣지 못했습니다."))
@@ -301,7 +338,7 @@ impl PlatformAdapter for WinAdapter {
         apps::list()
     }
     fn launch_app(&self, id: &str) -> AppResult<()> {
-        apps::launch(id)
+        apps::launch(id, false)
     }
     fn reveal(&self, path: &std::path::Path) -> AppResult<()> {
         apps::reveal(path)
@@ -313,7 +350,7 @@ impl PlatformAdapter for WinAdapter {
         if r.0 as isize > 32 {
             Ok(())
         } else {
-            Err(AppError::internal("브라우저를 열지 못했습니다."))
+            Err(AppError::internal("열지 못했습니다. 여는 앱이 정해져 있는지 확인하세요."))
         }
     }
     fn app_icon(&self, id: &str, size: u32) -> AppResult<Vec<u8>> {
@@ -324,20 +361,11 @@ impl PlatformAdapter for WinAdapter {
     }
     fn set_volume(&self, v: f64) -> AppResult<Audio> {
         let audio = crate::sound::access(Some(v), None)?;
-        if let Some(level) = audio.level {
-            if crate::overlay::meter(None, if audio.muted == Some(true) { 0. } else { level }).is_err() {
-                eprintln!("음량 막대 표시 실패");
-            }
-        }
+        // The panel shows it already.
         Ok(audio)
     }
     fn set_muted(&self, m: bool) -> AppResult<Audio> {
         let audio = crate::sound::access(None, Some(m))?;
-        if let Some(level) = audio.level {
-            if crate::overlay::meter(None, if audio.muted == Some(true) { 0. } else { level }).is_err() {
-                eprintln!("음량 막대 표시 실패");
-            }
-        }
         Ok(audio)
     }
     fn brightness(&self) -> AppResult<Vec<Brightness>> {
@@ -349,9 +377,6 @@ impl PlatformAdapter for WinAdapter {
             .find(|d| d.display_id == id)
             .and_then(|d| d.level)
             .ok_or_else(|| AppError::unsupported("화면 밝기를 조절하지 못했습니다."))?;
-        if crate::overlay::meter(Some(id), actual).is_err() {
-            eprintln!("밝기 막대 표시 실패");
-        }
         Ok(actual)
     }
     fn selection(&self) -> AppResult<Selected> {
@@ -371,5 +396,20 @@ impl PlatformAdapter for WinAdapter {
     }
     fn backspace_on(&self) -> bool {
         self.backspace.on()
+    }
+}
+
+pub(crate) fn locked() -> bool {
+    use windows::Win32::System::StationsAndDesktops::*;
+    // SAFETY: opens and closes a handle. While locked, or while Windows asks for an administrator, the desktop that
+    // takes input belongs to the system and cannot be opened from here.
+    unsafe {
+        match OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_SWITCHDESKTOP) {
+            Ok(d) => {
+                let _ = CloseDesktop(d);
+                false
+            }
+            Err(_) => true,
+        }
     }
 }

@@ -2,9 +2,9 @@
 //! let go. Off until the user turns it on, because macOS has a similar habit of its own.
 
 use crate::app::App;
+use crate::native::drag::{self, Drag};
 use ol_core::window::{Display, Preset, Rect};
 use ol_core::{AppResult, PlatformAdapter};
-use ol_platform_macos::drag::{self, Drag};
 use ol_window::WindowService;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver};

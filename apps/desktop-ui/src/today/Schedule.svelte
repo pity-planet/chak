@@ -46,7 +46,7 @@
       {#if e.own}<button class="x" type="button" aria-label={`${e.title} 삭제`} title="삭제" onclick={() => remove(e)}><Pix name="close" size={9} /></button>{/if}</p>
   {/each}
 {:else}<p class="dim">일주일 동안 일정이 없습니다</p>{/each}
-{#each s.schedule.unreadable as name (name)}<p class="bad">{name === "맥 캘린더" ? "맥 캘린더를 읽지 못했습니다" : `‘${name}’ 파일을 읽지 못했습니다`}</p>{/each}
+{#each s.schedule.unreadable as name (name)}<p class="bad">{name === "맥 캘린더" ? "맥 캘린더를 읽지 못했습니다" : `‘${name}’ 일정을 읽지 못했습니다`}</p>{/each}
 {#if gone.length || lost}<div class="line"><Undo bind:ids={gone} {act} />{#if lost}<button class="btn" type="button" onclick={back}>삭제 취소</button>{/if}</div>{/if}
 
 <style>

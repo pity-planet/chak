@@ -444,7 +444,15 @@ mod tests {
         Index::read(r, old, &AtomicBool::new(false)).unwrap()
     }
     fn old(path: &Path) {
-        let f = fs::File::open(path).unwrap();
+        let mut o = fs::OpenOptions::new();
+        o.read(true);
+        // Windows opens a folder only when told so, and changes its date only for who asks to write that.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            o.access_mode(0x100).custom_flags(0x0200_0000);
+        }
+        let f = o.open(path).unwrap();
         f.set_modified(SystemTime::now() - Duration::from_secs(60)).unwrap();
     }
 

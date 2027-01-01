@@ -16,7 +16,7 @@
   onMount(() => {
     const look = () => {
       void call("capabilities.snapshot", {}).then((all) => (missing = all.some((c) => c.state === "needs_permission")), () => {});
-      if (mac) void call("bar.get", {}).then((b) => (dock = b.on), () => {});
+      void call("bar.get", {}).then((b) => (dock = b.on), () => {});
     };
     look();
     void call("app.status", {}).then((s) => (broken = s.storage.state === "recovered"), () => {});
@@ -26,7 +26,8 @@
   });
   const set = (id: string, enabled: boolean) => act(() => call("modules.set", { id, enabled }));
   /** What may be switched on without a second thought: it changes no key and opens no way in from the network. */
-  const first = $derived(modules.length > 0 && !modules.some((m) => m.enabled));
+  const given = mac ? [] : ["window", "system", "agent"];
+  const first = $derived(modules.length > 0 && !modules.some((m) => m.enabled && !given.includes(m.id)));
   const all = () => act(async () => { for (const m of modules) if (m.built && m.id !== "keys" && m.id !== "remote") await call("modules.set", { id: m.id, enabled: true }); });
 </script>
 

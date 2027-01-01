@@ -1,11 +1,11 @@
 //! Things that go on by themselves: the timer and what coding agents are doing.
 
-use crate::alarm::{self, About};
+use crate::alarm;
 use crate::app::App;
 use crate::commands::{read, write, NoArgs, ANYWHERE, UI_AND_REMOTE};
 use crate::slide;
 use ol_agent::{hooks, Board};
-#[cfg(unix)]
+#[cfg(any(windows, unix))]
 use ol_agent::{Signal, Status};
 use ol_core::{parse_args, AppError, AppResult, CommandSpec, ErrorCode, ModuleId, Router};
 use ol_timer::{Clock, Phase, Plan, SystemClock, Timer, View};
@@ -21,12 +21,6 @@ use tauri::{AppHandle, Manager};
 const NOTIFY: &str = "agent_notify";
 /// Whether folder name and kind of tool may be shown. Off unless the user turned it on.
 const DETAIL: &str = "agent_detail";
-/// Games at any time, not only while the timer says to rest.
-const ANYTIME: &str = "games_anytime";
-fn break_only(app: &AppHandle) -> AppResult<bool> {
-    Ok(app.state::<Arc<App>>().store().setting(ANYTIME)?.as_deref() != Some("on"))
-}
-
 pub struct Progress {
     pub timer: Timer,
     board: Mutex<Board>,
@@ -37,12 +31,9 @@ pub struct Progress {
 impl Progress {
     pub fn new(app: &AppHandle) -> Self {
         let handle = app.clone();
-        let last = Mutex::new((Phase::Idle, false, 1));
+        let last = Mutex::new(Phase::Idle);
         let timer = Timer::new(Arc::new(SystemClock), move |v| {
-            let before = std::mem::replace(
-                &mut *last.lock().unwrap_or_else(PoisonError::into_inner),
-                (v.phase, v.resting, v.round),
-            );
+            let before = std::mem::replace(&mut *last.lock().unwrap_or_else(PoisonError::into_inner), v.phase);
             timer_changed(&handle, v, before);
         });
         Self { timer, board: Mutex::default(), listening: AtomicU64::new(0) }
@@ -58,27 +49,17 @@ fn now() -> f64 {
 
 // ---- timer ----------------------------------------------------------------------------------------------------------
 
-fn timer_changed(app: &AppHandle, v: &View, before: (Phase, bool, u32)) {
+fn timer_changed(app: &AppHandle, v: &View, before: Phase) {
     let state = app.state::<Arc<App>>();
     state.bus.publish("timer.changed", None, json!(v));
     keep(&state, v);
-    let next_part = before.0 == Phase::Running && v.phase == Phase::Running && before.1 != v.resting;
-    if v.phase == Phase::Complete || next_part {
-        alarm::chime(&state);
-        // Told without taking the keyboard from whatever the user is doing. Not from this thread: it holds the timer.
-        let (app, v) = (app.clone(), v.clone());
-        std::thread::spawn(move || {
-            let played = slide::is_visible(&app) && app.state::<slide::Slide>().page() == "games";
-            alarm::say(&app, ended(&v, played));
-        });
-    } else if v.phase != before.0 {
-        // Another plan began, or the end was answered somewhere else.
+    if v.phase == Phase::Complete && before != Phase::Complete {
         let app = app.clone();
-        std::thread::spawn(move || {
-            if !alarm::is_ringing(&app) {
-                alarm::quiet(&app);
-            }
-        });
+        let label = match v.plan {
+            Some(Plan::Countdown { seconds }) => format!("{} 타이머가", length(seconds)),
+            _ => "쉬는 시간이".into(),
+        };
+        std::thread::spawn(move || alarm::countdown(&app, label, false));
     }
     if v.phase == Phase::Running {
         tick(app);
@@ -87,7 +68,7 @@ fn timer_changed(app: &AppHandle, v: &View, before: (Phase, bool, u32)) {
     }
 }
 
-const KEPT: &str = "timer_kept";
+pub(crate) const KEPT: &str = "timer_kept";
 /// A timer that ended longer ago than this while the app was away is not news any more.
 const STALE: f64 = 600.0;
 
@@ -118,9 +99,6 @@ fn caught_up(k: &Kept, now: i64) -> Option<f64> {
     let elapsed = k.elapsed + if k.running { (now - k.at).max(0) as f64 } else { 0.0 };
     let whole = match k.plan {
         Plan::Countdown { seconds } | Plan::Break { seconds } => seconds,
-        Plan::Pomodoro { work_seconds, rest_seconds, rounds } => {
-            f64::from(rounds) * (work_seconds + rest_seconds) - rest_seconds
-        }
         Plan::Stopwatch => 86_400.0,
     };
     (elapsed <= whole + STALE).then_some(elapsed)
@@ -130,7 +108,23 @@ fn caught_up(k: &Kept, now: i64) -> Option<f64> {
 pub fn take_up(app: &AppHandle) {
     let state = app.state::<Arc<App>>();
     let Some(kept) = state.store().setting(KEPT).ok().flatten() else { return };
-    let Ok(k) = serde_json::from_str::<Kept>(&kept) else { return };
+    let Ok(k) = serde_json::from_str::<Kept>(&kept) else {
+        #[derive(Deserialize)]
+        struct Legacy {
+            plan: Value,
+            elapsed: f64,
+            running: bool,
+            at: i64,
+        }
+        let Ok(old) = serde_json::from_str::<Legacy>(&kept) else { return };
+        if old.plan["kind"] != "pomodoro" {
+            return;
+        }
+        if let (Some(work), Some(rest)) = (old.plan["workSeconds"].as_f64(), old.plan["restSeconds"].as_f64()) {
+            crate::pomodoro::migrate(app, work, rest, old.elapsed, old.running, old.at);
+        }
+        return;
+    };
     let timer = &app.state::<Arc<Progress>>().timer;
     match caught_up(&k, crate::focus::unix()) {
         Some(elapsed) => drop(timer.take_up(k.plan, elapsed, k.running)),
@@ -144,42 +138,6 @@ fn length(seconds: f64) -> String {
         (0, s) => format!("{s}초"),
         (m, 0) => format!("{m}분"),
         (m, s) => format!("{m}분 {s}초"),
-    }
-}
-
-/// What is said when a part of the timer is over.
-fn ended(v: &View, played: bool) -> alarm::Note {
-    let close = ("확인", "", Value::Null);
-    let more = |plan: Value| vec![close.clone(), ("5분 더", "timer.start", json!({ "plan": plan }))];
-    let note = |about, title: &str, text: String, buttons| alarm::Note {
-        about,
-        title: title.into(),
-        text,
-        buttons,
-        hold: Some(15.0),
-        page: "progress",
-    };
-    let saved = if played { "하던 게임은 저장했습니다" } else { "다시 집중할 시간입니다" };
-    match v.plan {
-        Some(Plan::Pomodoro { rest_seconds, rounds, .. }) if v.phase == Phase::Running && v.resting => note(
-            About::Rest,
-            "쉬는 시간입니다",
-            format!("{} · {}/{rounds}번째", length(rest_seconds), v.round),
-            vec![close],
-        ),
-        Some(Plan::Pomodoro { work_seconds, .. }) if v.phase == Phase::Running => {
-            note(About::Timer, "쉬는 시간 끝", format!("{saved} · {} 집중", length(work_seconds)), vec![close])
-        }
-        Some(Plan::Break { .. }) => {
-            note(About::Rest, "쉬는 시간 끝", saved.into(), more(json!({ "kind": "break", "seconds": 300 })))
-        }
-        Some(Plan::Countdown { seconds }) => note(
-            About::Timer,
-            "타이머가 끝났습니다",
-            length(seconds),
-            more(json!({ "kind": "countdown", "seconds": 300 })),
-        ),
-        _ => note(About::Timer, "모두 끝났습니다", "수고했습니다".into(), vec![close]),
     }
 }
 
@@ -260,7 +218,11 @@ fn send(socket: &Path, line: &[u8]) -> std::io::Result<()> {
     s.set_write_timeout(Some(Duration::from_millis(300)))?;
     s.write_all(line)
 }
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn send(pipe: &Path, line: &[u8]) -> std::io::Result<()> {
+    ol_platform_windows::pipe::tell(&pipe.to_string_lossy(), line)
+}
+#[cfg(not(any(windows, unix)))]
 fn send(_: &Path, _: &[u8]) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
@@ -269,13 +231,27 @@ fn send(_: &Path, _: &[u8]) -> std::io::Result<()> {
 fn parents() -> Vec<i32> {
     ol_platform_macos::parents(12)
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn parents() -> Vec<i32> {
+    ol_platform_windows::pipe::parents(12)
+}
+#[cfg(not(any(windows, target_os = "macos")))]
 fn parents() -> Vec<i32> {
     Vec::new()
 }
 
+/// Where the helper finds the running app. On Windows the name of a pipe, another one for every user and for a demo.
 fn socket(app: &AppHandle) -> AppResult<PathBuf> {
-    Ok(data_dir(app)?.join("agent.sock"))
+    let dir = data_dir(app)?;
+    #[cfg(windows)]
+    {
+        // Written into the settings of another program, so it has to be the same after every start.
+        let bytes = dir.to_string_lossy().to_lowercase();
+        let n = bytes.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+        Ok(PathBuf::from(format!("operating-layer-agent-{n:016x}")))
+    }
+    #[cfg(not(windows))]
+    Ok(dir.join("agent.sock"))
 }
 fn data_dir(app: &AppHandle) -> AppResult<PathBuf> {
     let dir = app.path().app_data_dir().map_err(|_| AppError::internal("데이터 폴더를 찾지 못했습니다."))?;
@@ -297,6 +273,28 @@ fn command(app: &AppHandle, mark: &str) -> AppResult<String> {
 }
 
 /// Whose status line Claude Code has, which is what tells how much of its plan is used.
+pub(crate) fn connect(app: &AppHandle, wanted: bool) -> AppResult<()> {
+    let file = settings_file(app)?;
+    let before = hooks::read(&file)?;
+    let after = if wanted {
+        hooks::with(before.clone(), &command(app, hooks::MARK)?, &command(app, hooks::LINE)?)?
+    } else {
+        hooks::without(before.clone())
+    };
+    if after != before {
+        hooks::write(&file, &after)?;
+    }
+    // The page says what is missing for the figures of Claude.
+    app.state::<Arc<App>>().bus.publish("spend.changed", None, json!({}));
+
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn usage_line(app: &AppHandle) -> AppResult<String> {
+    command(app, hooks::LINE)
+}
+
 pub fn status_line(app: &AppHandle) -> hooks::StatusLine {
     let settings = settings_file(app).and_then(|f| hooks::read(&f)).unwrap_or_default();
     working_line(&settings, &command(app, hooks::LINE).unwrap_or_default())
@@ -309,16 +307,16 @@ fn working_line(settings: &Value, mine: &str) -> hooks::StatusLine {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(windows, unix))]
 fn waiting(status: Status) -> bool {
     matches!(status, Status::WaitingForApproval | Status::WaitingForInput)
 }
-#[cfg(unix)]
+#[cfg(any(windows, unix))]
 fn alert(status: Status, wanted: bool, occupied: bool) -> (bool, bool) {
     let sound = wanted && waiting(status);
     (sound, sound && !occupied)
 }
-#[cfg(unix)]
+#[cfg(any(windows, unix))]
 #[test]
 fn waiting_does_not_replace_a_panel() {
     for status in [Status::WaitingForApproval, Status::WaitingForInput] {
@@ -328,7 +326,7 @@ fn waiting_does_not_replace_a_panel() {
     }
     assert_eq!(alert(Status::Working, true, false), (false, false));
 }
-#[cfg(unix)]
+#[cfg(any(windows, unix))]
 fn on_signal(app: &AppHandle, mut s: Signal) {
     let state = app.state::<Arc<App>>();
     if state.store().setting(DETAIL).ok().flatten().as_deref() != Some("on") {
@@ -345,12 +343,27 @@ fn on_signal(app: &AppHandle, mut s: Signal) {
     let wanted = state.store().setting(NOTIFY).ok().flatten().is_none_or(|v| v == "on");
     let (sound, show) = alert(status, wanted, slide::is_visible(app));
     if sound {
-        let _ = state.platform.chime();
+        alarm::chime(&state);
     }
     if show {
         let _ = slide::notice(app);
     } else if !sessions.iter().any(|s| waiting(s.status)) {
         slide::answered(app);
+    }
+}
+
+/// What the helper passed on: the state of an agent, or how much of the plan is used.
+#[cfg(any(windows, unix))]
+fn told(app: &AppHandle, text: &str) {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Told {
+        limits: ol_spend::Limits,
+    }
+    if let Ok(signal) = serde_json::from_str::<Signal>(text) {
+        on_signal(app, signal);
+    } else if let Ok(t) = serde_json::from_str::<Told>(text) {
+        crate::spend::hear(app, t.limits);
     }
 }
 
@@ -384,28 +397,46 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
                 let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
                 let mut text = String::new();
                 if s.take(4096).read_to_string(&mut text).is_ok() {
-                    #[derive(Deserialize)]
-                    #[serde(deny_unknown_fields)]
-                    struct Told {
-                        limits: ol_spend::Limits,
-                    }
-                    if let Ok(signal) = serde_json::from_str::<Signal>(&text) {
-                        on_signal(&app, signal);
-                    } else if let Ok(t) = serde_json::from_str::<Told>(&text) {
-                        crate::spend::hear(&app, t.limits);
-                    }
+                    told(&app, &text);
                 }
             }
         });
         Ok(())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use ol_platform_windows::pipe;
+        let name = path.to_string_lossy().into_owned();
+        // Wakes the older listener, which then sees that its turn is over.
+        let _ = pipe::tell(&name, b"");
+        if !state.is_enabled(ModuleId::Agent) || state.is_paused() {
+            slide::answered(app);
+            return Ok(());
+        }
+        let h = app.clone();
+        let on = move || h.state::<Arc<Progress>>().listening.load(Ordering::SeqCst) == turn;
+        let h = app.clone();
+        pipe::listen(&name, on, move |text| told(&h, text))
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         let _ = (state, turn, path);
         Ok(())
     }
 }
 
+/// For whichever shell Claude Code uses on Windows: with strokes that all of them know, and in quotes only where a space
+/// asks for them, because PowerShell would take a quoted program for a text.
+#[cfg(windows)]
+fn quoted(p: &Path) -> String {
+    let p = p.to_string_lossy().replace('\\', "/");
+    if p.contains(|c: char| c.is_whitespace() || "()&;'$".contains(c)) {
+        format!("\"{p}\"")
+    } else {
+        p
+    }
+}
+#[cfg(not(windows))]
 fn quoted(p: &Path) -> String {
     format!("'{}'", p.to_string_lossy().replace('\'', r"'\''"))
 }
@@ -435,28 +466,12 @@ pub fn forget(app: &AppHandle) -> AppResult<()> {
 }
 
 pub fn register(r: &mut Router, handle: &AppHandle) {
+    crate::pomodoro::register(r, handle);
     let timer = |name: &'static str| CommandSpec { sources: ANYWHERE, ..write(name) };
     let h = handle.clone();
     r.register(CommandSpec { sources: UI_AND_REMOTE, ..read("timer.view") }, move |_, args| {
         parse_args::<NoArgs>(args)?;
         Ok(json!(h.state::<Arc<Progress>>().timer.view()))
-    });
-    let games = |s: CommandSpec| CommandSpec { module: Some(ModuleId::Games), ..s };
-    let h = handle.clone();
-    r.register(games(read("games.rule")), move |_, args| {
-        parse_args::<NoArgs>(args)?;
-        Ok(json!({ "breakOnly": break_only(&h)? }))
-    });
-    let h = handle.clone();
-    r.register(games(write("games.set")), move |_, args| {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields, rename_all = "camelCase")]
-        struct Args {
-            break_only: bool,
-        }
-        let on = parse_args::<Args>(args)?.break_only;
-        h.state::<Arc<App>>().store().set_setting(ANYTIME, if on { "off" } else { "on" })?;
-        Ok(json!({ "breakOnly": on }))
     });
     let h = handle.clone();
     r.register(timer("timer.start"), move |_, args| {
@@ -465,7 +480,11 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         struct Args {
             plan: Plan,
         }
-        Ok(json!(h.state::<Arc<Progress>>().timer.start(parse_args::<Args>(args)?.plan)?))
+        let plan = parse_args::<Args>(args)?.plan;
+        if let Plan::Break { seconds } = plan {
+            return Ok(json!(h.state::<Arc<Progress>>().timer.start(Plan::Countdown { seconds })?));
+        }
+        Ok(json!(h.state::<Arc<Progress>>().timer.start(plan)?))
     });
     type Step = fn(&Timer) -> AppResult<View>;
     let steps: [(&'static str, Step); 3] =
@@ -492,22 +511,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             connected: bool,
         }
         let wanted = parse_args::<Args>(args)?.connected;
-        #[cfg(not(unix))]
-        if wanted {
-            return Err(AppError::unsupported("이 컴퓨터에서는 Claude Code와 연결할 수 없습니다."));
-        }
-        let file = settings_file(&h)?;
-        let before = hooks::read(&file)?;
-        let after = if wanted {
-            hooks::with(before.clone(), &command(&h, hooks::MARK)?, &command(&h, hooks::LINE)?)?
-        } else {
-            hooks::without(before.clone())
-        };
-        if after != before {
-            hooks::write(&file, &after)?;
-        }
-        // The page says what is missing for the figures of Claude.
-        h.state::<Arc<App>>().bus.publish("spend.changed", None, json!({}));
+        connect(&h, wanted)?;
         agent_view(&h)
     });
     let h = handle.clone();
@@ -556,7 +560,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
 mod tests {
     use super::*;
     fn view(phase: Phase, elapsed: f64, remaining: Option<f64>) -> View {
-        View { plan: None, phase, elapsed, remaining, resting: false, round: 1, revision: 0 }
+        View { plan: None, phase, elapsed, remaining, resting: false, revision: 0 }
     }
     #[test]
     fn a_timer_goes_on_where_the_app_ended() {
@@ -568,8 +572,6 @@ mod tests {
         assert_eq!(caught_up(&kept(ten, true), 1700), Some(760.0));
         assert_eq!(caught_up(&kept(ten, true), 9000), None);
         assert_eq!(caught_up(&kept(ten, true), 500), Some(60.0));
-        let rounds = Plan::Pomodoro { work_seconds: 1500.0, rest_seconds: 300.0, rounds: 4 };
-        assert!(caught_up(&kept(rounds, true), 7000).is_some() && caught_up(&kept(rounds, true), 20_000).is_none());
     }
     #[test]
     fn a_status_line_of_a_copy_that_is_gone_counts_as_none() {

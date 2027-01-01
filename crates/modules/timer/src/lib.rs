@@ -1,4 +1,4 @@
-//! Countdown, stopwatch and Pomodoro. Time is taken from a clock that keeps running while the computer sleeps, so a
+//! Countdown and stopwatch. Time is taken from a clock that keeps running while the computer sleeps, so a
 //! ten-minute timer ends ten real minutes later and changing the wall clock does nothing to it.
 
 pub mod alarm;
@@ -46,12 +46,6 @@ pub enum Plan {
     Break {
         seconds: f64,
     },
-    /// Work and rest take turns; there is no rest after the last round.
-    Pomodoro {
-        work_seconds: f64,
-        rest_seconds: f64,
-        rounds: u32,
-    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -73,8 +67,6 @@ pub struct View {
     /// `None` for a stopwatch.
     pub remaining: Option<f64>,
     pub resting: bool,
-    /// 1-based Pomodoro round.
-    pub round: u32,
     pub revision: u64,
 }
 
@@ -85,21 +77,13 @@ struct State {
     counted: f64,
     since: f64,
     revision: u64,
-    /// Pomodoro segment last announced.
-    segment: usize,
     closed: bool,
 }
 
-fn segments(plan: Plan) -> Vec<(bool, f64)> {
+fn duration(plan: Plan) -> Option<f64> {
     match plan {
-        Plan::Countdown { seconds } => vec![(false, seconds)],
-        Plan::Break { seconds } => vec![(true, seconds)],
-        Plan::Stopwatch => Vec::new(),
-        Plan::Pomodoro { work_seconds, rest_seconds, rounds } => (0..rounds)
-            .flat_map(|r| {
-                [(false, work_seconds), (true, rest_seconds)].into_iter().take(if r + 1 == rounds { 1 } else { 2 })
-            })
-            .collect(),
+        Plan::Countdown { seconds } | Plan::Break { seconds } => Some(seconds),
+        Plan::Stopwatch => None,
     }
 }
 
@@ -108,14 +92,11 @@ fn valid(plan: Plan) -> AppResult<()> {
     let good = match plan {
         Plan::Countdown { seconds } | Plan::Break { seconds } => ok(seconds),
         Plan::Stopwatch => true,
-        Plan::Pomodoro { work_seconds, rest_seconds, rounds } => {
-            ok(work_seconds) && ok(rest_seconds) && (1..=12).contains(&rounds)
-        }
     };
     if good {
         Ok(())
     } else {
-        Err(AppError::invalid("시간은 24시간, 반복은 12번까지 정할 수 있습니다."))
+        Err(AppError::invalid("시간은 24시간까지 정할 수 있습니다."))
     }
 }
 
@@ -136,48 +117,21 @@ impl Shared {
         s.counted + if s.phase == Phase::Running { (self.clock.seconds() - s.since).max(0.0) } else { 0.0 }
     }
 
-    /// Where the elapsed time falls: segment index and time left in it; `None` once everything is over.
-    fn position(plan: Plan, elapsed: f64) -> Option<(usize, bool, f64)> {
-        let mut left = elapsed;
-        for (i, (rest, length)) in segments(plan).into_iter().enumerate() {
-            if left < length {
-                return Some((i, rest, length - left));
-            }
-            left -= length;
-        }
-        None
-    }
-
     fn view(&self, s: &State) -> View {
         let elapsed = self.elapsed(s);
-        let at = s.plan.filter(|p| *p != Plan::Stopwatch).map(|p| Self::position(p, elapsed));
-        let (segment, resting, remaining) = match at {
-            None => (0, false, None),
-            Some(None) => (s.plan.map_or(0, |p| segments(p).len().saturating_sub(1)), false, Some(0.0)),
-            Some(Some((i, rest, left))) => (i, rest, Some(left)),
-        };
-        View {
-            plan: s.plan,
-            phase: s.phase,
-            elapsed,
-            remaining,
-            resting,
-            round: u32::try_from(segment / 2).unwrap_or(0) + 1,
-            revision: s.revision,
-        }
+        let remaining = s.plan.and_then(duration).map(|seconds| (seconds - elapsed).max(0.));
+        let resting = matches!(s.plan, Some(Plan::Break { .. })) && remaining.is_some_and(|n| n > 0.);
+        View { plan: s.plan, phase: s.phase, elapsed, remaining, resting, revision: s.revision }
     }
 
     /// Moves on when time has passed a boundary, however late we look. Returns what to announce.
     fn settle(&self, s: &mut State) -> Option<View> {
-        let plan = s.plan.filter(|p| s.phase == Phase::Running && *p != Plan::Stopwatch)?;
-        match Self::position(plan, self.elapsed(s)) {
-            None => {
-                s.counted = segments(plan).iter().map(|x| x.1).sum();
-                s.phase = Phase::Complete;
-            }
-            Some((i, ..)) if i != s.segment => s.segment = i,
-            Some(_) => return None,
+        let seconds = s.plan.filter(|_| s.phase == Phase::Running).and_then(duration)?;
+        if self.elapsed(s) < seconds {
+            return None;
         }
+        s.counted = seconds;
+        s.phase = Phase::Complete;
         s.revision += 1;
         Some(self.view(s))
     }
@@ -192,7 +146,7 @@ impl Shared {
                 continue;
             }
             let left = match (s.phase, s.plan) {
-                (Phase::Running, Some(p)) => Self::position(p, self.elapsed(&s)).map(|x| x.2),
+                (Phase::Running, Some(p)) => duration(p).map(|length| length - self.elapsed(&s)),
                 _ => None,
             };
             s = match left {
@@ -218,7 +172,6 @@ impl Timer {
                 counted: 0.0,
                 since: 0.0,
                 revision: 0,
-                segment: 0,
                 closed: false,
             }),
             wake: Condvar::new(),
@@ -265,7 +218,6 @@ impl Timer {
             s.plan = Some(plan);
             s.phase = Phase::Running;
             s.counted = 0.0;
-            s.segment = 0;
             s.since = c.clock.seconds();
             Ok(())
         })
@@ -280,7 +232,6 @@ impl Timer {
             s.plan = Some(plan);
             s.phase = if running { Phase::Running } else { Phase::Paused };
             s.counted = elapsed;
-            s.segment = Shared::position(plan, elapsed).map_or(0, |p| p.0);
             s.since = c.clock.seconds();
             Ok(())
         })
@@ -310,7 +261,6 @@ impl Timer {
             s.plan = None;
             s.phase = Phase::Idle;
             s.counted = 0.0;
-            s.segment = 0;
             Ok(())
         })
     }
@@ -407,9 +357,7 @@ mod tests {
         assert_eq!((v.phase, v.remaining), (Phase::Running, Some(400.0)));
         c.pass(100.0);
         assert_eq!(t.view().remaining, Some(300.0));
-        let rounds = Plan::Pomodoro { work_seconds: 1500.0, rest_seconds: 300.0, rounds: 2 };
-        let v = t.take_up(rounds, 1600.0, false).unwrap();
-        assert_eq!((v.phase, v.resting, v.remaining), (Phase::Paused, true, Some(200.0)));
+        let rounds = Plan::Countdown { seconds: 600. };
         assert!(t.take_up(rounds, -1.0, true).is_err() && t.take_up(rounds, f64::NAN, true).is_err());
         t.take_up(Plan::Break { seconds: 60.0 }, 90.0, true).unwrap();
         assert_eq!(t.view().phase, Phase::Complete);
@@ -425,27 +373,9 @@ mod tests {
     }
 
     #[test]
-    fn pomodoro_takes_turns_and_skips_the_last_rest() {
-        let (t, c) = timer();
-        t.start(Plan::Pomodoro { work_seconds: 1500.0, rest_seconds: 300.0, rounds: 2 }).unwrap();
-        let at = |t: &Timer| (t.view().round, t.view().resting, t.view().remaining);
-        assert_eq!(at(&t), (1, false, Some(1500.0)));
-        c.pass(1500.0);
-        assert_eq!(at(&t), (1, true, Some(300.0)));
-        c.pass(310.0);
-        assert_eq!(at(&t), (2, false, Some(1490.0)));
-        c.pass(1490.0);
-        assert_eq!((t.view().phase, t.view().round), (Phase::Complete, 2));
-    }
-
-    #[test]
     fn nonsense_is_refused() {
         let (t, _) = timer();
-        for p in [
-            Plan::Countdown { seconds: 0.0 },
-            Plan::Countdown { seconds: f64::NAN },
-            Plan::Pomodoro { work_seconds: 60.0, rest_seconds: 60.0, rounds: 0 },
-        ] {
+        for p in [Plan::Countdown { seconds: 0.0 }, Plan::Countdown { seconds: f64::NAN }] {
             assert!(t.start(p).is_err());
         }
         assert_eq!(t.view().phase, Phase::Idle);

@@ -213,7 +213,7 @@ impl Find {
             json!({ "on": true, "reading": n.reading && index.is_none(), "failed": n.failed, "turn": turn, "total": total, "hits": out }),
         )
     }
-    fn told(&self, turn: u32, at: usize) -> AppResult<PathBuf> {
+    pub(crate) fn told(&self, turn: u32, at: usize) -> AppResult<PathBuf> {
         let n = lock(&self.names);
         let found = n.told.iter().find(|(t, _)| *t == turn).and_then(|(_, p)| p.get(at));
         found.cloned().ok_or_else(|| AppError::new(ErrorCode::NotFound, "파일을 다시 찾아 주세요."))
@@ -628,6 +628,8 @@ mod tests {
     #[test]
     fn places_are_told_from_the_home_on() {
         let h = Path::new("/Users/someone");
+        // Windows shows its own separators.
+        let place = |path: &Path, home: &Path| super::place(path, home).replace('\\', "/");
         assert_eq!(place(&h.join("a.pdf"), h), "홈");
         assert_eq!(place(&h.join("Documents/일/a.pdf"), h), "Documents/일");
         assert_eq!(place(&h.join("Library/Mobile Documents/com~apple~CloudDocs/일/a.pdf"), h), "iCloud Drive/일");

@@ -28,14 +28,14 @@ macro_rules! choice {
     };
 }
 choice!(Scene {
-    /// The light of the app behind fluted glass. The first versions had rooms instead.
+    /// A fluted sheet over the chosen ground.
     #[default]
     #[serde(alias = "day_studio", alias = "night_studio", alias = "record_focus")]
     Glass,
-    /// Nothing but the colours of the cover, spread over the whole desktop.
+    /// A solid background with the player and clock.
     #[serde(alias = "glow")]
     Color,
-    /// Covers as a fan of cards over a wheel.
+    /// Covers in playback order over a wheel.
     Cards,
     /// The cover in rounded squares.
     Pixels
@@ -48,16 +48,18 @@ choice!(Words {
     None
 });
 choice!(Ground {
-    /// What the scene stands on. The glass is always dark.
     #[default]
     Dark,
-    Light
+    Light,
+    Color
 });
 choice!(Framing {
     Wide,
     #[default]
     Medium,
-    Close
+    Close,
+    Larger,
+    Full
 });
 choice!(Detail {
     /// Into how many squares the cover is cut: 16, 32 or 56 to a side.
@@ -82,11 +84,13 @@ pub struct Prefs {
     pub on: bool,
     pub scene: Scene,
     pub ground: Ground,
+    pub swatch: Option<String>,
     pub words: Words,
     pub framing: Framing,
     /// `None` means the primary display.
     pub display: Option<String>,
     pub only_playing: bool,
+    pub browser_music: bool,
     pub detail: Detail,
     pub season: Season,
     pub photo: Option<PathBuf>,
@@ -95,6 +99,7 @@ pub struct Prefs {
     /// The light follows how loud the player is.
     pub sound: bool,
     /// Heard songs are written down.
+    pub remote: bool,
     pub history: bool,
 }
 impl Default for Prefs {
@@ -103,15 +108,19 @@ impl Default for Prefs {
             on: false,
             scene: Scene::default(),
             ground: Ground::default(),
+            swatch: None,
             words: Words::default(),
             framing: Framing::default(),
             display: None,
             only_playing: false,
+            browser_music: false,
             detail: Detail::default(),
             season: Season::default(),
             photo: None,
-            connected: Vec::new(),
+            // Windows has one way to all of them, and Spotify comes first there.
+            connected: if cfg!(windows) { vec![PlayerId::System] } else { Vec::new() },
             sound: false,
+            remote: true,
             history: true,
         }
     }
@@ -134,6 +143,54 @@ impl Known {
         t
     }
 }
+#[derive(Clone)]
+struct Played {
+    seq: u64,
+    song: Track,
+    cover: Option<String>,
+}
+
+fn playback_order(previous: &[Played], seq: u64, song: &Track) -> Vec<Played> {
+    // Returning to a track uses its picture immediately. Keep separate plays even when artwork is identical.
+    let cover = previous.iter().filter(|p| same(&p.song, song)).find_map(|p| p.cover.clone());
+    let current = Played { seq, song: song.clone(), cover };
+    std::iter::once(current).chain(previous.iter().take(4).cloned()).collect()
+}
+
+impl Now {
+    fn step(&mut self, seq: u64, song: &Track) {
+        // A back step restores the previous card, even if its image is still pending.
+        if self.recent.get(1).is_some_and(|p| same(&p.song, song)) {
+            self.ahead.insert(0, self.recent.remove(0));
+        } else if self.ahead.first().is_some_and(|p| same(&p.song, song)) {
+            self.recent.insert(0, self.ahead.remove(0));
+        } else {
+            self.ahead.clear();
+            self.recent = playback_order(&self.recent, seq, song);
+        }
+    }
+}
+
+fn favourite_event(old: Option<bool>, read: Option<bool>, pressed: bool, history: bool) -> bool {
+    history && read.is_some_and(|on| old != Some(on) && (pressed || on || old.is_some()))
+}
+
+#[test]
+fn favourite_only_after_confirmation() {
+    let mut events = Vec::new();
+    let mut old = None;
+    for (pressed, confirmed) in [(true, None), (true, Some(true)), (false, Some(true))] {
+        if favourite_event(old, confirmed, pressed, true) {
+            events.push(confirmed);
+            old = confirmed;
+        }
+    }
+    assert_eq!(events, [Some(true)]);
+    assert!(!favourite_event(None, None, true, true));
+    assert!(!favourite_event(old, Some(false), true, false));
+    assert!(favourite_event(old, Some(false), false, true));
+}
+
 fn same(a: &Track, b: &Track) -> bool {
     (&a.title, &a.artist, &a.album) == (&b.title, &b.artist, &b.album)
 }
@@ -143,6 +200,13 @@ struct Now {
     tracks: BTreeMap<u8, Known>,
     current: Option<PlayerId>,
     cover: Option<String>,
+    // Reserve places at playback time. Only this session keeps artwork.
+    recent: Vec<Played>,
+    ahead: Vec<Played>,
+    artwork: Vec<Played>,
+    queue: Vec<(String, String)>,
+    play_id: u64,
+    next_id: u64,
     liked: Option<bool>,
     photo: Option<String>,
 }
@@ -164,6 +228,11 @@ impl Heard {
     }
     /// Answers in how many seconds the song will count, unless something changes before.
     fn news(&mut self, at: f64, id: PlayerId, track: &Track) -> Option<f64> {
+        #[cfg(windows)]
+        if track.excluded_from_music {
+            *self = Self::default();
+            return None;
+        }
         if self.song.as_ref().is_some_and(|(i, t)| *i == id && same(t, track)) {
             self.before = self.sum(at);
         } else {
@@ -222,9 +291,11 @@ pub struct Ambient {
     now: Mutex<Now>,
     heard: Mutex<Heard>,
     begun: Instant,
+    remote: Mutex<Option<Area>>,
     areas: Mutex<Vec<Area>>,
     day: Mutex<Listened>,
     /// Which asking for the cover is the latest.
+    favourite_lock: Mutex<()>,
     asking: AtomicU64,
     /// Whose sound is measured, and how often that has changed.
     measured: Mutex<(u64, Option<PlayerId>)>,
@@ -278,6 +349,8 @@ impl Ambient {
     pub fn load(app: &Arc<App>) -> AppResult<Self> {
         let prefs: Prefs = app.store().setting(KEY)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let day = app.store().setting(TODAY)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        #[cfg(windows)]
+        ol_platform_windows::BROWSER_MUSIC.store(prefs.browser_music, std::sync::atomic::Ordering::Relaxed);
         let me = Self {
             app: app.clone(),
             players: players(),
@@ -285,8 +358,10 @@ impl Ambient {
             now: Mutex::default(),
             heard: Mutex::default(),
             begun: Instant::now(),
+            remote: Mutex::default(),
             areas: Mutex::default(),
             day: Mutex::new(day),
+            favourite_lock: Mutex::new(()),
             asking: AtomicU64::new(0),
             measured: Mutex::default(),
             measuring: Mutex::default(),
@@ -304,6 +379,8 @@ impl Ambient {
     fn save(&self, next: Prefs) -> AppResult<()> {
         let text = serde_json::to_string(&next).map_err(|_| AppError::internal("설정을 저장하지 못했습니다."))?;
         self.app.store().set_setting(KEY, &text)?;
+        #[cfg(windows)]
+        ol_platform_windows::BROWSER_MUSIC.store(next.browser_music, std::sync::atomic::Ordering::Relaxed);
         *self.prefs.lock().unwrap_or_else(PoisonError::into_inner) = next;
         Ok(())
     }
@@ -336,6 +413,7 @@ impl Ambient {
             seconds: Some(if again { 725.0 } else { 214.0 }),
             position: Some(if again { 2.0 } else { 83.0 }),
             key: String::new(),
+            ..Track::default()
         };
         {
             let mut n = self.now();
@@ -343,6 +421,12 @@ impl Ambient {
             n.tracks.insert(slot(id), Known { id, track, at: Instant::now() });
             n.current = Some(PlayerId::AppleMusic);
             n.cover = picture.ok();
+            n.next_id += 1;
+            n.play_id = n.next_id;
+            n.ahead.clear();
+            n.artwork.clear();
+            n.queue.clear();
+            n.recent = vec![Played { seq: n.play_id, song: n.tracks[&slot(id)].track.clone(), cover: n.cover.clone() }];
             n.liked = Some(true);
         }
         self.announce();
@@ -358,7 +442,10 @@ impl Ambient {
 
     /// The playing track, or else the one heard of last.
     fn current(&self) -> Option<(PlayerId, Track)> {
-        let n = self.now();
+        Self::current_in(&self.now())
+    }
+
+    fn current_in(n: &Now) -> Option<(PlayerId, Track)> {
         let playing = n.tracks.values().find(|k| k.track.state == PlayState::Playing);
         playing.or_else(|| n.current.and_then(|c| n.tracks.get(&slot(c)))).map(|k| (k.id, k.track()))
     }
@@ -366,23 +453,39 @@ impl Ambient {
     pub fn state(&self) -> Value {
         let prefs = self.prefs();
         let season = if prefs.season == Season::Auto { season_of(month_now()) } else { prefs.season };
-        let current = self.current();
-        let player = current.as_ref().map(|c| c.0).or(prefs.connected.first().copied());
         let n = self.now();
+        let current = Self::current_in(&n);
+        let player = current.as_ref().map(|c| c.0).or(prefs.connected.first().copied());
         json!({
             "prefs": {
                 "on": prefs.on, "scene": prefs.scene, "framing": prefs.framing, "display": prefs.display,
-                "onlyPlaying": prefs.only_playing, "detail": prefs.detail, "ground": prefs.ground, "words": prefs.words, "season": prefs.season,
+                "browserMusic":prefs.browser_music,"onlyPlaying": prefs.only_playing, "detail": prefs.detail, "ground": prefs.ground, "swatch": prefs.swatch, "words": prefs.words, "season": prefs.season,
                 "connected": prefs.connected, "hasPhoto": prefs.photo.is_some(),
-                "sound": prefs.sound, "history": prefs.history,
+                "sound": prefs.sound, "history": prefs.history, "remote": prefs.remote,
             },
             "tint": season,
             "player": current.as_ref().map(|c| c.0),
-            "track": current.map(|c| c.1),
+            "track": current.as_ref().map(|c| &c.1),
             "cover": n.cover,
+            "slots": (prefs.scene == Scene::Cards).then(|| {
+                let past = n.recent.iter().enumerate().map(|(i, p)| (p, -(i as i32)));
+                let future = n.ahead.iter().enumerate().map(|(i, p)| (p, i as i32 + 1));
+                let mut slots = past.chain(future).filter(|(_, place)| place.abs() <= 2)
+                    .map(|(p, place)| json!({"id":p.seq,"place":place,"cover":p.cover})).collect::<Vec<_>>();
+                for (i, (title, artist)) in n.queue.iter().skip(n.ahead.len()).take(2).enumerate() {
+                    let place = n.ahead.len() + i + 1;
+                    if place > 2 { break; }
+                    if let Some(p) = n.artwork.iter().find(|p| p.song.title == *title && p.song.artist == *artist) {
+                        slots.push(json!({"id":-(place as i32)-10,"place":place,"cover":p.cover}));
+                    }
+                }
+                slots
+            }),
+            "covers": (prefs.scene == Scene::Cards).then(|| n.artwork.iter().map(|p| &p.cover).collect::<Vec<_>>()),
             "today": self.today(),
             "liked": n.liked,
             // Only this player takes a favourite or a song for a playlist from others.
+            "spotify": cfg!(windows) && current.as_ref().is_some_and(|(_, t)| t.key == "spotify:desktop"),
             "keeps": player == Some(PlayerId::AppleMusic),
             // A press on the desktop reaches the controls of the scene.
             "pressable": cfg!(target_os = "macos"),
@@ -421,11 +524,25 @@ impl Ambient {
 
     fn heard(self: &Arc<Self>, app: &AppHandle, id: PlayerId, mut track: Track) {
         let connected = self.prefs().connected.contains(&id);
+        #[cfg(windows)]
+        if track.excluded_from_music {
+            self.forget_video(id);
+            return;
+        }
         let unplaced = track.position.is_none();
         let changed = {
             let mut n = self.now();
+            // A background player's pause or metadata update is not a new play.
+            if track.state != PlayState::Playing
+                && Self::current_in(&n)
+                    .is_some_and(|(source, playing)| source != id && playing.state == PlayState::Playing)
+            {
+                n.tracks.insert(slot(id), Known { id, track, at: Instant::now() });
+                return;
+            }
             let old = n.tracks.get(&slot(id));
-            let other = n.current != Some(id) || old.is_none_or(|o| !same(&o.track, &track));
+            let other = n.current != Some(id)
+                || old.is_none_or(|o| !same(&o.track, &track) || (cfg!(windows) && o.track.key != track.key));
             // Players repeat themselves; the same news twice is no news. Another place in the song is.
             let less = |t: &Track| (t.state, t.seconds.map(|s| s as i64));
             let moved =
@@ -442,7 +559,13 @@ impl Ambient {
             n.tracks.insert(slot(id), Known { id, track: track.clone(), at: Instant::now() });
             n.current = Some(id);
             if other {
-                (n.cover, n.liked) = (None, None);
+                n.next_id += 1;
+                let play = n.next_id;
+                n.queue.clear();
+                n.step(play, &track);
+                n.play_id = n.recent[0].seq;
+                n.cover = n.recent[0].cover.clone();
+                n.liked = None;
             }
             other
         };
@@ -461,12 +584,40 @@ impl Ambient {
         }
     }
 
-    /// Where in the song the player is; Music does not say so by itself.
-    fn ask_place(&self, id: PlayerId) {
-        let Ok(t) = self.players.now(id) else { return };
+    #[cfg(windows)]
+    fn forget_video(&self, id: PlayerId) {
+        *self.heard.lock().unwrap_or_else(PoisonError::into_inner) = Heard::default();
+        self.count_day(false);
         {
             let mut n = self.now();
-            let Some(k) = n.tracks.get_mut(&slot(id)).filter(|k| same(&k.track, &t)) else { return };
+            n.tracks.remove(&slot(id));
+            if n.current == Some(id) {
+                n.current = None;
+                n.cover = None;
+                n.liked = None;
+            }
+        }
+        self.announce();
+    }
+
+    /// Where in the song the player is; Music does not say so by itself.
+    fn ask_place(&self, id: PlayerId) {
+        let Some((_, previous)) = self.current().filter(|(player, _)| *player == id) else { return };
+        let Ok(t) = self.players.now(id) else { return };
+        #[cfg(windows)]
+        if t.excluded_from_music {
+            if self.current().is_none_or(|(i, now)| i != id || !same(&now, &previous)) {
+                return;
+            }
+            self.forget_video(id);
+            return;
+        }
+        {
+            let mut n = self.now();
+            let Some(k) = n.tracks.get_mut(&slot(id)).filter(|k| same(&k.track, &previous) && same(&k.track, &t))
+            else {
+                return;
+            };
             k.track.year = t.year.or(k.track.year);
             (k.track.position, k.track.seconds, k.at) = (t.position, t.seconds.or(k.track.seconds), Instant::now());
         }
@@ -487,11 +638,74 @@ impl Ambient {
             if !p.history || !p.connected.contains(&id) {
                 return;
             }
+            #[cfg(windows)]
+            if id == PlayerId::System {
+                let Ok(live) = me.players.now(id) else { return };
+                if live.excluded_from_music || !same(&live, &t) {
+                    return;
+                }
+            }
             me.write_down(id, t, ol_storage::SongEvent::Heard);
         });
     }
     /// Puts something that happened to a song into the archive.
+    fn favourite(&self, id: PlayerId, song: &Track, request: Option<bool>) -> AppResult<()> {
+        let _guard = self.favourite_lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let current = || self.current().is_some_and(|(i, t)| i == id && same(&t, song) && t.key == song.key);
+        if !current() {
+            return Ok(());
+        }
+        let old = self.now().liked;
+        let confirmed = match request {
+            Some(on) => {
+                if cfg!(windows) && (old.is_none() || song.key != "spotify:desktop") {
+                    return Err(AppError::unsupported("Spotify에서 좋아요를 확인할 수 없습니다."));
+                }
+                #[cfg(windows)]
+                {
+                    let live = self.players.now(id)?;
+                    if live.key != song.key || !same(&live, song) {
+                        return Err(AppError::unsupported("재생 중인 곡이 바뀌었습니다."));
+                    }
+                }
+                if let Err(e) = self.players.like(id, on) {
+                    if current() {
+                        self.now().liked = None;
+                        self.announce();
+                    }
+                    return Err(e);
+                }
+                Some(on)
+            }
+            None => self.players.liked(id)?,
+        };
+        if !current() {
+            return Ok(());
+        }
+        self.now().liked = confirmed;
+        let prefs = self.prefs();
+        if prefs.history && prefs.connected.contains(&id) && !song.title.is_empty() {
+            if let Some(on) = confirmed {
+                let prior = if cfg!(windows) {
+                    self.app.store().last_favourite("system", &song.title, &song.artist, &song.album)?
+                } else {
+                    old
+                };
+                if favourite_event(prior, Some(on), request.is_some(), prefs.history) {
+                    let what = if on { ol_storage::SongEvent::Liked } else { ol_storage::SongEvent::Unliked };
+                    self.write_down(id, song.clone(), what);
+                }
+            }
+        }
+        self.announce();
+        Ok(())
+    }
+
     fn write_down(&self, id: PlayerId, t: Track, what: ol_storage::SongEvent) {
+        #[cfg(windows)]
+        if t.excluded_from_music {
+            return;
+        }
         let song = ol_storage::Song {
             player: json!(id).as_str().unwrap_or_default().to_owned(),
             title: t.title,
@@ -515,17 +729,40 @@ impl Ambient {
     /// it was.
     fn fetch_extras(self: &Arc<Self>, id: PlayerId, unplaced: bool) {
         let me = self.clone();
-        let turn = self.asking.fetch_add(1, Ordering::SeqCst) + 1;
+        let (play, song, turn) = {
+            let n = self.now();
+            let Some((_, song)) = Self::current_in(&n).filter(|c| c.0 == id) else { return };
+            (n.play_id, song, self.asking.fetch_add(1, Ordering::SeqCst) + 1)
+        };
         std::thread::spawn(move || {
-            let Some((_, song)) = me.current().filter(|c| c.0 == id) else { return };
             // The song may have moved on while we were asking.
             let still = |me: &Self| {
                 me.asking.load(Ordering::SeqCst) == turn
                     && me.current().is_some_and(|(i, t)| i == id && same(&t, &song))
             };
+            if cfg!(windows) && song.key == "spotify:desktop" && still(&me) {
+                let _ = me.favourite(id, &song, None);
+                #[cfg(windows)]
+                if still(&me) && me.prefs().scene == Scene::Cards {
+                    let queue = ol_platform_windows::spotify_queue();
+                    if !queue.is_empty() && still(&me) {
+                        let mut n = me.now();
+                        if n.play_id == play {
+                            n.queue = queue;
+                            drop(n);
+                            me.announce();
+                        }
+                    }
+                }
+            }
+            #[cfg(not(windows))]
             let tell = |change: &mut dyn FnMut(&mut Now)| {
                 if still(&me) {
-                    change(&mut me.now());
+                    let mut n = me.now();
+                    if n.play_id != play {
+                        return;
+                    }
+                    change(&mut n);
                     me.announce();
                 }
             };
@@ -535,18 +772,37 @@ impl Ambient {
             // The picture of a streamed song comes a little after the song.
             for wait in [0, 2] {
                 std::thread::sleep(Duration::from_secs(wait));
+                // A delayed response may still fill its own slot. Do not start another read for an old song.
                 if !still(&me) {
                     return;
                 }
                 let Ok(Some(bytes)) = me.players.artwork(id) else { continue };
+                if me.current().is_none_or(|(player, track)| player != id || !same(&track, &song)) {
+                    return;
+                }
                 let image = image::load_from_memory(&bytes).ok();
                 let cover = image.and_then(|image| picture_url(Picture { image, icc: None, exif: None }, 640).ok());
-                tell(&mut |n| n.cover = cover.clone());
-                break;
+                if let Some(url) = cover {
+                    let mut guard = me.now();
+                    let n = &mut *guard;
+                    n.artwork.retain(|p| p.cover.as_ref() != Some(&url));
+                    n.artwork.insert(0, Played { seq: play, song: song.clone(), cover: Some(url.clone()) });
+                    n.artwork.truncate(12);
+                    if let Some(entry) = n.recent.iter_mut().chain(&mut n.ahead).find(|p| p.seq == play) {
+                        entry.cover = Some(url.clone());
+                        if n.play_id == play {
+                            n.cover = Some(url);
+                        }
+                    }
+                    drop(guard);
+                    me.announce();
+                    break;
+                }
             }
             if !still(&me) {
                 return;
             }
+            #[cfg(not(windows))]
             if let Ok(liked) = me.players.liked(id) {
                 tell(&mut |n| n.liked = liked);
             }
@@ -760,7 +1016,30 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
         return layer::hide(app);
     }
     let p = me.prefs();
-    let playing = me.current().is_some_and(|(_, t)| t.state == PlayState::Playing);
+    let track = me.current();
+    let playing = track.as_ref().is_some_and(|(_, t)| t.state == PlayState::Playing && !t.title.is_empty());
+    #[cfg(windows)]
+    let scene = {
+        static GRACE: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+        static WAS_PLAYING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let was = WAS_PLAYING.swap(playing && p.on, std::sync::atomic::Ordering::SeqCst);
+        let mut since = GRACE.lock().unwrap_or_else(PoisonError::into_inner);
+        let paused = track.as_ref().is_some_and(|(_, t)| t.state == PlayState::Paused && !t.title.is_empty());
+        if playing || !p.on {
+            *since = None;
+        } else if was && since.is_none() {
+            *since = Some(Instant::now());
+            let h = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(3001));
+                let _ = refresh(&h);
+            });
+        }
+        p.on && (playing
+            || (paused && !p.only_playing)
+            || since.is_some_and(|start| start.elapsed() < Duration::from_secs(3)))
+    };
+    #[cfg(not(windows))]
     let scene = p.on && (!p.only_playing || playing);
     me.follow_sound(app, scene);
     if scene {
@@ -879,28 +1158,200 @@ mod layer {
                 .skip_taskbar(true)
                 .focused(false)
                 .focusable(false)
+                .transparent(true)
                 .always_on_bottom(true)
+                .shadow(false)
+                .resizable(false)
                 .visible(false)
                 .on_navigation(crate::shell::own_page)
                 .build()
                 .map_err(ui)?,
         };
-        backdrop::show(window.hwnd().map_err(ui)?.0 as isize, area)?;
-        app.state::<Arc<App>>().bus.publish("ambient.visible", None, json!({ "visible": true }));
+        let h = window.hwnd().map_err(ui)?.0 as isize;
+        let _guard = FADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        CLOSING.store(false, Ordering::SeqCst);
+        app.state::<Arc<App>>().bus.publish("ambient.fade", None, json!({"on":true}));
+        if !READY.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        if !ATTACHED.swap(true, Ordering::SeqCst) {
+            if let Err(e) = backdrop::show(h, area) {
+                ATTACHED.store(false, Ordering::SeqCst);
+                return Err(e);
+            }
+        } else {
+            ol_platform_windows::overlay::put(h, area)?;
+        }
+        fade_to(h, true);
+        wake(app, backdrop::is_seen(h));
+        mind(app, h);
         Ok(())
+    }
+    /// Which watch counts, and whether the scene draws.
+    static ATTACHED: AtomicBool = AtomicBool::new(false);
+    static LEVEL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    static DIRECTION: AtomicBool = AtomicBool::new(false);
+    static CYCLE: AtomicU64 = AtomicU64::new(0);
+    fn fade_to(h: isize, on: bool) {
+        if DIRECTION.swap(on, Ordering::SeqCst) == on {
+            return;
+        }
+        let cycle = CYCLE.fetch_add(1, Ordering::SeqCst) + 1;
+        let from = f64::from(LEVEL.load(Ordering::SeqCst)) / 255.;
+        let goal = if on { 1. } else { 0. };
+        let duration = if on { 0.60 } else { 0.40 };
+        std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            loop {
+                let t = (start.elapsed().as_secs_f64() / duration).min(1.);
+                let v = from + (goal - from) * t * t * (3. - 2. * t);
+                {
+                    let _guard = FADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if CYCLE.load(Ordering::SeqCst) != cycle {
+                        return;
+                    }
+                    let alpha = (255. * v).round() as u8;
+                    backdrop::opacity(h, alpha);
+                    LEVEL.store(alpha, Ordering::SeqCst);
+                }
+                if t >= 1. {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(8));
+            }
+        });
+    }
+    static READY: AtomicBool = AtomicBool::new(false);
+    static CLOSING: AtomicBool = AtomicBool::new(false);
+    static FADE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub fn ready(app: &AppHandle) {
+        if !READY.swap(true, Ordering::SeqCst) {
+            let _ = super::refresh(app);
+        }
+    }
+    static TURN: AtomicU64 = AtomicU64::new(0);
+    static AWAKE: AtomicBool = AtomicBool::new(false);
+    /// The page draws, or rests and gives back what it holds on the graphics card.
+    fn wake(app: &AppHandle, on: bool) {
+        AWAKE.store(on, Ordering::SeqCst);
+        if let Some(w) = app.get_webview_window(LABEL) {
+            let _ = w.with_webview(move |view| {
+                // SAFETY: the live page of this window, on its own thread, for the length of this call.
+                let _ = unsafe { view.controller().SetIsVisible(on) };
+            });
+        }
+        app.state::<Arc<App>>().bus.publish("ambient.visible", None, json!({ "visible": on }));
+    }
+    /// Behind windows that cover it nobody looks at it, and it rests until they are gone.
+    fn mind(app: &AppHandle, h: isize) {
+        let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let mut held = false;
+            let mut last = None;
+            let mut remote = backdrop::Remote::default();
+            let _apt = ol_platform_windows::backdrop::automation();
+            let mut check = Instant::now();
+            loop {
+                let awake = AWAKE.load(Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(if held {
+                    24
+                } else if awake {
+                    48
+                } else {
+                    700
+                }));
+                if TURN.load(Ordering::SeqCst) != turn {
+                    return;
+                }
+                if check.elapsed() >= Duration::from_millis(700) {
+                    check = Instant::now();
+                    let seen = backdrop::is_seen(h);
+                    if seen != awake {
+                        wake(&app, seen);
+                    }
+                }
+                let ambient = app.state::<Arc<Ambient>>();
+                let bounds = *ambient.remote.lock().unwrap_or_else(PoisonError::into_inner);
+                let k = app.get_webview_window(LABEL).and_then(|w| w.scale_factor().ok()).unwrap_or(1.);
+                let buttons = bounds
+                    .filter(|_| awake && ambient.prefs().remote && !CLOSING.load(Ordering::SeqCst))
+                    .map(|a| Rect::new(a.x * k, a.y * k, a.w * k, a.h * k));
+                if let Some((kind, x, y)) = remote.poll(h, buttons) {
+                    let _ = app.emit_to(LABEL, "ol:hand", json!({ "kind":kind, "x":x/k, "y":y/k, "by":0 }));
+                }
+                if let Some(icons) = remote.icon_changes(h) {
+                    let _ = app.emit_to(LABEL, "ol:hand", json!({ "kind":"icons", "icons":icons, "scale":k }));
+                }
+                if !awake && !held {
+                    continue;
+                }
+                let Some((x, y, down)) = backdrop::desktop_pointer(h, held) else {
+                    last = None;
+                    continue;
+                };
+                if last == Some((x, y, down)) {
+                    continue;
+                }
+                let start = last.is_none_or(|(_, _, was_down)| !was_down);
+                last = Some((x, y, down));
+                let Some(w) = app.get_webview_window(LABEL) else { return };
+                let scale = w.scale_factor().unwrap_or(1.0);
+                let (x, y) = (f64::from(x) / scale, f64::from(y) / scale);
+                if !held {
+                    let ambient = app.state::<Arc<Ambient>>();
+                    if !start
+                        || !ambient
+                            .areas
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .iter()
+                            .any(|a| (a.x..a.x + a.w).contains(&x) && (a.y..a.y + a.h).contains(&y))
+                    {
+                        continue;
+                    }
+                }
+                let kind = if !down {
+                    "up"
+                } else if held {
+                    "drag"
+                } else {
+                    "down"
+                };
+                held = down;
+                let _ = app.emit_to(LABEL, "ol:hand", json!({ "kind": kind, "x": x, "y": y, "by": 0 }));
+            }
+        });
     }
 
     pub fn listen(_: &AppHandle) -> AppResult<()> {
         Ok(())
     }
     pub fn is_seen() -> bool {
-        true
+        AWAKE.load(Ordering::SeqCst)
     }
     pub fn hide(app: &AppHandle) -> AppResult<()> {
         if let Some(window) = app.get_webview_window(LABEL) {
             let hwnd = window.hwnd().map_err(|_| AppError::internal("음악 배경화면을 찾지 못했습니다."))?;
-            backdrop::hide(hwnd.0 as isize)?;
-            app.state::<Arc<App>>().bus.publish("ambient.visible", None, json!({ "visible": false }));
+            let _guard = FADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if CLOSING.swap(true, Ordering::SeqCst) {
+                return Ok(());
+            }
+            let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
+            app.state::<Arc<App>>().bus.publish("ambient.fade", None, json!({"on":false}));
+            let handle = app.clone();
+            let h = hwnd.0 as isize;
+            fade_to(h, false);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(415));
+                let _guard = FADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if TURN.load(Ordering::SeqCst) == turn && CLOSING.load(Ordering::SeqCst) {
+                    ATTACHED.store(false, Ordering::SeqCst);
+                    LEVEL.store(0, Ordering::SeqCst);
+                    let _ = backdrop::hide(h);
+                    wake(&handle, false);
+                }
+            });
         }
         Ok(())
     }
@@ -932,10 +1383,24 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
 
     let h = handle.clone();
     r.register(on(read("media.status")), move |_, args| {
-        parse_args::<NoArgs>(args)?;
+        #[derive(Deserialize)]
+        struct Status {
+            #[serde(default)]
+            card: bool,
+        }
+        let status: Status = parse_args(args)?;
         let m = me(&h);
+        if cfg!(windows) && status.card {
+            if let Some((id, t)) = m.current().filter(|(_, t)| t.key == "spotify:desktop") {
+                m.favourite(id, &t, None)?;
+            }
+        }
         let mut s = m.state();
         s["players"] = json!(m.players.list());
+        #[cfg(windows)]
+        if s["player"] == "system" {
+            s["sourceApp"] = json!(ol_platform_windows::WinPlayers::source());
+        }
         Ok(s)
     });
     let h = handle.clone();
@@ -970,14 +1435,8 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         let m = me(&h);
         let id = m.choose()?;
         let song = m.current().filter(|c| c.0 == id).map(|c| c.1);
-        m.players.like(id, on)?;
-        m.now().liked = Some(on);
-        // The music may have stopped for a moment meanwhile; news of that came while the player was busy.
-        if let Some(t) = song.filter(|t| m.prefs().history && !t.title.is_empty()) {
-            let what = if on { ol_storage::SongEvent::Liked } else { ol_storage::SongEvent::Unliked };
-            m.write_down(id, t, what);
-        }
-        m.announce();
+        let song = song.ok_or_else(|| AppError::unsupported("재생 중인 곡이 없습니다."))?;
+        m.favourite(id, &song, Some(on))?;
         Ok(m.state())
     });
     let h = handle.clone();
@@ -1016,7 +1475,8 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         let (days, offset) = (m.app.store().song_days(m.offset())?, m.offset());
         let day = day.or_else(|| days.first().map(|d| d.day.clone()));
         let songs = day.as_ref().map_or(Ok(Vec::new()), |d| m.app.store().songs_of(d, offset))?;
-        Ok(json!({ "days": days, "day": day, "songs": songs }))
+        let favourites = m.app.store().favourites()?;
+        Ok(json!({ "days": days, "day": day, "songs": songs, "favourites": favourites }))
     });
     let h = handle.clone();
     r.register(on(write("media.copy_day")), move |_, args| {
@@ -1064,17 +1524,26 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Args {
+            #[serde(default)]
+            ready: bool,
+            remote: Option<Area>,
             areas: Vec<Area>,
         }
-        let Args { areas } = parse_args(args)?;
+        let Args { areas, ready, remote } = parse_args(args)?;
         let fits = |a: &Area| {
             let sizes = (1.0..=4000.0).contains(&a.w) && (1.0..=1600.0).contains(&a.h);
             sizes && a.x.is_finite() && a.y.is_finite()
         };
-        if areas.len() > 6 || !areas.iter().all(fits) {
+        if areas.len() > 8 || !areas.iter().all(fits) {
             return Err(AppError::invalid("버튼의 위치가 올바르지 않습니다."));
         }
+        *me(&h).remote.lock().unwrap_or_else(PoisonError::into_inner) =
+            remote.filter(|a| fits(a) && a.w <= 220. && a.h <= 64.);
         *me(&h).areas.lock().unwrap_or_else(PoisonError::into_inner) = areas;
+        #[cfg(windows)]
+        if ready {
+            layer::ready(&h);
+        }
         layer::listen(&h)?;
         Ok(Value::Null)
     });
@@ -1143,11 +1612,14 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             framing: Option<Framing>,
             display: Option<String>,
             only_playing: Option<bool>,
+            browser_music: Option<bool>,
             detail: Option<Detail>,
             ground: Option<Ground>,
+            swatch: Option<String>,
             words: Option<Words>,
             season: Option<Season>,
             sound: Option<bool>,
+            remote: Option<bool>,
             history: Option<bool>,
         }
         let a: Args = parse_args(args)?;
@@ -1159,17 +1631,34 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         p.on = a.on.unwrap_or(p.on);
         p.scene = a.scene.unwrap_or(p.scene);
         p.framing = a.framing.unwrap_or(p.framing);
+        p.browser_music = a.browser_music.unwrap_or(p.browser_music);
         p.only_playing = a.only_playing.unwrap_or(p.only_playing);
         p.detail = a.detail.unwrap_or(p.detail);
         p.ground = a.ground.unwrap_or(p.ground);
+        if let Some(hex) = a.swatch {
+            let valid = hex.len() == 7 && hex.starts_with('#') && hex[1..].bytes().all(|b| b.is_ascii_hexdigit());
+            if !hex.is_empty() && !valid {
+                return Err(AppError::invalid("색상 코드를 확인하세요."));
+            }
+            p.swatch = (!hex.is_empty()).then(|| hex.to_ascii_uppercase());
+        }
         p.words = a.words.unwrap_or(p.words);
         p.season = a.season.unwrap_or(p.season);
         p.sound = a.sound.unwrap_or(p.sound);
+        p.remote = a.remote.unwrap_or(p.remote);
         p.history = a.history.unwrap_or(p.history);
         if let Some(d) = a.display {
             p.display = Some(d).filter(|d| !d.is_empty());
         }
+        #[cfg(windows)]
+        let reread = p.browser_music != m.prefs().browser_music;
         m.save(p)?;
+        #[cfg(windows)]
+        if reread {
+            if let Ok(t) = m.players.now(PlayerId::System) {
+                m.heard(&h, PlayerId::System, t);
+            }
+        }
         m.announce();
         refresh(&h)?;
         m.fill();
@@ -1229,7 +1718,9 @@ mod tests {
     #[test]
     fn everything_is_off_until_chosen() {
         let p = Prefs::default();
-        assert!(!p.on && p.connected.is_empty() && p.photo.is_none() && !p.sound);
+        assert!(!p.on && p.photo.is_none() && !p.sound);
+        // On Windows the music there is already connected, but nothing is drawn before it is chosen.
+        assert_eq!(p.connected.is_empty(), !cfg!(windows));
     }
     #[test]
     fn earlier_settings_stay_and_earlier_scenes_are_known() {
@@ -1253,6 +1744,42 @@ mod tests {
     fn song(title: &str, state: PlayState, seconds: f64) -> Track {
         Track { state, title: title.into(), seconds: Some(seconds), ..Track::default() }
     }
+    #[cfg(windows)]
+    #[test]
+    fn video_cancels_the_pending_archive_entry() {
+        let mut h = Heard::default();
+        let track = song("A", PlayState::Playing, 180.);
+        assert_eq!(h.news(0., PlayerId::System, &track), Some(30.));
+        let video = Track { excluded_from_music: true, ..track };
+        assert_eq!(h.news(29., PlayerId::System, &video), None);
+        assert!(h.due(32.).is_none());
+    }
+
+    #[test]
+    fn cards_go_back_one_place() {
+        let mut n = Now::default();
+        for (i, title) in ["A", "B", "C", "B"].iter().enumerate() {
+            n.step(i as u64, &song(title, PlayState::Playing, 180.));
+        }
+        assert_eq!(n.recent.iter().map(|p| p.seq).collect::<Vec<_>>(), [1, 0]);
+        assert_eq!(n.ahead[0].seq, 2);
+    }
+
+    #[test]
+    fn delayed_pictures_keep_their_place() {
+        let mut first = song("A", PlayState::Playing, 180.);
+        first.album = "one".into();
+        let mut other = song("B", PlayState::Playing, 180.);
+        other.album = "one".into();
+        let mut rows = playback_order(&playback_order(&[], 1, &first), 2, &other);
+        rows[1].cover = Some("first".into());
+        assert!(rows[0].cover.is_none());
+        let back = playback_order(&rows, 3, &first);
+        assert_eq!(back[0].cover.as_deref(), Some("first"));
+        assert_eq!(back[1].song.title, "B");
+        assert_eq!(back[2].seq, 1);
+    }
+
     #[test]
     fn a_song_counts_after_half_a_minute_or_half_of_it() {
         use PlayState::{Paused, Playing};

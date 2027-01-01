@@ -4,7 +4,7 @@
 use crate::call::Call;
 use crate::files::{self, Answer, Item, Moving, Offer, Transfer, Way};
 use crate::meet::meet;
-use crate::Peer;
+use crate::{Hand, Peer};
 use ol_core::{now_rfc3339, AppError, AppResult, ErrorCode};
 use ol_remote::net::{self, is_near, Own};
 use ol_remote::wire::{self, Receiver, Sender, RAW};
@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -29,6 +29,11 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(60);
 const DECIDES: Duration = Duration::from_secs(130);
 const CONNECTIONS: usize = 16;
 pub const LARGEST_CLIP: usize = 32 * 1024 * 1024;
+/// Copied files go by themselves only up to here; more is sent when somebody asks for it.
+pub const LARGEST_COPY: u64 = 500 * 1024 * 1024;
+const MOST_COPIED: usize = 5_000;
+/// Hands that say nothing for so long are gone.
+const STILL: Duration = Duration::from_secs(6);
 const REMEMBERED: usize = 20;
 /// Seconds between calls for computers that are not there: soon at first, then hardly ever.
 const PATIENCE: [u64; 6] = [2, 5, 15, 60, 120, 300];
@@ -56,9 +61,25 @@ pub trait Home: Send + Sync {
     /// Asks the user, for peers whose files wait for a yes. Takes as long as they need.
     fn accept(&self, peer: &Peer, offer: &Offer) -> bool;
     fn clip(&self, peer: &Peer, clip: Clip);
+    /// An empty folder for files that were copied over there. `None` when they cannot be put on the clipboard here.
+    fn clip_room(&self) -> Option<PathBuf> {
+        None
+    }
+    fn clip_files(&self, _peer: &Peer, _paths: &[PathBuf]) {}
+    /// Takes the hands of another computer. Whatever they hold has to be let go when what is given back here is dropped.
+    fn routed(&self, peer: &Peer, _exit: Arc<AtomicU64>) -> AppResult<Box<dyn FnMut(Hand) + Send>> {
+        self.hands(peer)
+    }
+    fn hands(&self, _peer: &Peer) -> AppResult<Box<dyn FnMut(Hand) + Send>> {
+        Err(AppError::unsupported("이 컴퓨터는 아직 조작을 받을 수 없습니다."))
+    }
     fn ended(&self, t: &Transfer);
     /// Something in the status is different.
     fn changed(&self);
+    fn identify(&self, _peer: &Peer) {}
+    fn desk(&self, _peer: &Peer, _offset: Option<(i32, i32)>) -> crate::desk::Desk {
+        Default::default()
+    }
     /// Tests stay on their own computer.
     fn may_call(&self) -> bool {
         true
@@ -82,6 +103,19 @@ enum Word {
 #[serde(deny_unknown_fields)]
 struct Fetch {
     id: u64,
+}
+
+fn keep_link(alive: bool, preferred: bool, incoming_preferred: bool) -> bool {
+    alive && (preferred || !incoming_preferred)
+}
+
+#[test]
+fn simultaneous_calls_converge_without_replacing_a_healthy_duplicate() {
+    assert!(keep_link(true, true, true));
+    assert!(keep_link(true, false, false));
+    assert!(keep_link(true, true, false));
+    assert!(!keep_link(true, false, true));
+    assert!(!keep_link(false, true, true));
 }
 
 struct Link {
@@ -117,6 +151,8 @@ struct State {
     pairing: Option<Pairing>,
     trouble: Option<String>,
     transfers: Vec<Moved>,
+    /// Another computer uses this one right now.
+    hands: Option<TcpStream>,
     /// Files that the other side has been asked to come for.
     ready: HashMap<u64, (Vec<u8>, Offer, Vec<Item>)>,
     /// Every call failed: the system does not let this app into the network.
@@ -165,15 +201,20 @@ pub struct Share(Arc<Inner>);
 
 impl Share {
     pub fn start(me: Identity, home: Arc<dyn Home>, port: u16) -> AppResult<Self> {
+        Self::start_for(me, home, port, false)
+    }
+    /// `here` keeps it to this computer: a demo shows itself to nobody, and the system asks the person nothing about it.
+    pub fn start_for(me: Identity, home: Arc<dyn Home>, port: u16, here: bool) -> AppResult<Self> {
+        let on = if here { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
         let taken = |_| {
             AppError::new(
                 ErrorCode::Conflict,
                 "기기 연결을 시작하지 못했습니다. 다른 앱이 같은 포트를 사용하고 있을 수 있습니다.",
             )
         };
-        let tcp = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).map_err(taken)?;
+        let tcp = TcpListener::bind((on, port)).map_err(taken)?;
         let port = tcp.local_addr().map_err(wire::gone)?.port();
-        let udp = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).map_err(taken)?;
+        let udp = UdpSocket::bind((on, port)).map_err(taken)?;
         udp.set_broadcast(true).map_err(wire::gone)?;
         let inner = Arc::new(Inner {
             me,
@@ -245,11 +286,32 @@ impl Share {
             });
         }
     }
+    /// The same for files. What was on its way from the copy before is no longer wanted.
+    pub fn copied_files(&self, paths: &[PathBuf]) -> AppResult<()> {
+        let old: Vec<u64> = {
+            let s = self.0.state();
+            let on = s.transfers.iter().filter(|x| x.t.clip && x.t.way == Way::Out);
+            on.filter(|x| matches!(x.t.state, "waiting" | "moving")).map(|x| x.t.id).collect()
+        };
+        old.into_iter().for_each(|n| self.cancel(n));
+        let linked: HashSet<Vec<u8>> = self.0.state().links.values().map(|l| l.peer.clone()).collect();
+        for peer in self.0.home.peers().into_iter().filter(|p| p.clipboard && linked.contains(&p.key)) {
+            let (offer, items) = files::collect_within(paths, MOST_COPIED, LARGEST_COPY)?;
+            let offer = Offer { clip: true, ..offer };
+            let n = self.0.begin(Way::Out, &peer, &offer)?;
+            let me = self.0.clone();
+            std::thread::spawn(move || me.carry(n, &peer, offer, items));
+        }
+        Ok(())
+    }
     pub fn give(&self, id: &str, clip: &Clip) -> AppResult<()> {
         let l = self.0.state().links.get(id).cloned();
         l.ok_or_else(away)?.give(clip)
     }
     /// Whether there is anybody a copy could go to.
+    pub fn receiving_input(&self) -> bool {
+        self.0.state().hands.is_some()
+    }
     pub fn has_company(&self) -> bool {
         let peers = self.0.home.peers();
         let s = self.0.state();
@@ -259,10 +321,97 @@ impl Share {
     pub fn send(&self, id: &str, paths: &[PathBuf]) -> AppResult<u64> {
         let peer = self.0.home.peers().into_iter().find(|p| p.id == id).ok_or_else(away)?;
         let (offer, items) = files::collect(paths)?;
-        let n = self.0.begin(Way::Out, &peer, &offer);
+        let n = self.0.begin(Way::Out, &peer, &offer)?;
         let me = self.0.clone();
         std::thread::spawn(move || me.carry(n, &peer, offer, items));
         Ok(n)
+    }
+    /// The way for the mouse and the keyboard here to another computer, once that has agreed.
+    pub fn identify(&self, id: &str) -> AppResult<()> {
+        let peer = self.0.home.peers().into_iter().find(|p| p.id == id).ok_or_else(away)?;
+        let at = self.0.place_of(&peer).ok_or_else(away)?;
+        let (tx, mut rx, _stream) = self.0.greet(&peer, at, b'I')?;
+        tx.send(&())?;
+        rx.read()
+    }
+    pub fn desk(&self, id: &str, offset: Option<(i32, i32)>) -> AppResult<crate::desk::Desk> {
+        let peer = self.0.home.peers().into_iter().find(|p| p.id == id).ok_or_else(away)?;
+        let at = self.0.place_of(&peer).ok_or_else(away)?;
+        let (tx, mut rx, _stream) = self.0.greet(&peer, at, b'D')?;
+        tx.send(&offset)?;
+        let desk: crate::desk::Desk = rx.read()?;
+        if !desk.valid() {
+            return Err(wire::refused(()));
+        }
+        Ok(desk)
+    }
+    pub fn reach(&self, id: &str) -> AppResult<Reach> {
+        let peer = self.0.home.peers().into_iter().find(|p| p.id == id).ok_or_else(away)?;
+        let at = self.0.place_of(&peer).ok_or_else(away)?;
+        let (tx, mut rx, s) = self.0.greet(&peer, at, b'H')?;
+        tx.send(&Hand::Media { m: 0 })?;
+        let a: Answer = rx.read()?;
+        if !a.ok {
+            let why = a.message.unwrap_or_else(|| "상대 기기에서 받지 않았습니다.".into());
+            return Err(AppError::new(ErrorCode::PermissionDenied, why));
+        }
+        // Older hosts discard the greeting and never advertise acknowledgements.
+        let desk = matches!(a.message.as_deref(), Some("desk1" | "desk2"));
+        let edges = desk || a.message.as_deref() == Some("edges1");
+        let pulse = edges || a.message.as_deref() == Some("pulse1");
+        if !pulse {
+            return Err(AppError::new(
+                ErrorCode::PermissionDenied,
+                "상대 기기가 연결 확인에 응답하지 않습니다. 양쪽 앱을 업데이트하세요.",
+            ));
+        }
+        let limit = pulse.then_some(Duration::from_secs(1));
+        rx.source().set_read_timeout(limit).map_err(wire::gone)?;
+        s.set_write_timeout(limit.or(Some(STILL))).map_err(wire::gone)?;
+        let tx = Arc::new(tx);
+        let over = Arc::new(AtomicBool::new(false));
+        if pulse {
+            let disconnected = over.clone();
+            let weak = Arc::downgrade(&tx);
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(250));
+                let Some(sender) = weak.upgrade() else { break };
+                if sender.send(&Hand::Pulse).is_err() {
+                    disconnected.store(true, Ordering::SeqCst);
+                    break;
+                }
+            });
+        }
+        let ended = over.clone();
+        let exit = Arc::new(AtomicU64::new(0));
+        let result = exit.clone();
+        let routed = a.message.as_deref() == Some("desk2");
+        std::thread::spawn(move || {
+            while let Ok(reply) = rx.read::<Answer>() {
+                if routed && reply.ok {
+                    if let Some(v) = reply
+                        .message
+                        .as_deref()
+                        .and_then(|s| s.strip_prefix("exit:"))
+                        .and_then(|s| s.parse::<u64>().ok())
+                    {
+                        result.store(v, Ordering::SeqCst);
+                        break;
+                    }
+                }
+                if !pulse || !reply.ok {
+                    break;
+                }
+            }
+            ended.store(true, Ordering::SeqCst);
+        });
+        Ok(Reach { tx, stream: s, over, edges, desk, exit })
+    }
+    /// Nobody uses this computer from elsewhere any more.
+    pub fn let_go(&self) {
+        if let Some(s) = self.0.state().hands.take() {
+            let _ = s.shutdown(Shutdown::Both);
+        }
     }
     pub fn cancel(&self, n: u64) {
         let mut s = self.0.state();
@@ -295,6 +444,7 @@ impl Share {
     }
     /// After sleep, or in another network, no old connection is worth waiting for.
     pub fn wake(&self) {
+        self.let_go();
         let links: Vec<_> = self.0.state().links.drain().map(|(_, l)| l).collect();
         for l in links {
             let _ = l.stream.shutdown(Shutdown::Both);
@@ -310,6 +460,9 @@ impl Share {
             s.off = true;
             for (_, l) in s.links.drain() {
                 let _ = l.stream.shutdown(Shutdown::Both);
+            }
+            if let Some(h) = s.hands.take() {
+                let _ = h.shutdown(Shutdown::Both);
             }
             for t in &s.transfers {
                 t.m.stop.store(true, Ordering::Relaxed);
@@ -334,6 +487,39 @@ impl Drop for Share {
         self.stop();
     }
 }
+
+pub struct Reach {
+    pub edges: bool,
+    pub desk: bool,
+    exit: Arc<AtomicU64>,
+    tx: Arc<Tx>,
+    stream: TcpStream,
+    over: Arc<AtomicBool>,
+}
+impl Reach {
+    pub fn exit(&self) -> Option<(usize, u8, u16)> {
+        let v = self.exit.load(Ordering::SeqCst);
+        if !(65536..1 << 32).contains(&v) {
+            return None;
+        }
+        let side = ((v >> 16) & 255) as u8;
+        (1..=4).contains(&side).then_some(((v >> 24) as usize, side, v as u16))
+    }
+    pub fn connected(&self) -> bool {
+        !self.over.load(Ordering::SeqCst)
+    }
+    pub fn tell(&self, h: &Hand) -> bool {
+        self.connected() && self.tx.send(h).is_ok()
+    }
+}
+impl Drop for Reach {
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(Shutdown::Both);
+    }
+}
+
+/// Serializes admission of new transfers with the host's final status check.
+pub static ADMISSION: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 fn away() -> AppError {
     AppError::new(ErrorCode::NotFound, "기기를 찾지 못했습니다. 같은 Wi-Fi에 있고 앱이 켜져 있는지 확인하세요.")
@@ -609,7 +795,7 @@ impl Inner {
             (&mut &*s).read_exact(&mut kind).map_err(wire::gone)?;
             Ok(match kind[0] {
                 b'P' if self.state().visible.is_some_and(|v| v.elapsed() < VISIBLE) => None,
-                k @ (b'C' | b'F' | b'G') => {
+                k @ (b'C' | b'F' | b'G' | b'H' | b'D' | b'I') => {
                     let mut h = wire::builder(wire::SESSION)?
                         .local_private_key(&self.me.private)
                         .and_then(snow::Builder::build_responder)
@@ -646,6 +832,19 @@ impl Inner {
                 let offer: Offer = rx.read()?;
                 self.take_in(&peer, &offer, &tx, &mut rx, s)
             }
+            b'I' => {
+                rx.read::<()>()?;
+                self.home.identify(&peer);
+                tx.send(&())
+            }
+            b'D' => {
+                let offset: Option<(i32, i32)> = rx.read()?;
+                if offset.is_some_and(|(x, y)| x.unsigned_abs() > 500000 || y.unsigned_abs() > 500000) {
+                    return Err(wire::refused(()));
+                }
+                tx.send(&self.home.desk(&peer, offset))
+            }
+            b'H' => self.held(&peer, &tx, &mut rx, s),
             _ => {
                 let id = rx.read::<Fetch>()?.id;
                 let mut st = self.state();
@@ -658,6 +857,58 @@ impl Inner {
                 Ok(())
             }
         }
+    }
+
+    /// Another computer uses this one, until it stops, is stopped or falls silent.
+    fn held(&self, peer: &Peer, tx: &Tx, rx: &mut Rx, s: &TcpStream) -> AppResult<()> {
+        // The first one only shows that this is no recording.
+        let pulse = matches!(rx.read::<Hand>()?, Hand::Media { m: 0 });
+        let no = |m: &str| tx.send(&Answer { ok: false, message: Some(m.to_owned()) });
+        if !peer.hands {
+            return no("그 컴퓨터의 ‘기기 함께 쓰기’ 설정에서 이 기기의 조작을 허용하세요.");
+        }
+        {
+            let mut st = self.state();
+            if st.off || st.hands.is_some() {
+                return no("다른 기기가 조작하고 있습니다.");
+            }
+            st.hands = s.try_clone().ok();
+        }
+        let exit = Arc::new(AtomicU64::new(0));
+        let r = match self.home.routed(peer, exit.clone()) {
+            Err(e) => no(&e.message),
+            Ok(mut hands) => (|| {
+                let ack = Answer {
+                    ok: true,
+                    message: pulse.then(|| if self.home.desk(peer, None).pointer { "desk2" } else { "edges1" }.into()),
+                };
+                tx.send(&ack)?;
+                let timeout = if pulse { Duration::from_secs(1) } else { STILL };
+                rx.source().set_read_timeout(Some(timeout)).map_err(wire::gone)?;
+                s.set_write_timeout(Some(timeout)).map_err(wire::gone)?;
+                loop {
+                    let hand = rx.read()?;
+                    if !self.home.peers().iter().any(|p| p.key == peer.key && p.hands) {
+                        break Err(away());
+                    }
+                    match hand {
+                        Hand::Pulse if pulse => {
+                            hands(Hand::Pulse);
+                            let v = exit.load(Ordering::SeqCst);
+                            if v != 0 {
+                                tx.send(&Answer { ok: true, message: Some(format!("exit:{v}")) })?;
+                                break Ok(());
+                            }
+                            tx.send(&ack)?;
+                        }
+                        hand => hands(hand),
+                    }
+                }
+            })(),
+        };
+        self.state().hands = None;
+        self.home.changed();
+        r
     }
 
     // The first meeting.
@@ -703,6 +954,9 @@ impl Inner {
             paired_at: now_rfc3339(),
             clipboard: true,
             ask: false,
+            hands: false,
+            side: 0,
+            pressure: 90,
             place,
         };
         let agreed = met.agree(yes);
@@ -743,7 +997,7 @@ impl Inner {
         mut rx: Rx,
         s: TcpStream,
     ) -> AppResult<()> {
-        s.set_read_timeout(Some(SILENCE)).map_err(wire::gone)?;
+        rx.source().set_read_timeout(Some(SILENCE)).map_err(wire::gone)?;
         let link = Arc::new(Link { peer: peer.key.clone(), ours, tx, stream: s, heard: Mutex::new(Instant::now()) });
         {
             let mut st = self.state();
@@ -754,7 +1008,7 @@ impl Inner {
             let counts = |l: &Link| l.ours == (self.me.public < peer.key);
             if let Some(old) = st.links.get(&peer.id) {
                 let alive = old.heard.lock().unwrap_or_else(PoisonError::into_inner).elapsed() < BEAT + GREETING;
-                if alive && counts(old) && !counts(&link) {
+                if keep_link(alive, counts(old), counts(&link)) {
                     return Err(away());
                 }
                 let _ = old.stream.shutdown(Shutdown::Both);
@@ -843,7 +1097,8 @@ impl Inner {
 
     // Files.
 
-    fn begin(&self, way: Way, peer: &Peer, offer: &Offer) -> u64 {
+    fn begin(&self, way: Way, peer: &Peer, offer: &Offer) -> AppResult<u64> {
+        let _admission = ADMISSION.try_read().map_err(|_| AppError::invalid("Chak 업데이트 중입니다."))?;
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let t = Transfer {
             id,
@@ -856,6 +1111,7 @@ impl Inner {
             done: 0,
             state: "waiting",
             message: None,
+            clip: offer.clip,
             made: Vec::new(),
         };
         let mut s = self.state();
@@ -866,7 +1122,7 @@ impl Inner {
         }
         drop(s);
         self.home.changed();
-        id
+        Ok(id)
     }
     fn on_way(self: &Arc<Self>, id: u64, state: &'static str, stream: Option<&TcpStream>) -> Arc<Moving> {
         let mut s = self.state();
@@ -902,6 +1158,10 @@ impl Inner {
         }
         x.t.done = x.m.done.load(Ordering::Relaxed);
         let t = x.t.clone();
+        // Copying is no event: only what went wrong stays on the list.
+        if t.clip && t.state != "failed" {
+            s.transfers.retain(|x| x.t.id != id);
+        }
         drop(s);
         self.home.ended(&t);
         self.home.changed();
@@ -942,7 +1202,7 @@ impl Inner {
         s: &TcpStream,
     ) -> AppResult<()> {
         self.on_way(id, "waiting", Some(s));
-        s.set_read_timeout(Some(DECIDES)).map_err(wire::gone)?;
+        rx.source().set_read_timeout(Some(DECIDES)).map_err(wire::gone)?;
         tx.send(offer)?;
         let a: Answer = rx.read()?;
         if !a.ok {
@@ -959,17 +1219,30 @@ impl Inner {
         if self.home.free().is_some_and(|f| f < offer.bytes.saturating_add(200_000_000)) {
             return no("상대 기기의 저장 공간이 부족합니다.");
         }
-        let id = self.begin(Way::In, peer, offer);
+        let room = if offer.clip {
+            // As it is allowed now, not as it was when they connected.
+            let shares = self.home.peers().iter().any(|p| p.key == peer.key && p.clipboard);
+            match self.home.clip_room().filter(|_| shares && offer.bytes <= LARGEST_COPY) {
+                Some(r) => r,
+                None => return no("상대 기기에서 복사한 파일을 받지 않습니다."),
+            }
+        } else {
+            self.home.inbox()
+        };
+        let id = self.begin(Way::In, peer, offer)?;
         self.on_way(id, "waiting", Some(s));
-        if peer.ask && !self.home.accept(peer, offer) {
+        if peer.ask && !offer.clip && !self.home.accept(peer, offer) {
             self.cancel_quietly(id);
             return no("상대 기기에서 받지 않았습니다.");
         }
         let r = tx.send(&Answer { ok: true, message: None }).and_then(|()| {
-            s.set_read_timeout(Some(SILENCE)).map_err(wire::gone)?;
+            rx.source().set_read_timeout(Some(SILENCE)).map_err(wire::gone)?;
             let m = self.on_way(id, "moving", Some(s));
-            files::receive(rx, offer, &self.home.inbox(), &m)
+            files::receive(rx, offer, &room, &m)
         });
+        if let (true, Ok(made)) = (offer.clip, &r) {
+            self.home.clip_files(peer, made);
+        }
         let _ = tx.send(&Answer { ok: r.is_ok(), message: r.as_ref().err().map(|e| e.message.clone()) });
         self.finish(id, r);
         Ok(())

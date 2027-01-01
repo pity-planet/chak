@@ -7,10 +7,10 @@
   import Connect from "../today/Connect.svelte";
   import { today, tomorrow } from "../today/dates";
   import AppTime from "./AppTime.svelte";
+  import Calendars from "./Calendars.svelte";
   import Guard from "./Guard.svelte";
   import type { Act } from "./index";
   import Place from "./Place.svelte";
-  import { mac } from "./prefs.svelte";
   let { act }: { act: Act } = $props();
   let s = $state<TodayState | null>(null);
   let apps = $state<AppInfo[]>([]);
@@ -19,8 +19,8 @@
   onMount(() => {
     void act(load);
     void call("apps.list", {}).then((l) => (apps = l), () => {});
-    if (mac) void call("pip.get", {}).then((p) => (out = p), () => {});
-    const stop = subscribe(({ type, payload }) => { if (type === "agenda.changed") void load().catch(() => {}); else if (type === "pip.changed") out = payload as typeof out; }, () => void load().catch(() => {}));
+    void call("pip.get", {}).then((p) => (out = p), () => {});
+    const stop = subscribe(({ type, payload }) => { if (type === "agenda.changed" || type === "focus.changed") void load().catch(() => {}); else if (type === "pip.changed") out = payload as typeof out; }, () => void load().catch(() => {}));
     return () => void stop.then((f) => f());
   });
   const signs = $derived(s ? row(s.layout) : []);
@@ -42,18 +42,17 @@
   <div class="group">
     {#if s.agenda.calendar}<div class="row"><span class="grow">맥 캘린더</span><Connect what="calendar" state={s.agenda.calendar} {act} /></div>{/if}
     {#if s.agenda.reminders}<div class="row"><span class="grow">미리 알림</span><Connect what="reminders" state={s.agenda.reminders} {act} /></div>{/if}
+    <Calendars {act} links={s.schedule.links} reload={load} />
     {#each s.schedule.calendars as c, i (i)}<div class="row"><span class="grow">{c}</span><button class="x" type="button" aria-label={`${c} 제거`} title="제거" onclick={() => act(async () => { await call("calendar.remove", { index: i }); await load(); })}><Pix name="close" size={11} /></button></div>{/each}
     <div class="row"><span class="grow">일정 파일<span class="why">다른 캘린더에서 내보낸 .ics 파일을 읽습니다.</span></span><button class="btn" type="button" onclick={() => act(async () => { await call("calendar.add", {}); await load(); })}>추가…</button></div>
   </div>
   <AppTime {act} {s} {apps} reload={load} />
   <Guard {act} {s} {apps} reload={load} />
-  {#if mac}
     <h2>화면에 띄울 카드</h2>
     <div class="group">
       <div class="row"><span class="grow">화면에 띄울 카드</span><select class="btn" aria-label="화면에 띄울 카드" value={out.card ?? ""} onchange={(e) => float({ card: e.currentTarget.value })}><option value="">없음</option>{#each FLOATS as [id, name] (id)}<option value={id}>{name}</option>{/each}</select></div>
       {#if out.card}<div class="row"><span class="grow">크기</span><div class="seg" role="radiogroup" aria-label="카드 크기">{#each ["작게", "보통", "크게"] as name, i (name)}<button type="button" role="radio" aria-checked={out.size === i} onclick={() => float({ size: i })}>{name}</button>{/each}</div></div>{/if}
     </div>
-  {/if}
 {/if}
 
 <style>

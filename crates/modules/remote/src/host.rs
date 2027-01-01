@@ -101,16 +101,24 @@ pub fn own_addresses() -> Vec<String> {
 
 impl Host {
     pub fn start(identity: Identity, home: Arc<dyn Home>, port: u16) -> AppResult<Self> {
-        // On Windows the first form would leave out IPv4.
-        let listener =
+        Self::start_for(identity, home, port, false)
+    }
+    /// `here` keeps it to this computer: a demo shows itself to nobody, and the system asks the person nothing about it.
+    pub fn start_for(identity: Identity, home: Arc<dyn Home>, port: u16, here: bool) -> AppResult<Self> {
+        let open = || {
+            if here {
+                return TcpListener::bind(("127.0.0.1", port));
+            }
+            // On Windows the first form would leave out IPv4.
             if cfg!(windows) { Err(std::io::ErrorKind::Unsupported.into()) } else { TcpListener::bind(("::", port)) }
                 .or_else(|_: std::io::Error| TcpListener::bind(("0.0.0.0", port)))
-                .map_err(|_| {
-                    AppError::new(
-                        ErrorCode::Conflict,
-                        "휴대폰 연결을 시작하지 못했습니다. 다른 앱이 같은 포트를 사용하고 있을 수 있습니다.",
-                    )
-                })?;
+        };
+        let listener = open().map_err(|_| {
+            AppError::new(
+                ErrorCode::Conflict,
+                "휴대폰 연결을 시작하지 못했습니다. 다른 앱이 같은 포트를 사용하고 있을 수 있습니다.",
+            )
+        })?;
         let address = listener.local_addr().map_err(wire::gone)?;
         let inner = Arc::new(Inner { identity, home, state: Mutex::default(), address });
         let me = inner.clone();

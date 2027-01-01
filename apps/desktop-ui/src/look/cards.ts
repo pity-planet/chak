@@ -5,13 +5,14 @@ import type { Hue } from "./light";
 import type { Pic } from "./Pix.svelte";
 import type { Shape } from "./Viz.svelte";
 
-export type CardId = "clock" | "alarm" | "battery" | "weather" | "schedule" | "checks" | "habits" | "days" | "timer" | "usage" | "notes" | "pager" | "calc";
+export type CardId = "clock" | "alarm" | "battery" | "weather" | "schedule" | "checks" | "habits" | "days" | "pomodoro" | "timer" | "usage" | "notes" | "pager" | "iphone" | "calc";
 /** What a card says at a glance. `figure` is drawn in dots, so it holds figures only. */
 export interface Glance { name: string; sub: string; field: Hue; pic: Pic; figure?: string; unit?: string; words?: string; foot: string; right?: string; shape?: Shape }
 
 /** The cards of the page 오늘, in their order. */
-export const ROW: readonly CardId[] = ["timer", "schedule", "checks", "notes", "habits", "days", "alarm", "calc", "weather", "clock", "usage", "pager", "battery"];
-export const NAMES: Record<CardId, string> = { clock: "시계", alarm: "알람", battery: "배터리", weather: "날씨", schedule: "일정", checks: "할 일", habits: "습관", days: "D-day", timer: "타이머", usage: "사용 시간", notes: "메모", pager: "알림", calc: "계산기" };
+const windows = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows");
+export const ROW: readonly CardId[] = ["timer", "pomodoro", "schedule", "checks", "notes", ...(windows ? ["iphone" as const] : []), "habits", "days", "alarm", "calc", "weather", "clock", "usage", "pager", "battery"];
+export const NAMES: Record<CardId, string> = { iphone: "아이폰", clock: "시계", alarm: "알람", battery: "배터리", weather: "날씨", schedule: "일정", checks: "할 일", habits: "습관", days: "D-day", timer: "타이머", pomodoro: "뽀모도로", usage: "사용 시간", notes: "메모", pager: "알림", calc: "계산기" };
 
 export interface Facts {
   now: Date;
@@ -94,15 +95,18 @@ export function glance(id: CardId, f: Facts): Glance {
       if (!d) return { ...base("lilac", "days", "D-day 없음"), words: "날짜 추가", foot: "" };
       return { ...base("lilac", "days", d.title), figure: d.left === 0 ? "D-0" : `D-${d.left}`, foot: d.next ? new Date(`${d.next}T00:00`).toLocaleDateString("ko-KR", { month: "long", day: "numeric" }) : "", shape: { kind: "wave", at: 1 - Math.min(100, d.left ?? 0) / 100 } };
     }
+    case "pomodoro": return { ...base("lime", "timer", "집중"), figure: "25:00", foot: "", shape: { kind: "ring", at: 1 } };
     case "timer": {
       const v = f.timer;
       if (!v || v.phase === "idle") return { ...base("ember", "timer", "시작 전"), figure: "00:00", foot: "", shape: { kind: "scale", at: 0 } };
-      const total = v.plan?.kind === "countdown" || v.plan?.kind === "break" ? v.plan.seconds : v.plan?.kind === "pomodoro" ? (v.resting ? v.plan.restSeconds : v.plan.workSeconds) : 0;
-      return { ...base(v.resting ? "lime" : "ember", "timer", v.phase === "paused" ? "일시 정지" : v.phase === "complete" ? "완료" : v.plan?.kind === "break" ? "쉬는 시간" : v.plan?.kind === "stopwatch" ? "스톱워치" : v.plan?.kind === "pomodoro" ? (v.resting ? "쉬는 시간" : "집중") : "진행 중"), figure: run(f.timerSeconds), foot: total ? `전체 ${span(total)}` : "", shape: { kind: "scale", at: total ? 1 - f.timerSeconds / total : (f.timerSeconds % 60) / 60 } };
+      const total = v.plan?.kind === "countdown" || v.plan?.kind === "break" ? v.plan.seconds : 0;
+      return { ...base(v.resting ? "lime" : "ember", "timer", v.phase === "paused" ? "일시 정지" : v.phase === "complete" ? "완료" : v.plan?.kind === "break" ? "쉬는 시간" : v.plan?.kind === "stopwatch" ? "스톱워치" : "진행 중"), figure: run(f.timerSeconds), foot: total ? `전체 ${span(total)}` : "", shape: { kind: "scale", at: total ? 1 - f.timerSeconds / total : (f.timerSeconds % 60) / 60 } };
     }
     case "usage":
       if (!t.usage) return { ...base("violet", "usage", "꺼짐"), words: "사용 시간 기록 켜기", foot: "" };
       return { ...base("violet", "usage", "오늘"), figure: `${Math.floor(t.usage.total / 3600)}:${two(Math.floor(t.usage.total / 60) % 60)}`, foot: t.usage.apps[0]?.name ?? "", right: `최장 휴식 ${span(t.usage.longestBreak)}`, shape: { kind: "bars", values: t.usage.hours, now: now.getHours() } };
+    case "iphone":
+      return { ...base("sky", "phone", ""), words: "아이폰", foot: "" };
     case "notes":
       return { ...base("sun", "notes", `${f.notes.length}개`), words: f.notes[0]?.text.trim() || "메모 추가", foot: f.notes[0] ? new Date(f.notes[0].updatedAt).toLocaleDateString("ko-KR", { month: "long", day: "numeric" }) : "" };
     case "pager":

@@ -7,10 +7,13 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+#[cfg(not(windows))]
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::window::Color;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
+#[cfg(not(windows))]
+use tauri::Wry;
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 const LABEL: &str = "main";
 
@@ -21,7 +24,7 @@ fn ui(e: tauri::Error) -> AppError {
 
 /// Also while it is on its way.
 pub fn is_visible(app: &AppHandle) -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     if fall::coming() {
         return true;
     }
@@ -137,6 +140,65 @@ mod fall {
     }
 }
 
+/// The same on Windows, where our icon is at the lower edge: the drop is a page of its own, and the window takes its place.
+#[cfg(windows)]
+mod fall {
+    use super::*;
+    use crate::air::{self, Side, Way};
+    use ol_platform_windows::overlay;
+    use std::sync::atomic::AtomicBool;
+
+    static COMING: AtomicBool = AtomicBool::new(false);
+    pub fn coming() -> bool {
+        COMING.load(Ordering::SeqCst)
+    }
+    fn way(app: &AppHandle, w: &WebviewWindow) -> Option<Way> {
+        let window = overlay::place(w.hwnd().ok()?.0 as isize)?;
+        let screen = air::screen_of(app, &window)?;
+        let s = screen.frame;
+        let icon = app.tray_by_id("tray").and_then(|t| t.rect().ok().flatten()).map(|r| {
+            let (p, z) = (r.position.to_physical::<f64>(1.0), r.size.to_physical::<f64>(1.0));
+            p.x + z.width / 2.0
+        });
+        // On another screen than the icon it falls straight.
+        let at = icon.filter(|x| (s.x + 40.0..s.x + s.w - 40.0).contains(x)).unwrap_or(window.x + window.w / 2.0);
+        let glow = Some(("sky", (0.16, 0.16), (0.86, 0.72), 0.44));
+        Some(Way { screen, side: Side::Bottom, at, window, radius: 8.0, glow })
+    }
+    pub fn come(app: &AppHandle, w: &WebviewWindow) -> AppResult<()> {
+        #[cfg(feature = "selftest")]
+        if crate::slide::looks_only() {
+            return overlay::show(w.hwnd().map_err(ui)?.0 as isize);
+        }
+        let front = || {
+            w.show().and_then(|()| w.unminimize()).map_err(ui)?;
+            ol_platform_windows::raise_window(w.hwnd().map_err(ui)?.0 as isize);
+            w.set_focus().map_err(ui)
+        };
+        let there = w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false);
+        let Some(way) = way(app, w).filter(|_| !there && !crate::slide::reduce_motion(app)) else { return front() };
+        // Opened once more while it falls: it is on its way already.
+        if COMING.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        air::come(app, &way);
+        // Not when it was called back meanwhile.
+        if COMING.swap(false, Ordering::SeqCst) {
+            front()?;
+        }
+        Ok(())
+    }
+    pub fn go(app: &AppHandle, w: &WebviewWindow) -> AppResult<()> {
+        let early = COMING.swap(false, Ordering::SeqCst);
+        let seen = w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false);
+        overlay::give_back();
+        if let Some(way) = way(app, w).filter(|_| (early || seen) && !crate::slide::reduce_motion(app)) {
+            air::go(app, &way);
+        }
+        w.hide().map_err(ui)
+    }
+}
+
 pub fn own_page(url: &tauri::Url) -> bool {
     url.scheme() == "tauri" || (url.scheme() == "http" && url.host_str() == Some("tauri.localhost"))
 }
@@ -154,7 +216,7 @@ pub fn background(app: &AppHandle, window: &WebviewWindow) -> AppResult<Color> {
 
 fn create(app: &AppHandle, page: &str) -> AppResult<WebviewWindow> {
     let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(format!("index.html#{page}").into()))
-        .title("Operating Layer")
+        .title(crate::NAME)
         .inner_size(860.0, 620.0)
         .min_inner_size(680.0, 440.0)
         .center()
@@ -163,6 +225,9 @@ fn create(app: &AppHandle, page: &str) -> AppResult<WebviewWindow> {
         .on_navigation(own_page);
     #[cfg(target_os = "macos")]
     let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+    // The light of the page goes up to its upper edge; the buttons are on the page (look/Frame.svelte).
+    #[cfg(windows)]
+    let builder = builder.decorations(false);
     let window = builder.build().map_err(ui)?;
     #[cfg(target_os = "macos")]
     {
@@ -201,9 +266,9 @@ pub fn show(app: &AppHandle, page: Option<&str>) -> AppResult<()> {
         }
         None => create(app, page.unwrap_or("overview"))?,
     };
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     fall::come(app, &window)?;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         window.show().map_err(ui)?;
         window.set_focus().map_err(ui)?;
@@ -214,9 +279,9 @@ pub fn show(app: &AppHandle, page: Option<&str>) -> AppResult<()> {
 
 pub fn hide(app: &AppHandle) -> AppResult<()> {
     if let Some(w) = app.get_webview_window(LABEL) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         fall::go(app, &w)?;
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         w.hide().map_err(ui)?;
         app.state::<Arc<App>>().bus.publish("surface.visibility", None, json!({ "visible": false }));
         let (app, visit) = (app.clone(), VISITS.load(Ordering::SeqCst));
@@ -233,19 +298,36 @@ pub fn hide(app: &AppHandle) -> AppResult<()> {
     Ok(())
 }
 
+/// Puts the window into the taskbar, or makes it as large as the screen and back.
+pub fn size(app: &AppHandle, minimize: bool) -> AppResult<()> {
+    let Some(w) = app.get_webview_window(LABEL) else { return Ok(()) };
+    if minimize {
+        w.minimize()
+    } else if w.is_maximized().unwrap_or(false) {
+        w.unmaximize()
+    } else {
+        w.maximize()
+    }
+    .map_err(ui)
+}
+
 pub struct Tray {
+    #[cfg(not(windows))]
     pause: CheckMenuItem<Wry>,
 }
 
 impl Tray {
-    pub fn show_paused(&self, paused: bool) {
-        let _ = self.pause.set_checked(paused);
+    /// On Windows the menu is made anew every time, with the state of that moment.
+    #[cfg_attr(windows, allow(clippy::unused_self))]
+    pub fn show_paused(&self, _paused: bool) {
+        #[cfg(not(windows))]
+        let _ = self.pause.set_checked(_paused);
     }
 }
 
 /// What the menu opens at once: its id and name there, the command and its arguments.
 const OPENS: [(&str, &str, &str, &str); 5] = [
-    ("panel", "옆 패널", "slide.toggle", "{}"),
+    ("panel", "옆 패널", "slide.toggle", r#"{"page":"windows"}"#),
     ("search", "검색", "palette.toggle", "{}"),
     ("dial", "다이얼", "quick.toggle", r#"{"page":"dial"}"#),
     ("files", "파일 변환", "drop.toggle", "{}"),
@@ -266,6 +348,20 @@ fn chosen(id: &str, paused: bool) -> Option<(&'static str, Value)> {
     })
 }
 
+/// The icon is drawn in black. macOS colours it by itself; a dark taskbar would swallow it.
+fn tray_icon(white: bool) -> tauri::Result<tauri::image::Image<'static>> {
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
+    let mut rgba = icon.rgba().to_vec();
+    if white {
+        for p in rgba.as_chunks_mut::<4>().0 {
+            p[..3].fill(255);
+        }
+    }
+    Ok(tauri::image::Image::new_owned(rgba, icon.width(), icon.height()))
+}
+
+/// The menu of the system.
+#[cfg(not(windows))]
 pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let entry = |id: &str, name: &str| MenuItem::with_id(app, id, name, true, None::<&str>);
     let settings = entry("settings", "설정…")?;
@@ -280,8 +376,8 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let line2 = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&settings, &opens, &line, &pause, &release, &line2, &quit])?;
     TrayIconBuilder::with_id("tray")
-        .icon_templated(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
-        .tooltip("Operating Layer")
+        .icon_templated(tray_icon(false)?)
+        .tooltip(crate::NAME)
         .menu(&menu)
         .on_menu_event(|app, event| {
             if let Some((command, args)) = chosen(event.id().as_ref(), app.state::<Arc<App>>().is_paused()) {
@@ -290,6 +386,49 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         })
         .build(app)?;
     app.manage(Tray { pause });
+    Ok(())
+}
+
+/// The same lines in a menu that looks as on the Mac, for either button of the mouse.
+#[cfg(windows)]
+pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    use crate::menu::{ask, line, rule};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+    let h = app.clone();
+    ol_platform_windows::taskbar::watch(Arc::new(move |dark| {
+        if let (Some(tray), Ok(icon)) = (h.tray_by_id("tray"), tray_icon(dark)) {
+            let _ = tray.set_icon(Some(icon));
+        }
+    }));
+    TrayIconBuilder::with_id("tray")
+        .icon(tray_icon(ol_platform_windows::taskbar::is_dark())?)
+        .tooltip(crate::NAME)
+        .on_tray_icon_event(|tray, event| {
+            let TrayIconEvent::Click { button, button_state: MouseButtonState::Up, .. } = event else { return };
+            if button == MouseButton::Middle {
+                return;
+            }
+            let app = tray.app_handle().clone();
+            // It waits for the choice.
+            std::thread::spawn(move || {
+                let paused = app.state::<Arc<App>>().is_paused();
+                let lines = [
+                    line("settings", "설정…"),
+                    line("opens", "바로 열기").with(OPENS.iter().map(|o| line(o.0, o.1)).collect()),
+                    rule(),
+                    line("pause", "모든 기능 일시 정지").checked(paused),
+                    line("release", "Slide Over 앱을 모두 원래 위치로"),
+                    rule(),
+                    line("quit", "종료"),
+                ];
+                let picked = ask(&app, &lines);
+                if let Some((command, args)) = picked.and_then(|id| chosen(&id, paused)) {
+                    commands::run_in_background(&app, command, args);
+                }
+            });
+        })
+        .build(app)?;
+    app.manage(Tray {});
     Ok(())
 }
 

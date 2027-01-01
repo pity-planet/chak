@@ -2,13 +2,13 @@
 //! long as the app runs, unless the user turns it off.
 
 use crate::app::App;
+use crate::native::hud;
+use crate::native::keys_media::{self, Key, Press};
+use crate::native::{brightness, on_main};
 use crate::slide::{self, Slide};
 use ol_core::platform::Audio;
 use ol_core::window::{Display, Edge};
 use ol_core::{AppError, AppResult, ErrorCode, ModuleId};
-use ol_platform_macos::hud;
-use ol_platform_macos::keys_media::{self, Key, Press};
-use ol_platform_macos::{brightness, on_main};
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
@@ -28,17 +28,22 @@ fn next(level: f64, up: bool, fine: bool, lowest: f64) -> (f64, bool) {
     (to, (to - level).abs() < 1e-6)
 }
 
-static LOUD: AtomicBool = AtomicBool::new(false);
-static SILENT: AtomicBool = AtomicBool::new(false);
+static LOUD: AtomicBool = AtomicBool::new(cfg!(windows));
+static SILENT: AtomicBool = AtomicBool::new(cfg!(windows));
 static BRIGHT: AtomicBool = AtomicBool::new(false);
 static WORK: Mutex<Option<Sender<Press>>> = Mutex::new(None);
 
 /// What can be served now: an output with a level, one that can be silenced, a display that can be told its brightness.
 fn look(state: &App) {
-    let audio = state.platform.audio().ok();
-    LOUD.store(audio.as_ref().is_some_and(|a| a.level.is_some()), Ordering::Relaxed);
-    SILENT.store(audio.is_some_and(|a| a.muted.is_some()), Ordering::Relaxed);
-    let light = state.platform.brightness().unwrap_or_default();
+    // One that does not answer right now, as after the start or after a sleep, is asked when a key is pressed.
+    if let Ok(a) = state.platform.audio() {
+        LOUD.store(a.level.is_some(), Ordering::Relaxed);
+        SILENT.store(a.muted.is_some(), Ordering::Relaxed);
+        #[cfg(windows)]
+        heard(&a);
+    }
+    // Windows tells nobody of those keys, and asking a display takes it a while.
+    let light = if cfg!(windows) { Vec::new() } else { state.platform.brightness().unwrap_or_default() };
     BRIGHT.store(light.iter().any(|b| b.level.is_some() && brightness::is_direct(&b.display_id)), Ordering::Relaxed);
 }
 
@@ -122,6 +127,9 @@ impl Moved {
         let was = self.follow.level;
         let to = self.follow.go(up);
         let edge = if self.right { Edge::Right } else { Edge::Left };
+        // First what is seen, then what is done.
+        let (frame, reduce) = (self.display.frame, slide::reduce_motion(app));
+        on_main(move |m| hud::show(m, frame, edge, to, false, reduce))?;
         if to != was && self.right {
             let platform = &app.state::<Arc<App>>().platform;
             if platform.set_volume(to)?.muted == Some(true) && to > was {
@@ -129,9 +137,10 @@ impl Moved {
             }
         } else if to != was {
             brightness::set_direct(&self.display.id, to)?;
+            #[cfg(windows)]
+            crate::dark::level(app, &self.display.id, to);
         }
-        let (frame, reduce) = (self.display.frame, slide::reduce_motion(app));
-        on_main(move |m| hud::show(m, frame, edge, to, false, reduce))
+        Ok(())
     }
     fn end(self, app: &AppHandle) {
         let state = app.state::<Arc<App>>();
@@ -207,18 +216,98 @@ fn volume(
     }
 }
 
+/// What is seen follows the key at once; the sound follows behind, for all keys that came meanwhile together. After a while
+/// without sound its device takes a fifth of a second to answer. Says no where it is not known how loud it is.
+#[cfg(windows)]
+fn louder(app: &AppHandle, p: Press) -> bool {
+    static STEPS: Mutex<Option<Sender<Press>>> = Mutex::new(None);
+    let up = p.key == Key::VolumeUp;
+    let (to, end) = {
+        let mut sound = SOUND.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some((level, false)) = *sound else { return false };
+        let (to, end) = next(f64::from(level) / 100.0, up, p.fine, 0.0);
+        *sound = Some(((to * 100.0).round() as i32, false));
+        (to, end)
+    };
+    show(app, None, Edge::Right, to, end);
+    let mut steps = STEPS.lock().unwrap_or_else(PoisonError::into_inner);
+    let send = steps.get_or_insert_with(|| {
+        let (send, all) = channel::<Press>();
+        let h = app.clone();
+        std::thread::spawn(move || {
+            while let Ok(first) = all.recv() {
+                let state = h.state::<Arc<App>>().inner().clone();
+                let go = || -> AppResult<()> {
+                    let now = state.platform.audio()?;
+                    let begun = now.level.ok_or_else(|| AppError::unsupported("음량을 조절할 수 없습니다."))?;
+                    let step = |level, p: Press| next(level, p.key == Key::VolumeUp, p.fine, 0.0).0;
+                    let mut to = step(begun, first);
+                    for p in all.try_iter() {
+                        to = step(to, p);
+                    }
+                    let after = state.platform.set_volume(to)?;
+                    // Somebody else had changed it since: then what is seen was wrong.
+                    let is = (after.level.unwrap_or(to), after.muted == Some(true));
+                    let known = *SOUND.lock().unwrap_or_else(PoisonError::into_inner);
+                    if known.is_some_and(|k| (f64::from(k.0) / 100.0 - is.0).abs() > 0.02) {
+                        let mut late = all.try_iter().peekable();
+                        if late.peek().is_none() {
+                            heard(&after);
+                            show(&h, None, Edge::Right, if is.1 { 0.0 } else { is.0 }, false);
+                        } else {
+                            let to = late.fold(is.0, step);
+                            heard(&state.platform.set_volume(to)?);
+                            show(&h, None, Edge::Right, to, false);
+                        }
+                    }
+                    state.bus.publish("control.changed", None, json!({ "audio": after }));
+                    Ok(())
+                };
+                if let Err(e) = go() {
+                    // The next key asks before it shows anything.
+                    *SOUND.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                    eprintln!("sound failed: {}: {}", e.code.as_str(), e.message);
+                    keys_media::pass_on(first.key);
+                }
+            }
+        });
+        send
+    });
+    send.send(p).is_ok()
+}
+
+/// The same for the light, which glides after its bar. Says no where it cannot be led on the short way.
+#[cfg(windows)]
+fn lighter(app: &AppHandle, p: Press) -> bool {
+    // Where the last key wanted it: the light may still be on its way.
+    static WANTED: Mutex<Option<(f64, std::time::Instant)>> = Mutex::new(None);
+    let (Some(id), Some(now)) = (brightness::inner(), crate::native::panel::level()) else { return false };
+    let mut wanted = WANTED.lock().unwrap_or_else(PoisonError::into_inner);
+    let from = wanted.filter(|w| w.1.elapsed().as_millis() < 400).map_or(f64::from(now) / 100.0, |w| w.0);
+    let (to, end) = next(from, p.key == Key::BrightnessUp, p.fine, app.state::<Slide>().prefs().darkest);
+    *wanted = Some((to, std::time::Instant::now()));
+    brightness::aim((to * 100.0).round() as u32);
+    show(app, Some(&id), Edge::Left, to, end);
+    crate::dark::level(app, &id, to);
+    true
+}
+
 fn press(app: &AppHandle, p: Press, pending: &mut Option<(Audio, f64)>) -> AppResult<()> {
     let state = app.state::<Arc<App>>().inner().clone();
     match p.key {
+        #[cfg(windows)]
+        Key::VolumeUp | Key::VolumeDown if louder(app, p) => {}
         Key::VolumeUp | Key::VolumeDown => {
-            let now = state.platform.audio()?;
             let up = p.key == Key::VolumeUp;
+            let now = state.platform.audio()?;
 
             // Louder means audible again; softer leaves the silence alone.
             if up && now.muted == Some(true) {
                 state.platform.set_muted(false)?;
             }
             let (after, to, end) = volume(pending, &now, up, p.fine, |to| state.platform.set_volume(to))?;
+            #[cfg(windows)]
+            heard(&after);
             // Without sound the bar is empty.
             show(app, None, Edge::Right, if after.muted == Some(true) { 0.0 } else { after.level.unwrap_or(to) }, end);
             state.bus.publish("control.changed", None, json!({ "audio": after }));
@@ -235,6 +324,8 @@ fn press(app: &AppHandle, p: Press, pending: &mut Option<(Audio, f64)>) -> AppRe
             );
             state.bus.publish("control.changed", None, json!({ "audio": after }));
         }
+        #[cfg(windows)]
+        Key::BrightnessUp | Key::BrightnessDown if lighter(app, p) => {}
         Key::BrightnessUp | Key::BrightnessDown => {
             let here = slide::display_in_use(app).map(|d| d.id).unwrap_or_default();
             let all = state.platform.brightness()?;
@@ -254,6 +345,68 @@ fn press(app: &AppHandle, p: Press, pending: &mut Option<(Audio, f64)>) -> AppRe
     Ok(())
 }
 
+/// The sound as this app last knew it, in hundredths and whether it is off.
+#[cfg(windows)]
+static SOUND: Mutex<Option<(i32, bool)>> = Mutex::new(None);
+#[cfg(windows)]
+fn heard(a: &Audio) -> bool {
+    let now = ((a.level.unwrap_or(0.0) * 100.0).round() as i32, a.muted == Some(true));
+    SOUND.lock().unwrap_or_else(PoisonError::into_inner).replace(now).is_some_and(|b| b != now)
+}
+/// Windows has shown a sign that nobody here knows of. A headset may have changed the sound; a key for the brightness may
+/// have been at its end. Of anything else this app has no sign.
+#[cfg(windows)]
+fn explain(app: &AppHandle) -> bool {
+    let state = app.state::<Arc<App>>();
+    if let Ok(a) = state.platform.audio() {
+        if heard(&a) {
+            show(app, None, Edge::Right, if a.muted == Some(true) { 0.0 } else { a.level.unwrap_or(0.0) }, false);
+            state.bus.publish("control.changed", None, json!({ "audio": a }));
+            return true;
+        }
+    }
+    let Some(level) = crate::native::panel::level().filter(|l| !(1..=99).contains(l)) else { return false };
+    let id = state.platform.brightness().ok().and_then(|l| {
+        l.into_iter()
+            .find(|b| b.level.is_some_and(|v| (v * 100.0 - f64::from(level)).abs() < 1.0))
+            .map(|b| b.display_id)
+    });
+    show(app, id.as_deref(), Edge::Left, f64::from(level) / 100.0, true);
+    true
+}
+/// Shows what the keys for the brightness did. Windows keeps those keys to itself, and only tells the outcome.
+#[cfg(windows)]
+fn follow_light(app: &AppHandle, wanted: bool) {
+    static WATCH: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+    let mut watch = WATCH.lock().unwrap_or_else(PoisonError::into_inner);
+    if watch.is_some() == wanted {
+        return;
+    }
+    if let Some(on) = watch.take() {
+        on.store(false, Ordering::SeqCst);
+    }
+    // Its own sign goes away for ours.
+    let h = app.clone();
+    crate::native::flyout::watch(wanted, wanted.then(|| Box::new(move || explain(&h)) as Box<_>));
+    if wanted {
+        let h = app.clone();
+        *watch = Some(brightness::watch(move |id, level, key| {
+            // The slider of Windows shows itself what it does.
+            if let Some(end) = key {
+                crate::native::flyout::light();
+                show(&h, Some(id), Edge::Left, level, end);
+            }
+            crate::dark::level(&h, id, level);
+            // The pages hear of it later; the light does not wait for them.
+            let (h, id) = (h.clone(), id.to_owned());
+            std::thread::spawn(move || {
+                let state = h.state::<Arc<App>>();
+                state.bus.publish("control.changed", None, json!({ "displayId": id, "level": level }));
+            });
+        }));
+    }
+}
+
 /// Takes the keys as long as the module is on, the app is not paused and the user wants it.
 pub fn refresh(app: &AppHandle) -> AppResult<()> {
     static ON: Mutex<bool> = Mutex::new(false);
@@ -263,6 +416,8 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
         return Ok(());
     }
     let wanted = app.state::<Slide>().prefs().key_display && state.is_enabled(ModuleId::System) && !state.is_paused();
+    #[cfg(windows)]
+    follow_light(app, wanted);
     let mut on = ON.lock().unwrap_or_else(PoisonError::into_inner);
     if wanted == *on && (!wanted || keys_media::is_running()) {
         return Ok(());
@@ -278,28 +433,41 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
     let (send, presses) = channel::<Press>();
     let h = app.clone();
     let mut pending = None;
-    std::thread::spawn(move || loop {
-        use std::sync::mpsc::RecvTimeoutError;
-        let p = match presses.recv_timeout(std::time::Duration::from_secs(30)) {
-            Ok(p) => p,
-            Err(RecvTimeoutError::Disconnected) => break,
-            Err(RecvTimeoutError::Timeout) => {
-                pending = None;
+    std::thread::spawn(move || {
+        #[cfg(windows)]
+        crate::native::level::urgent();
+        loop {
+            use std::sync::mpsc::RecvTimeoutError;
+            let p = match presses.recv_timeout(std::time::Duration::from_secs(30)) {
+                Ok(p) => p,
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {
+                    pending = None;
+                    look(&h.state::<Arc<App>>());
+                    continue;
+                }
+            };
+            if let Err(e) = press(&h, p, &mut pending) {
+                if matches!(p.key, Key::BrightnessUp | Key::BrightnessDown) {
+                    let _ = brightness::system_key(p.key == Key::BrightnessUp, p.fine);
+                } else {
+                    #[cfg(windows)]
+                    keys_media::pass_on(p.key);
+                }
+                eprintln!("key failed: {}: {}", e.code.as_str(), e.message);
+            }
+            // On Windows whoever changes the sound tells it by itself.
+            if !cfg!(windows) || matches!(p.key, Key::Mute) {
                 look(&h.state::<Arc<App>>());
-                continue;
             }
-        };
-        if let Err(e) = press(&h, p, &mut pending) {
-            if matches!(p.key, Key::BrightnessUp | Key::BrightnessDown) {
-                let _ = brightness::system_key(p.key == Key::BrightnessUp, p.fine);
-            }
-            eprintln!("key failed: {}: {}", e.code.as_str(), e.message);
         }
-        look(&h.state::<Arc<App>>());
     });
     *WORK.lock().unwrap_or_else(PoisonError::into_inner) = Some(send);
     keys_media::watch(
         Arc::new(|key| match key {
+            #[cfg(windows)]
+            Key::BrightnessUp | Key::BrightnessDown => brightness::inner().is_some(),
+            #[cfg(not(windows))]
             Key::BrightnessUp | Key::BrightnessDown => BRIGHT.load(Ordering::Relaxed),
             Key::VolumeUp | Key::VolumeDown => LOUD.load(Ordering::Relaxed),
             Key::Mute => SILENT.load(Ordering::Relaxed),

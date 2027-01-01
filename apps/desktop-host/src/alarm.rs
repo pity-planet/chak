@@ -26,10 +26,41 @@ pub fn chime(app: &App) {
     let _ = app.platform.chime();
 }
 
-/// Later than this it is told as missed and does not ring any more.
-const LATE: i64 = 600;
-/// Rings this long before it gives up.
-const LONGEST: i64 = 300;
+const LONGEST: u64 = 600;
+const TIMER: &str = ":timer:";
+const REST: &str = ":rest:";
+
+fn pulse(seconds: u64) -> (f32, u64) {
+    if seconds >= LONGEST {
+        (0.3, 60)
+    } else {
+        (0.12 + 0.88 * seconds.min(10) as f32 / 10., 2)
+    }
+}
+
+pub fn countdown(app: &AppHandle, label: String, rest: bool) {
+    let at = crate::focus::unix();
+    let state = app.state::<Arc<App>>();
+    let local = (at + i64::from(state.platform.local_offset(at)) * 60).rem_euclid(86400);
+    let me = app.state::<Arc<Alarms>>();
+    let mut s = me.state();
+    let id = format!("{}{}:{}:{}", if rest { REST } else { TIMER }, at, std::process::id(), s.serial);
+    let alarm = Alarm {
+        time: format!("{:02}:{:02}", local / 3600, local / 60 % 60),
+        label,
+        weekdays: [false; 7],
+        date: None,
+        on: false,
+    };
+    s.enqueue(Due { id, at, alarm, missed: false, again: false });
+    drop(s);
+    turn(app);
+}
+
+fn synthetic(id: &str) -> bool {
+    id.starts_with(TIMER) || id.starts_with(REST)
+}
+
 const SNOOZE: i64 = 5;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -82,6 +113,7 @@ struct State {
 pub struct Alarms {
     state: Mutex<State>,
     wake: Condvar,
+    resumes: std::sync::atomic::AtomicU64,
 }
 impl Alarms {
     fn state(&self) -> MutexGuard<'_, State> {
@@ -125,13 +157,15 @@ impl State {
 
     fn off(&mut self) {
         self.alarms.clear();
-        self.snoozed.clear();
-        self.waiting.clear();
-        self.ringing = None;
+        self.snoozed.retain(|s| synthetic(&s.id));
+        self.waiting.retain(|r| synthetic(&r.id));
+        if self.ringing.as_ref().is_some_and(|r| !synthetic(&r.id)) {
+            self.ringing = None;
+        }
         self.held.clear();
     }
     fn enqueue(&mut self, d: Due) {
-        self.serial += 1;
+        self.serial = self.serial.wrapping_add(1);
         let alarm = d.alarm;
         self.waiting.push_back(Ringing {
             token: self.serial,
@@ -158,6 +192,9 @@ impl State {
     /// The alarms as they are stored now. One that is new, or changed, counts from this moment.
     fn take(&mut self, rows: Vec<(String, Alarm)>, now: i64) {
         let update = |id: &str, a: &mut Alarm| {
+            if synthetic(id) {
+                return true;
+            }
             let Some((_, row)) = rows.iter().find(|(key, _)| key == id) else { return false };
             if row.on != a.on || row.time != a.time || row.weekdays != a.weekdays || row.date != a.date {
                 return false;
@@ -192,7 +229,8 @@ impl State {
         // A clock set back must not keep new times from coming.
         self.rewind(now);
         let local = |at| at + offset(at) * 60;
-        let missed = |at: i64| at < self.started || now - at > LATE;
+        let started = self.started;
+        let missed = |at: i64| at < started;
         let mut out: Vec<Due> = Vec::new();
         for a in &self.alarms {
             let Some(at) = a.alarm.passed(self.seen.max(a.since.min(now)), now, offset) else { continue };
@@ -207,7 +245,13 @@ impl State {
         }
         let (over, later) = std::mem::take(&mut self.snoozed).into_iter().partition(|s| s.at <= now);
         self.snoozed = later;
-        let again = |s: Snoozed| Due { missed: missed(s.at), id: s.id, at: s.at, alarm: s.alarm, again: true };
+        let again = |s: Snoozed| Due {
+            missed: !synthetic(&s.id) && s.at < self.started,
+            id: s.id,
+            at: s.at,
+            alarm: s.alarm,
+            again: true,
+        };
         out.extend(Vec::into_iter(over).map(again));
         out.sort_by_key(|d| d.at);
         self.seen = now;
@@ -237,12 +281,12 @@ fn save(store: &ol_storage::Store, pending: &[Snoozed]) -> ol_core::AppResult<()
 pub fn refresh(app: &AppHandle) {
     let state = app.state::<Arc<App>>();
     let me = app.state::<Arc<Alarms>>();
+    let enabled = state.is_enabled(ModuleId::Focus);
     let mut s = me.state();
     let had = s.ringing.is_some();
     let now = crate::focus::unix();
     let count = s.snoozed.len();
     let mut loaded = false;
-    let enabled = state.is_enabled(ModuleId::Focus);
     let store = state.store();
     if enabled {
         let Ok(rows) = store.items("alarm", false) else { return };
@@ -254,6 +298,10 @@ pub fn refresh(app: &AppHandle) {
             s.take(stored(&rows), now);
         }
     } else {
+        if s.seen == 0 {
+            let Ok(pending) = store.setting(PENDING) else { return };
+            s.restore(&[], now, pending.as_deref().unwrap_or("[]"));
+        }
         s.off();
         s.seen = now;
     }
@@ -277,6 +325,21 @@ fn stored(rows: &[ol_storage::Item]) -> Vec<(String, Alarm)> {
 }
 
 /// Looks after the alarms for as long as the app runs. Without one it sleeps until there is one.
+pub fn wake(app: &AppHandle) {
+    let Some(alarms) = app.try_state::<Arc<Alarms>>() else { return };
+    let _state = alarms.state();
+    alarms.resumes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    alarms.wake.notify_all();
+}
+
+pub fn present(app: &AppHandle) {
+    let Some(me) = app.try_state::<Arc<Alarms>>() else { return };
+    let current = me.state().ringing.clone();
+    if let Some(r) = current {
+        notice(app, &r);
+    }
+}
+
 pub fn watch(app: &AppHandle) {
     let app = app.clone();
     refresh(&app);
@@ -314,8 +377,12 @@ pub fn watch(app: &AppHandle) {
                 continue;
             }
             if !state.is_enabled(ModuleId::Focus) {
+                s.off();
+                for d in s.due(now, &offset) {
+                    s.enqueue(d);
+                }
                 drop(s);
-                refresh(&app);
+                turn(&app);
                 continue;
             }
             // Keep the store guard from the fresh snapshot through all one-time writes.
@@ -375,7 +442,8 @@ pub fn watch(app: &AppHandle) {
     });
 }
 
-pub fn is_ringing(app: &AppHandle) -> bool {
+#[cfg(target_os = "macos")]
+fn is_ringing(app: &AppHandle) -> bool {
     app.state::<Arc<Alarms>>().state().ringing.is_some()
 }
 fn name(a: &Alarm) -> String {
@@ -428,38 +496,99 @@ fn turn(app: &AppHandle) {
         }
         return;
     };
+    notice(app, &r);
+    ring_loop(app, me, r);
+}
+
+fn notice(app: &AppHandle, r: &Ringing) {
+    let timer = synthetic(&r.id);
+    let mut title = if r.id.starts_with(TIMER) {
+        "타이머".to_owned()
+    } else if r.id.starts_with(REST) {
+        "뽀모도로".to_owned()
+    } else {
+        r.time.clone()
+    };
+    if sound_off(app) {
+        title.push_str(" · 소리가 꺼져 있습니다.");
+    }
     let late = (r.since - r.at) / 60;
-    let text =
-        if late > 0 { format!("{} · {late}분 전에 울렸어야 합니다", r.label) } else { r.label.clone() };
+    let text = if timer {
+        format!("{} 끝났습니다.", r.label)
+    } else if late > 0 {
+        format!("{} · {late}분 전에 울릴 예정이었습니다.", r.label)
+    } else {
+        format!("{} 알람이 울렸습니다.", r.label.trim_end_matches("알람").trim()).trim().into()
+    };
     let note = Note {
-        about: About::Alarm,
-        title: if sound_off(app) { format!("{} · 소리 꺼짐", r.time) } else { r.time.clone() },
+        about: if r.id.starts_with(REST) {
+            About::Rest
+        } else if timer {
+            About::Timer
+        } else {
+            About::Alarm
+        },
+        title,
         text,
         buttons: vec![
-            ("끄기", "alarm.stop", json!({"token":r.token})),
-            ("5분 뒤", "alarm.snooze", json!({"token":r.token})),
+            ("확인", "alarm.stop", json!({"token":r.token})),
+            ("5분 더", "alarm.snooze", json!({"token":r.token})),
         ],
         hold: None,
         page: "today",
+        #[cfg(windows)]
+        open: None,
     };
     show(app, note, Some(r.token));
+}
+
+fn ring_loop(app: &AppHandle, me: Arc<Alarms>, r: Ringing) {
+    #[cfg(feature = "selftest")]
+    if silent_test() {
+        return;
+    }
     let app = app.clone();
     std::thread::spawn(move || {
         let state = app.state::<Arc<App>>().inner().clone();
         let mine = || me.state().ringing.as_ref().is_some_and(|a| a.token == r.token);
+        let mut next = 0;
+        let mut wake = me.resumes.load(std::sync::atomic::Ordering::Relaxed);
+        let began = std::time::Instant::now();
+        #[cfg(windows)]
+        let mut down = ol_platform_windows::adapter_keys();
+        // Poll only during an active alert. Keep key acknowledgement responsive during playback too.
+        #[cfg(windows)]
+        let mut sound: Option<std::thread::JoinHandle<()>> = None;
         while mine() {
-            chime(&state);
-            std::thread::sleep(Duration::from_millis(1900));
-            if crate::focus::unix() - r.since > LONGEST {
-                let mut s = me.state();
-                if s.answer(Some(r.token)).is_some() {
-                    s.held.push(unheard(&r.time, &r.label));
-                    drop(s);
-                    quiet(&app);
-                    turn(&app);
+            #[cfg(windows)]
+            {
+                let keys = ol_platform_windows::adapter_keys();
+                if keys & !down != 0 {
+                    crate::commands::run_in_background(&app, "alarm.stop", json!({"token":r.token}));
+                    std::thread::sleep(Duration::from_millis(160));
                 }
-                break;
+                down = keys;
             }
+            let resumed = me.resumes.load(std::sync::atomic::Ordering::Relaxed);
+            if wake != resumed {
+                wake = resumed;
+                next = 0;
+            }
+            let elapsed = began.elapsed().as_secs();
+            if elapsed >= next && mine() {
+                let (gain, delay) = pulse(elapsed);
+                #[cfg(windows)]
+                if !state.demo && sound.as_ref().is_none_or(std::thread::JoinHandle::is_finished) {
+                    sound = Some(std::thread::spawn(move || ol_platform_windows::ring(gain)));
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = gain;
+                    chime(&state);
+                }
+                next = elapsed + delay;
+            }
+            std::thread::sleep(Duration::from_millis(if elapsed < LONGEST { 35 } else { 80 }));
         }
     });
 }
@@ -473,16 +602,18 @@ fn summary(mut held: Vec<Note>) -> Option<Note> {
         .map(|n| format!("{} {}", n.title.split_whitespace().next().unwrap_or_default(), n.text))
         .collect::<Vec<_>>()
         .join(" · ");
-    Some(Note { title: format!("알람 {}개를 놓쳤습니다", missed.len()), text, ..missed.pop()? })
+    Some(Note { title: format!("알람 {}개를 놓쳤습니다.", missed.len()), text, ..missed.pop()? })
 }
 fn unheard(time: &str, label: &str) -> Note {
     Note {
         about: About::Alarm,
-        title: format!("{time} 알람을 놓쳤습니다"),
+        title: format!("{time} 알람을 놓쳤습니다."),
         text: label.to_owned(),
         buttons: vec![("확인", "", Value::Null)],
         hold: Some(3600.0),
         page: "today",
+        #[cfg(windows)]
+        open: None,
     }
 }
 // ---- saying something -----------------------------------------------------------------------------------------------
@@ -495,6 +626,11 @@ pub enum About {
     Rest,
     /// Something that was asked for could not be done.
     Trouble,
+    /// A notice of the phone, and a call on it.
+    #[cfg(windows)]
+    Phone,
+    #[cfg(windows)]
+    Call,
 }
 pub struct Note {
     pub about: About,
@@ -506,6 +642,9 @@ pub struct Note {
     pub hold: Option<f64>,
     /// The page that shows the same where there is no drop.
     pub page: &'static str,
+    /// What a press on it does, beside its buttons.
+    #[cfg(windows)]
+    pub open: Option<&'static str>,
 }
 
 /// Says something, once no alarm is ringing: nothing takes the place of the button that stops one.
@@ -533,7 +672,7 @@ fn show(app: &AppHandle, n: Note, token: Option<u64>) {
             icon: match n.about {
                 About::Alarm => "pager",
                 About::Timer => "timer",
-                About::Rest => "games",
+                About::Rest => "timer",
                 About::Trouble => "close",
             }
             .into(),
@@ -565,32 +704,65 @@ fn show(app: &AppHandle, n: Note, token: Option<u64>) {
     {
         #[cfg(windows)]
         {
-            let h = app.clone();
-            let labels = n.buttons.iter().map(|b| b.0.to_owned()).collect();
-            let actions = n.buttons.clone();
-            let answer = move |i: usize| {
+            let alarms = app.state::<Arc<Alarms>>();
+            if alarms.state().ringing.as_ref().map(|r| r.token) != token {
+                return;
+            }
+            let labels: Vec<String> = n.buttons.iter().map(|b| b.0.to_owned()).collect();
+            let answer = |h: &AppHandle, actions: &[(&'static str, &'static str, Value)], i: usize| {
                 if let Some((_, command, args)) = actions.get(i).filter(|b| !b.1.is_empty()) {
-                    crate::commands::run_in_background(&h, command, args.clone());
+                    crate::commands::run_in_background(h, command, args.clone());
                 }
             };
-            let alarms = app.state::<Arc<Alarms>>();
-            let state = alarms.state();
-            if state.ringing.as_ref().map(|r| r.token) != token {
-                return;
-            }
-            if ol_platform_windows::overlay::alarm(
-                format!("{}\r\n{}", n.title, n.text),
-                n.hold.unwrap_or(LONGEST as f64),
-                labels,
-                answer,
-            )
-            .is_ok()
-            {
-                return;
-            }
+            let (icon, hue) = match n.about {
+                About::Alarm => ("pager", "coral"),
+                About::Timer => ("timer", "ember"),
+                About::Rest => ("timer", "lime"),
+                About::Trouble => ("close", "steel"),
+                About::Phone => ("bell", "sky"),
+                About::Call => ("phone", "lime"),
+            };
+            let said = crate::air::Said {
+                icon,
+                hue,
+                title: n.title.clone(),
+                text: n.text.clone(),
+                buttons: labels.clone(),
+                hold: n.hold,
+                opens: n.open.is_some(),
+                small: matches!(n.about, About::Phone | About::Call),
+            };
+            let (h, actions) = (app.clone(), n.buttons.clone());
+            let heard = Box::new(move |i: Option<usize>| {
+                if let (Some(crate::air::WHOLE), Some(open)) = (i, n.open) {
+                    crate::commands::run_in_background(&h, open, json!({}));
+                } else if let Some(i) = i {
+                    answer(&h, &actions, i);
+                }
+            });
+            // Without its page the same stands in a plain window, so that nothing that rings goes unseen.
+            let (h, actions) = (app.clone(), n.buttons);
+            let plain = move || {
+                let shown = {
+                    let h = h.clone();
+                    ol_platform_windows::overlay::alarm(
+                        format!("{}\r\n{}", n.title, n.text),
+                        n.hold.unwrap_or(315_360_000.),
+                        labels,
+                        move |i| answer(&h, &actions, i),
+                    )
+                };
+                if shown.is_err() {
+                    let _ = slide::show(&h, Some(n.page), false);
+                }
+            };
+            crate::air::say(app, said, heard, plain);
         }
-        let _ = (token, n.about, n.title, n.text, n.buttons, n.hold);
-        let _ = slide::show(app, Some(n.page), false);
+        #[cfg(not(windows))]
+        {
+            let _ = (token, n.about, n.title, n.text, n.buttons, n.hold);
+            let _ = slide::show(app, Some(n.page), false);
+        }
     }
 }
 /// Says that something could not be done, and why. For what was asked without a page of ours in front.
@@ -602,6 +774,8 @@ pub fn trouble(app: &AppHandle, what: &str, why: &str) {
         buttons: Vec::new(),
         hold: Some(4.5),
         page: "windows",
+        #[cfg(windows)]
+        open: None,
     };
     #[cfg(target_os = "macos")]
     say(app, note);
@@ -621,6 +795,7 @@ pub fn quiet(_app: &AppHandle) {
         let alarms = _app.state::<Arc<Alarms>>();
         let state = alarms.state();
         if state.ringing.is_none() {
+            crate::air::quiet(_app);
             ol_platform_windows::overlay::quiet();
         }
     }
@@ -633,9 +808,8 @@ pub fn quiet(_app: &AppHandle) {
 }
 
 pub fn register(r: &mut Router, handle: &AppHandle) {
-    let on = |s: CommandSpec| CommandSpec { module: Some(ModuleId::Focus), ..s };
     let h = handle.clone();
-    r.register(on(read("alarm.state")), move |_, args| {
+    r.register(CommandSpec { allowed_when_paused: true, ..read("alarm.state") }, move |_, args| {
         parse_args::<NoArgs>(args)?;
         Ok(view(&h))
     });
@@ -650,7 +824,13 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
     let always = CommandSpec { allowed_when_paused: true, sources: UI_AND_HOTKEY, ..write("alarm.stop") };
     r.register(always, move |_, args| {
         let token = parse_args::<Stop>(args)?.token;
-        h.state::<Arc<Alarms>>().state().answer(token).ok_or_else(stale)?;
+        let answered = h.state::<Arc<Alarms>>().state().answer(token).ok_or_else(stale)?;
+        if answered.id.starts_with(TIMER) {
+            let t = &h.state::<Arc<crate::progress::Progress>>().timer;
+            if t.view().phase == ol_timer::Phase::Complete {
+                drop(t.reset());
+            }
+        }
         quiet(&h);
         turn(&h);
         Ok(view(&h))
@@ -687,8 +867,15 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             }
             s.snoozed = pending;
             drop(s);
+            if was.id.starts_with(TIMER) {
+                let timer = &h.state::<Arc<crate::progress::Progress>>().timer;
+                if timer.view().phase == ol_timer::Phase::Complete {
+                    drop(timer.reset());
+                }
+            }
             me.wake.notify_all();
         }
+
         quiet(&h);
         turn(&h);
         Ok(view(&h))
@@ -715,7 +902,7 @@ mod tests {
         s.due(now, &seoul).into_iter().map(|d| (d.id, d.at, d.missed)).collect()
     }
     #[test]
-    fn it_rings_on_time_once_and_tells_what_was_missed_during_sleep() {
+    fn rings_once_even_after_long_sleep() {
         let half = FRIDAY_7 + 1800;
         let mut s = state("07:30");
         assert_eq!(s.next(FRIDAY_7, &seoul), Some(("a".into(), half, String::new())));
@@ -723,7 +910,7 @@ mod tests {
         assert_eq!(due(&mut s, half), [("a".into(), half, false)]);
         assert!(due(&mut s, half + 1).is_empty());
         assert_eq!(due(&mut state("07:30"), half + 599), [("a".into(), half, false)]);
-        assert_eq!(due(&mut state("07:30"), FRIDAY_7 + 7200), [("a".into(), half, true)]);
+        assert_eq!(due(&mut state("07:30"), FRIDAY_7 + 7200), [("a".into(), half, false)]);
     }
     #[test]
     fn one_that_rings_once_can_be_put_off() {
@@ -806,6 +993,28 @@ mod tests {
         assert!(s.snoozed.is_empty());
     }
 
+    #[test]
+    fn synthetic_alerts_survive_edits_and_keep_fifo_order() {
+        let mut s = State::default();
+        for key in [TIMER, REST] {
+            s.enqueue(Due { id: key.into(), at: 100, alarm: alarm("08:00", false), missed: false, again: false });
+        }
+        s.take(Vec::new(), 200);
+        s.ringing = s.waiting.pop_front();
+        let first = s.answer(None).unwrap();
+        assert_eq!(first.id, TIMER);
+        s.ringing = s.waiting.pop_front();
+        assert!(s.answer(Some(first.token)).is_none());
+        assert_eq!(s.ringing.as_ref().unwrap().id, REST);
+    }
+
+    #[test]
+    fn cadence_and_gain() {
+        assert!(pulse(0).0 < pulse(5).0 && pulse(5).0 < pulse(10).0);
+        assert_eq!(pulse(599), (1., 2));
+        assert_eq!(pulse(600), (0.3, 60));
+        assert_eq!(pulse(660), (0.3, 60));
+    }
     #[test]
     fn sound_warning() {
         assert!(silent(Some(true), Some(0.7)));

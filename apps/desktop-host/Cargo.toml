@@ -45,12 +45,15 @@ tauri-plugin-single-instance = "2.5.5"
 # Set by the Tauri CLI for packaged builds.
 custom-protocol = ["tauri/custom-protocol"]
 # Real-window test driver. Development builds only.
-selftest = ["ol-platform-macos/probe"]
+selftest = ["ol-platform-macos/probe", "ol-platform-windows/probe"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 ol-platform-macos.workspace = true
 [target.'cfg(windows)'.dependencies]
+ol-near.workspace = true
+ol-drop.workspace = true
 ol-platform-windows.workspace = true
+tauri-plugin-updater = "2.14.1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

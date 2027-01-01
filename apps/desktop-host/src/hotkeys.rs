@@ -81,9 +81,20 @@ const ACTIONS: &[ActionDef] = &[
     system_action("dial", "다이얼 열기", "Alt+Shift+K", "quick.toggle", r#"{"page":"dial"}"#),
     system_action("help", "선택한 것으로 할 일 또는 검색 열기", "F1", "ring.help", "{}"),
     system_action("ring_open", "링 메뉴 열기/닫기", "Alt+Shift+W", "ring.open", "{}"),
+    #[cfg(windows)]
+    system_action("iphone", "아이폰 열기", "Alt+Shift+I", "iphone.open", "{}"),
+    system_action("settings", "설정 열기", "Alt+Shift+Comma", "surface.show", "{}"),
     window_action("now", "음악·타이머 열기/닫기", "", "slide.toggle", r#"{"page":"now"}"#),
+    ActionDef {
+        id: "pomodoro",
+        label: "뽀모도로 시작/멈춤",
+        default: "",
+        command: "pomodoro.control",
+        args: r#"{"action":"toggle"}"#,
+        module: ModuleId::Focus,
+    },
     window_action("today_open", "오늘 열기/닫기", "Alt+Shift+T", "slide.toggle", r#"{"page":"today"}"#),
-    window_action("toggle_slide", "옆 패널 열기/닫기", "Alt+Shift+P", "slide.toggle", "{}"),
+    window_action("toggle_slide", "옆 패널 열기/닫기", "Alt+Shift+P", "slide.toggle", r#"{"page":"windows"}"#),
     window_action("toggle_dock", "모든 앱 보기", "Alt+Shift+D", "slide.toggle", r#"{"page":"dock"}"#),
     window_action("over_toggle", "Slide Over 보기/가리기", "Alt+Shift+O", "over.toggle", "{}"),
     window_action("over_attach", "현재 앱을 Slide Over로 열기", "Alt+Shift+A", "over.attach", "{}"),
@@ -130,6 +141,11 @@ const ACTIONS: &[ActionDef] = &[
     window_action("release_all", "Slide Over 앱을 모두 원래 위치로", "", "window.release_all_slots", "{}"),
     window_action("pin", "옆 패널 고정/고정 해제", "", "slide.pin", "{}"),
     system_action("slider", "음량·밝기 슬라이더 열기", "", "quick.toggle", r#"{"page":"slider"}"#),
+    // The Mac gives us its own keys for that.
+    #[cfg(windows)]
+    system_action("brighter", "화면 밝게", "", "brightness.step", r#"{"up":true}"#),
+    #[cfg(windows)]
+    system_action("darker", "화면 어둡게", "", "brightness.step", r#"{"up":false}"#),
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -242,6 +258,12 @@ impl Hotkeys {
                 continue;
             }
             if row.active {
+                continue;
+            }
+            // A chord that could only answer that it does nothing is left to other apps.
+            #[cfg(windows)]
+            if let Some(reason) = ol_platform_windows::unavailable(def.command) {
+                row.reason = Some(reason.into());
                 continue;
             }
             let Some(acc) = &row.accelerator else {

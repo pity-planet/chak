@@ -4,6 +4,7 @@
 use crate::agenda::Connected;
 use crate::app::App;
 use crate::commands::{read, write, NoArgs, UI_AND_WORKFLOW};
+use crate::feeds::Feeds;
 use crate::slide;
 use ol_core::platform::Presence;
 use ol_core::{parse_args, AppError, AppResult, CommandSpec, ErrorCode, ModuleId, Router};
@@ -27,6 +28,7 @@ const CALENDARS: &str = "focus_calendars";
 const AWAY: f64 = 120.0;
 /// Older time is forgotten by itself.
 const KEPT_DAYS: i64 = 35;
+const NOTE_KEEP_DAYS: i64 = 30;
 const LONGEST: usize = 100_000;
 
 /// Apps nobody should be kept from, whatever is on the list.
@@ -332,8 +334,15 @@ pub fn presence_changed(app: &AppHandle, p: Presence) {
     let f = me(app);
     if p == Presence::Awake {
         app.state::<Arc<crate::progress::Progress>>().timer.wake();
+        crate::pomodoro::wake(app);
+        crate::alarm::wake(app);
+    }
+    if matches!(p, Presence::Awake | Presence::Unlocked) {
+        let handle = app.clone();
+        std::thread::spawn(move || crate::alarm::present(&handle));
     }
     if p == Presence::ClockSet {
+        crate::pomodoro::wake(app);
         let now = unix();
         let mut s = f.state();
         if let Some((at, since)) = s.heard.filter(|_| s.usage.on) {
@@ -396,6 +405,8 @@ fn checked(kind: &str, body: Value) -> AppResult<Value> {
         /// Identifier of a project the note belongs to.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pinned: bool,
     }
     #[derive(Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -515,13 +526,56 @@ fn list(app: &App, kind: &str) -> AppResult<Vec<(String, Value, String)>> {
     Ok(rows.into_iter().filter_map(|r| Some((r.id, serde_json::from_str(&r.body).ok()?, r.updated_at))).collect())
 }
 
+fn note_is_empty(body: &str) -> bool {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v["text"].as_str().map(|t| t.trim().is_empty()))
+        .unwrap_or(false)
+}
+
+fn note_value(row: ol_storage::NoteRow) -> Option<Value> {
+    let mut body: Value = serde_json::from_str(&row.body).ok()?;
+    let o = body.as_object_mut()?;
+    o.insert("id".into(), json!(row.id));
+    o.insert("createdAt".into(), json!(row.created_at));
+    o.insert("updatedAt".into(), json!(row.updated_at));
+    o.entry("pinned").or_insert_with(|| json!(false));
+    if let Some(at) = row.deleted_at {
+        o.insert("deletedAt".into(), json!(at));
+    }
+    Some(body)
+}
+
+fn note_list(app: &App, query: Option<&str>, deleted: bool) -> AppResult<Vec<Value>> {
+    let _ = app.store().purge_expired_notes(NOTE_KEEP_DAYS);
+    let mut items: Vec<Value> = app.store().notes(deleted)?.into_iter().filter_map(note_value).collect();
+    if !deleted {
+        items.sort_by_key(|v| !v["pinned"].as_bool().unwrap_or(false));
+    }
+    if let Some(q) = query.filter(|q| !q.trim().is_empty()) {
+        let texts: Vec<(String, String)> = items
+            .iter()
+            .map(|v| {
+                (v["id"].as_str().unwrap_or_default().to_owned(), v["text"].as_str().unwrap_or_default().to_owned())
+            })
+            .collect();
+        let hits = notes::search(&texts, q);
+        items.retain(|v| hits.contains(&v["id"].as_str().unwrap_or_default().to_owned()));
+        items.sort_by_key(|v| {
+            let id = v["id"].as_str().unwrap_or_default();
+            hits.iter().position(|x| x == id)
+        });
+    }
+    Ok(items)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Calendar {
     name: String,
     path: PathBuf,
 }
 
-fn schedule(app: &App, connected: &Connected, from: &str, to: &str) -> Value {
+fn schedule(app: &App, connected: &Connected, feeds: &Arc<Feeds>, from: &str, to: &str) -> Value {
     let files: Vec<Calendar> = load(app, CALENDARS);
     let mut events = Vec::new();
     let mut problems = Vec::new();
@@ -537,6 +591,9 @@ fn schedule(app: &App, connected: &Connected, from: &str, to: &str) -> Value {
         Ok(l) => events.extend(l),
         Err(_) => problems.push("맥 캘린더".to_owned()),
     }
+    let (theirs, links, bad) = feeds.events(from, to);
+    events.extend(theirs);
+    problems.extend(bad);
     for (id, body, _) in list(app, "event").unwrap_or_default() {
         let Ok(e) = serde_json::from_value::<Appointment>(body) else { continue };
         if e.day.as_str() < from || e.day.as_str() > to {
@@ -567,7 +624,7 @@ fn schedule(app: &App, connected: &Connected, from: &str, to: &str) -> Value {
             v
         })
         .collect();
-    json!({ "calendars": files.iter().map(|c| &c.name).collect::<Vec<_>>(), "events": events, "unreadable": problems })
+    json!({ "calendars": files.iter().map(|c| &c.name).collect::<Vec<_>>(), "links": links, "events": events, "unreadable": problems })
 }
 
 pub fn register(r: &mut Router, handle: &AppHandle) {
@@ -586,17 +643,18 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             kind: String,
             today: String,
             query: Option<String>,
+            #[serde(default)]
+            deleted: bool,
         }
-        let Args { kind, today, query } = parse_args(args)?;
+        let Args { kind, today, query, deleted } = parse_args(args)?;
         let f = me(&h);
-        let mut rows = list(&f.app, &kind)?;
-        if let Some(q) = query.filter(|q| !q.trim().is_empty() && kind == "note") {
-            let texts: Vec<(String, String)> =
-                rows.iter().map(|(id, b, _)| (id.clone(), b["text"].as_str().unwrap_or_default().to_owned())).collect();
-            let hits = notes::search(&texts, &q);
-            rows.retain(|(id, ..)| hits.contains(id));
-            rows.sort_by_key(|(id, ..)| hits.iter().position(|x| x == id));
+        if kind == "note" {
+            return Ok(json!(note_list(&f.app, query.as_deref(), deleted)?));
         }
+        if deleted {
+            return Err(AppError::invalid("지원하지 않는 요청입니다."));
+        }
+        let rows = list(&f.app, &kind)?;
         let mut out: Vec<Value> = Vec::new();
         for (id, mut body, updated) in rows {
             if let Some(o) = body.as_object_mut() {
@@ -668,6 +726,47 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         Ok(Value::Null)
     });
     let h = handle.clone();
+    r.register(on(write("items.erase")), move |ctx, args| {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields, rename_all = "camelCase")]
+        struct Args {
+            id: String,
+            #[serde(default)]
+            only_empty: bool,
+            #[serde(default)]
+            only_deleted: bool,
+        }
+        let Args { id, only_empty, only_deleted } = parse_args(args)?;
+        if !only_empty && !only_deleted {
+            return Err(AppError::invalid("영구 삭제 조건을 확인하세요."));
+        }
+        let f = me(&h);
+        let Some((body, deleted_at)) = f.app.store().note_body(&id)? else {
+            return Ok(json!({ "removed": false }));
+        };
+        if only_deleted && deleted_at.is_none() {
+            return Err(AppError::new(ErrorCode::Conflict, "최근 삭제의 메모만 영구 삭제할 수 있습니다."));
+        }
+        if only_empty && !note_is_empty(&body) {
+            return Ok(json!({ "removed": false }));
+        }
+        let removed = f.app.store().remove_note_permanently(&id, only_deleted)?;
+        if removed {
+            f.app.bus.publish("items.changed", Some(ctx.request_id), json!({ "kind": "note" }));
+        }
+        Ok(json!({ "removed": removed }))
+    });
+    let h = handle.clone();
+    r.register(on(write("notes.clear_deleted")), move |ctx, args| {
+        parse_args::<NoArgs>(args)?;
+        let f = me(&h);
+        let removed = f.app.store().clear_deleted_notes()?;
+        if removed > 0 {
+            f.app.bus.publish("items.changed", Some(ctx.request_id), json!({ "kind": "note" }));
+        }
+        Ok(json!({ "removed": removed }))
+    });
+    let h = handle.clone();
     r.register(on(write("items.order")), move |ctx, args| {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -726,6 +825,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         }
         let f = me(&h);
         let connected = h.state::<Arc<Connected>>().inner().clone();
+        let feeds = h.state::<Arc<Feeds>>().inner().clone();
         let offset = f.app.platform.local_offset(unix());
         let usage = {
             let s = f.state();
@@ -757,7 +857,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         Ok(json!({
             "layout": layout,
             "battery": f.app.platform.battery(),
-            "schedule": schedule(&f.app, &connected, &today, &last),
+            "schedule": schedule(&f.app, &connected, &feeds, &today, &last),
             "agenda": connected.view(),
             "usage": usage,
             "usageOn": s.usage.on,
@@ -863,6 +963,25 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         }
         save(&f.app, CALENDARS, &all)?;
         chosen(&f.app);
+        Ok(Value::Null)
+    });
+
+    // Google Calendar and others, read from the private address they give out.
+    let h = handle.clone();
+    r.register(on(write("calendar.link")), move |ctx, args| {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            address: String,
+        }
+        let v = h.state::<Arc<Feeds>>().link(ctx.request_id, &parse_args::<Args>(args)?.address)?;
+        chosen(&me(&h).app);
+        Ok(v)
+    });
+    let h = handle.clone();
+    r.register(on(write("calendar.unlink")), move |_, args| {
+        h.state::<Arc<Feeds>>().unlink(&parse_args::<ById>(args)?.id)?;
+        chosen(&me(&h).app);
         Ok(Value::Null)
     });
 
@@ -1099,5 +1218,27 @@ mod tests {
     fn codes_are_four_digits_and_change() {
         let a: std::collections::HashSet<String> = (0..20).map(|_| code()).collect();
         assert!(a.len() > 10 && a.iter().all(|c| c.len() == 4 && c.bytes().all(|b| b.is_ascii_digit())));
+    }
+
+    #[test]
+    fn pinned_note_is_optional_and_backward_compatible() {
+        let plain = checked("note", json!({ "text": "안녕" })).unwrap();
+        assert!(plain.get("pinned").is_none());
+        let pinned = checked("note", json!({ "text": "고정", "pinned": true })).unwrap();
+        assert_eq!(pinned["pinned"], json!(true));
+        let row = ol_storage::NoteRow {
+            id: "note-1".into(),
+            body: r#"{"text":"예전 메모"}"#.into(),
+            created_at: "2026-12-01T00:00:00Z".into(),
+            updated_at: "2026-12-02T00:00:00Z".into(),
+            deleted_at: None,
+        };
+        let v = note_value(row).unwrap();
+        assert_eq!(v["pinned"], json!(false));
+        assert_eq!(v["createdAt"], json!("2026-12-01T00:00:00Z"));
+        assert_eq!(v["updatedAt"], json!("2026-12-02T00:00:00Z"));
+        assert!(v.get("deletedAt").is_none());
+        assert!(note_is_empty(r#"{"text":"  \n\t "}"#));
+        assert!(!note_is_empty(r#"{"text":"내용"}"#));
     }
 }

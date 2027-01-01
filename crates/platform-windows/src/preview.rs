@@ -3,10 +3,7 @@ use std::{
     sync::{mpsc::*, Mutex},
     time::Duration,
 };
-use windows::{
-    core::w,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-};
+use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
 type Request = (Option<Rect>, Sender<bool>);
 #[derive(Default)]
 pub struct Preview(Mutex<Option<Sender<Request>>>);
@@ -35,8 +32,7 @@ impl Preview {
     }
 }
 fn run(rx: Receiver<Request>) {
-    const SS_WHITERECT: WINDOW_STYLE = WINDOW_STYLE(6);
-    let mut edges = Vec::new();
+    let mut edge = None;
     // SAFETY: this thread creates, pumps and destroys its own nonactivating static windows.
     unsafe {
         loop {
@@ -46,55 +42,25 @@ fn run(rx: Receiver<Request>) {
             }
             match rx.recv_timeout(Duration::from_millis(12)) {
                 Ok((r, reply)) => {
-                    for h in edges.drain(..) {
-                        let _ = DestroyWindow(h);
-                    }
+                    drop(edge.take());
                     let Some(r) = r else {
                         let _ = reply.send(true);
                         break;
                     };
-                    let Some([x, y, width, height]) = crate::logic::adjust(r, r, r) else { break };
-                    let t = 3.min(width).min(height);
-                    for (a, b, c, d) in [
-                        (x, y, width, t),
-                        (x, y + (height - t), width, t),
-                        (x, y, t, height),
-                        (x + (width - t), y, t, height),
-                    ] {
-                        let Ok(h) = CreateWindowExW(
-                            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
-                            w!("STATIC"),
-                            None,
-                            WS_POPUP | SS_WHITERECT,
-                            a,
-                            b,
-                            c,
-                            d,
-                            None,
-                            None,
-                            None,
-                            None,
-                        ) else {
-                            break;
-                        };
-                        edges.push(h);
-                        if SetLayeredWindowAttributes(h, COLORREF(0), 226, LWA_ALPHA).is_err() {
-                            edges.pop();
-                            let _ = DestroyWindow(h);
-                            break;
-                        }
-                        let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+                    let Ok(line) = crate::overlay::popup(r, 6, 0, true, "") else { break };
+                    let k = f64::from(windows::Win32::UI::HiDpi::GetDpiForWindow(line.0)) / 96.;
+                    crate::typography::outline(line.0, r.w as i32, r.h as i32, k, 3);
+                    if SetLayeredWindowAttributes(line.0, COLORREF(0), 226, LWA_ALPHA).is_err() {
+                        break;
                     }
-                    if edges.len() != 4 || reply.send(true).is_err() {
+                    edge = Some(line);
+                    if reply.send(true).is_err() {
                         break;
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {}
             }
-        }
-        for h in edges {
-            let _ = DestroyWindow(h);
         }
     }
 }

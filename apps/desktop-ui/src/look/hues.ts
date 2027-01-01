@@ -4,10 +4,10 @@ import type { Wish } from "./light.svelte";
 import type { Glance } from "./cards";
 
 export const PAGE: Record<string, Name> = {
-  today: "ink", windows: "sky", dock: "violet", layouts: "teal", progress: "ember", recall: "dusk", games: "lime",
+  today: "ink", windows: "sky", dock: "violet", layouts: "teal", progress: "ember", recall: "dusk", pomodoro: "lime",
   palette: "sky", drop: "teal", confirm: "steel", challenge: "clay",
   // Only in the settings window; the others have the hue they have in the panel.
-  overview: "ink", features: "sky", permissions: "steel", menubar: "teal", panel: "ink", music: "rose", songs: "rose", pad: "violet", edges: "teal", dial: "sun", ring: "coral", hotkeys: "violet", keys: "lilac", search: "sky", files: "teal", shot: "ember",
+  overview: "ink", features: "sky", permissions: "steel", menubar: "teal", taskbar: "teal", iphone: "sky", panel: "ink", music: "rose", songs: "rose", pad: "violet", edges: "teal", dial: "sun", ring: "coral", hotkeys: "violet", keys: "lilac", search: "sky", files: "teal", shot: "ember",
   storage: "sun", atlas: "dusk", projects: "teal", bureau: "ember", flow: "lime", operator: "coral", usage: "violet", ai: "lilac", remote: "teal", share: "sky", look: "rose", activity: "ink", general: "steel",
 };
 export const pageHue = (page: string): Name => PAGE[page] ?? "sky";
@@ -27,3 +27,6 @@ export function seat(g: Glance): Wish {
     default: return { hue };
   }
 }
+
+export const NEEDLE = "#FF6A00";
+export const SWATCHES = ["sky", "violet", "lilac", "rose", "ember", "sun", "lime", "teal", "coral", "steel"] as const;

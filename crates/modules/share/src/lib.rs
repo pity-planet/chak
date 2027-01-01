@@ -3,12 +3,13 @@
 //! once, while somebody compares a number on both screens.
 
 pub mod call;
+pub mod desk;
 pub mod files;
 pub mod link;
 pub mod meet;
 
 pub use files::{Transfer, Way};
-pub use link::{Clip, Home, Share, Status};
+pub use link::{Clip, Home, Reach, Share, Status};
 
 use ol_remote::invite::text;
 use serde::{Deserialize, Serialize};
@@ -30,9 +31,48 @@ pub struct Peer {
     pub clipboard: bool,
     /// Files from it wait for a yes.
     pub ask: bool,
+    /// Its mouse and keyboard may be used here.
+    #[serde(default)]
+    pub hands: bool,
+    /// Clockwise from the left, 1..4. Zero keeps manual control.
+    #[serde(default)]
+    pub side: u8,
+    #[serde(default)]
+    pub pressure: u8,
     /// Where it was seen last.
     #[serde(default)]
     pub place: Option<std::net::SocketAddr>,
+}
+
+/// What the mouse and the keyboard of another computer do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Hand {
+    Pulse,
+    Land {
+        screen: u16,
+        side: u8,
+        along: u16,
+    },
+    Enter {
+        side: u8,
+        along: u16,
+    },
+    /// The buttons that are down, how far it went in points, and the wheel, 120 for a notch.
+    Mouse {
+        b: u8,
+        x: i32,
+        y: i32,
+        w: i32,
+    },
+    /// What is held, in the form of a USB keyboard: the eight that go with others, nothing, and six more.
+    Keys {
+        k: [u8; 8],
+    },
+    /// A key for sound or music by its USB number, or zero when it is let go.
+    Media {
+        m: u16,
+    },
 }
 
 pub(crate) fn random<const N: usize>() -> ol_core::AppResult<[u8; N]> {

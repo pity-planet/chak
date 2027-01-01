@@ -6,7 +6,8 @@ use std::sync::{mpsc, Arc};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, GetWindowThreadProcessId, EVENT_SYSTEM_FOREGROUND, MSG, WINEVENT_OUTOFCONTEXT,
+    DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, EVENT_SYSTEM_FOREGROUND, MSG,
+    WINEVENT_OUTOFCONTEXT,
 };
 
 pub type Listener = Arc<dyn Fn(i32) + Send + Sync>;
@@ -16,6 +17,8 @@ thread_local! {
 }
 
 extern "system" fn came(_: HWINEVENTHOOK, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
+    crate::windows::came(h);
+    crate::veil::foreground_changed();
     let mut pid = 0;
     // SAFETY: a window handle from the system and a live output.
     unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
@@ -36,6 +39,8 @@ pub fn watch(listener: Listener) -> AppResult<()> {
         .name("front".into())
         .spawn(move || {
             TELL.set(Some(listener));
+            // SAFETY: no arguments; the handle is only looked at.
+            crate::windows::came(unsafe { GetForegroundWindow() });
             // SAFETY: out-of-context events are delivered to this thread's message loop, which lives as long as the hook.
             unsafe {
                 let event = EVENT_SYSTEM_FOREGROUND;

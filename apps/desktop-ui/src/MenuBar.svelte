@@ -88,7 +88,9 @@
   .show { position: relative; height: 74px; margin-bottom: 8px; overflow: hidden; border-radius: 16px; background: radial-gradient(60% 120% at 22% 0%, #d98a4e, transparent), radial-gradient(50% 130% at 78% 10%, #5f93b8, transparent), linear-gradient(#5b4a3e, #26313a); }
   .bar { position: relative; z-index: 0; display: flex; align-items: center; gap: 10px; height: 24px; padding: 0 12px; font-size: 11px; }
   .fill { position: absolute; inset: 0; z-index: -1; } .blur { -webkit-backdrop-filter: blur(9px); backdrop-filter: blur(9px); }
-  .hang { position: absolute; top: 24px; right: 58px; display: flex; gap: 14px; padding: 11px 16px 12px; border-radius: 0 0 14px 14px; background: #000; color: #fff; } .hang.inline { top: 0; right: 94px; height: 24px; padding: 6px 10px; background: none; opacity: 0.45; }
+  .hang:not(.inline)::before, .hang:not(.inline)::after { content: ""; position: absolute; top: 0; width: var(--corner); height: var(--corner); background: radial-gradient(circle var(--corner) at 0 100%, transparent calc(100% - 1px), #000 100%); }
+  .hang::before { right: 100%; } .hang::after { left: 100%; transform: scaleX(-1); }
+  .hang { position: absolute; top: 24px; right: 58px; display: flex; gap: 14px; padding: 11px 16px 12px; border-radius: 0 0 var(--corner) var(--corner); background: #000; color: #fff; } .hang.inline { top: 0; right: 94px; height: 24px; padding: 6px 10px; background: none; opacity: 0.45; }
   .grow { flex: 1; }
   .colors { display: flex; align-items: center; gap: 8px; }
   .colors button, .colors input { width: 28px; height: 28px; padding: 0; border: 1px solid var(--line); border-radius: 50%; }

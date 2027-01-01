@@ -5,11 +5,12 @@
 use crate::app::App;
 use crate::commands::{read, write, NoArgs};
 use crate::media_keys::{self, Along};
+use crate::native::swipe::{self, Swipe, Wanted};
 use crate::slide::{self, Slide};
 use ol_core::window::Edge;
 use ol_core::{parse_args, AppError, AppResult, CommandSpec, ErrorCode, ModuleId, Router};
+#[cfg(target_os = "macos")]
 use ol_platform_macos::notices;
-use ol_platform_macos::swipe::{self, Swipe, Wanted};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,6 +21,8 @@ const KEY: &str = "gestures";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Prefs {
+    /// The trackpad as a whole. The panel, the edges and Slide Over go on without it.
+    on: bool,
     /// In from outside: Slide Over.
     #[serde(alias = "across")]
     outside: bool,
@@ -27,12 +30,15 @@ struct Prefs {
     down: bool,
     /// Along the left side brightness, along the right one volume.
     sides: bool,
+    /// Three to a side: the next or the last app of Slide Over. Only on Windows, where that can be free.
+    aside: bool,
 }
 
 /// Both on: with fingers from the right taken for Slide Over, Notification Center needs another way in.
 impl Default for Prefs {
     fn default() -> Self {
-        Self { outside: true, down: true, sides: false }
+        // Windows has three fingers down for itself: they put all windows away.
+        Self { on: true, outside: true, down: !cfg!(windows), sides: false, aside: cfg!(windows) }
     }
 }
 
@@ -69,6 +75,7 @@ fn is_out(app: &AppHandle) -> bool {
 
 fn outside(app: &AppHandle, from: Edge) -> AppResult<()> {
     let Some(what) = moved(from, app.state::<Slide>().prefs().edge, is_out(app)) else { return Ok(()) };
+    #[cfg(target_os = "macos")]
     if from == Edge::Right {
         // macOS has the same stroke for Notification Center. When it was quicker, it goes again.
         std::thread::spawn(|| {
@@ -104,7 +111,10 @@ fn act(app: &AppHandle, s: Swipe) {
         Swipe::Rest(i) => crate::corners::hit(app, i, true),
         // These go another way, in their order.
         Swipe::Slide { .. } | Swipe::SlideEnd => Ok(()),
+        #[cfg(target_os = "macos")]
         Swipe::Down => notices::toggle(),
+        #[cfg(windows)]
+        Swipe::Down => ol_platform_windows::actions::notices(),
     };
     if let Err(e) = result {
         if matches!(s, Swipe::Corner(_) | Swipe::Rest(_)) {
@@ -115,7 +125,7 @@ fn act(app: &AppHandle, s: Swipe) {
 }
 
 /// What is listened for at the moment.
-static NOW: Mutex<Option<Wanted>> = Mutex::new(None);
+static NOW: Mutex<Option<(Wanted, bool)>> = Mutex::new(None);
 
 /// Listens as long as something is wanted, the module is on and the app is not paused.
 pub fn refresh(app: &AppHandle) -> AppResult<()> {
@@ -125,7 +135,7 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
     let on = state.is_enabled(ModuleId::Window) && !state.is_paused();
     #[cfg(feature = "selftest")]
     let on = on && !crate::selftest::hands_off();
-    let wanted = if on {
+    let wanted = if on && p.on {
         let (corners, rests) = crate::corners::enabled(&state);
         Wanted { outside: p.outside, down: p.down, corners, rests, sides: p.sides, ..Wanted::default() }
     } else {
@@ -133,13 +143,26 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
     };
     if !on {
         // Paused or switched off, nothing of ours goes on in secret.
-        let _ = ol_platform_macos::actions::keep_awake(false);
+        let _ = crate::native::actions::keep_awake(false);
     }
+    let on = on && p.on;
     let mut now = NOW.lock().unwrap_or_else(PoisonError::into_inner);
-    if *now == Some(wanted) {
+    let aside = on && p.aside && cfg!(windows);
+    if *now == Some((wanted, aside)) {
         return Ok(());
     }
     *now = None;
+    #[cfg(windows)]
+    {
+        let h = app.clone();
+        swipe::aside(aside.then(|| -> swipe::Aside {
+            Arc::new(move |right| {
+                if let Err(e) = crate::over::pass(&h, right) {
+                    eprintln!("gesture failed: {}: {}", e.code.as_str(), e.message);
+                }
+            })
+        }));
+    }
     let h = app.clone();
     let along = Mutex::new(wanted.sides.then(|| media_keys::along(app)));
     let asked = app.clone();
@@ -180,12 +203,12 @@ pub fn refresh(app: &AppHandle) -> AppResult<()> {
             std::thread::spawn(|| *NOW.lock().unwrap_or_else(PoisonError::into_inner) = None);
         },
     )?;
-    *now = Some(wanted);
+    *now = Some((wanted, aside));
     Ok(())
 }
 
 pub fn stop() {
-    ol_platform_macos::hold::stop();
+    crate::native::hold::stop();
     swipe::stop();
 }
 
@@ -197,6 +220,14 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
     r.register(on(read("gestures.get")), move |_, args| {
         parse_args::<NoArgs>(args)?;
         Ok(json!(load(&h.state::<Arc<App>>())))
+    });
+    // Whether the system has another use for three fingers to a side.
+    r.register(on(read("gestures.taken")), move |_, args| {
+        parse_args::<NoArgs>(args)?;
+        #[cfg(windows)]
+        return Ok(json!(swipe::is_taken()));
+        #[cfg(not(windows))]
+        Ok(json!(false))
     });
     let h = handle.clone();
     r.register(on(write("gestures.set")), move |_, args| {
@@ -238,8 +269,14 @@ mod tests {
     }
     #[test]
     fn both_are_on_until_switched_off() {
-        assert_eq!(serde_json::from_str::<Prefs>("{}").unwrap(), Prefs { outside: true, down: true, sides: false });
+        assert_eq!(
+            serde_json::from_str::<Prefs>("{}").unwrap(),
+            Prefs { on: true, outside: true, down: !cfg!(windows), sides: false, aside: cfg!(windows) }
+        );
         let off: Prefs = serde_json::from_str(r#"{"outside":false}"#).unwrap();
         assert_eq!(off, Prefs { outside: false, ..Prefs::default() });
+        // The whole of it goes off without losing what was chosen.
+        let off: Prefs = serde_json::from_str(r#"{"on":false}"#).unwrap();
+        assert_eq!(off, Prefs { on: false, ..Prefs::default() });
     }
 }

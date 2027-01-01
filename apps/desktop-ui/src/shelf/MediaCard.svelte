@@ -25,8 +25,14 @@
   }
   const take = (v: AmbientState) => {
     if (v.track?.title !== s?.track?.title || v.track?.artist !== s?.track?.artist) into = {};
-    s = v;
+    s = { ...v, sourceApp: v.sourceApp === undefined ? s?.sourceApp ?? null : v.sourceApp };
   };
+  const source = $derived(s?.player === "system" ? s.sourceApp :
+    s?.player === "apple_music" ? { id: "com.apple.Music", name: "음악" } :
+    s?.player === "spotify" ? { id: "com.spotify.client", name: "Spotify" } : null);
+  async function openSource() {
+    if (source) await call("apps.launch", { id: source.id });
+  }
   const songs = async () => { heard = await call("media.heard", { limit: 30 }).catch(() => []); };
   async function show(to: typeof side) {
     onmove(to === "lists" ? 700 : -700, 0);
@@ -34,14 +40,30 @@
     if (to === "lists" && !lists && s?.keeps) await perform("lists", async () => { lists = await call("media.playlists", {}); });
   }
   onMount(() => {
-    const load = () => void call("media.status", {}).then(take, (e) => (said = e instanceof Error ? e.message : reason(e)));
-    void call("media.status", {}).then((v) => { take(v); if (sessionStorage.getItem("tile.media") === "lists") void show("lists"); }, load);
+    let request = 0;
+    const load = async (card = false) => {
+      const turn = ++request;
+      try {
+        const v = await call("media.status", { card });
+        if (turn === request) take(v);
+      } catch (e) {
+        if (turn === request) said = e instanceof Error ? e.message : reason(e);
+      }
+    };
+    const listsRequested = localStorage.getItem("tile.media") === "lists";
+    localStorage.removeItem("tile.media");
+    void load(true).then(() => { if (listsRequested) void show("lists"); });
     void songs();
     const stop = subscribe(({ type, payload }) => {
-      if (type === "ambient.changed") take({ ...(payload as AmbientState), players: s?.players ?? [] });
+      if (type === "ambient.changed") {
+        const v = payload as AmbientState;
+        const changed = v.track?.title !== s?.track?.title || v.track?.artist !== s?.track?.artist || v.player !== s?.player;
+        take({ ...v, players: s?.players ?? [], sourceApp: changed ? null : s?.sourceApp ?? null });
+        if (changed && v.player === "system") load();
+      }
       else if (type === "songs.changed") void songs();
     }, () => { load(); void songs(); });
-    return () => void stop.then((f) => f());
+    return () => { request++; void stop.then((f) => f()); };
   });
   const track = $derived(s?.track?.title ? s.track : null);
   const plays = $derived(s?.track?.state === "playing");
@@ -57,8 +79,8 @@
 
 <div class="top">
   {#if s?.cover}<img src={s.cover} alt="" />{:else}<span class="none" aria-hidden="true"><Pix name="music" size={30} /></span>{/if}
-  <p><b>{track?.title ?? "음악"}</b><small>{track?.artist ?? (s?.prefs.connected.length ? "재생 버튼을 누르면 시작합니다" : "재생 버튼을 누르면 연결합니다")}</small></p>
-  {#if s?.keeps && track}<button class="star" type="button" aria-label="즐겨찾기" title="즐겨찾기" aria-pressed={s.liked === true} onclick={() => { onmove(0, -500); void perform("star", async () => take(await call("media.like", { on: s?.liked !== true }))); }}><Pix name="star" size={15} /></button>{/if}
+  <p><b>{track?.title ?? "음악"}</b>{#if track?.artist}<small>{track.artist}</small>{:else if s && !s.prefs.connected.length}<small>음악 앱 연결</small>{/if}{#if source}<button type="button" class="source" title={source.name} onclick={() => perform("open", openSource)}>{source.name} 열기</button>{/if}</p>
+  {#if (s?.keeps || s?.spotify) && track}<button class="star" disabled={s?.spotify && s?.liked == null} type="button" aria-label="즐겨찾기" title={s?.spotify && s?.liked == null ? "Spotify에서 좋아요를 확인할 수 없습니다" : "즐겨찾기"} aria-pressed={s.liked === true} onclick={() => { onmove(0, -500); void perform("star", async () => take(await call("media.like", { on: s?.liked !== true }))); }}><Pix name={s?.spotify ? (s?.liked ? "loved" : "heart") : "star"} size={15} /></button>{/if}
 </div>
 <div class="way" role="progressbar" aria-label="재생 위치" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(share * 100)}><i style:width={`${share * 100}%`}></i></div>
 <p class="times"><span>{track && at.now !== null ? length(at.now) : ""}</span><span>{track?.seconds ? length(track.seconds) : ""}</span></p>
@@ -71,19 +93,27 @@
 <div class="rows">
   {#if side === "heard"}
     {#each heard as h (h.id)}<button type="button" aria-label={`${h.title}, ${h.artist} 재생`} onclick={() => { onmove(0, -900); void perform("song", async () => take(await call("media.play", { id: h.id }))); }}><b>{h.title}</b><small>{h.artist}</small></button>
-    {:else}<p class="empty">{s?.prefs.history === false ? "기록하지 않도록 설정했습니다" : "아직 들은 곡이 없습니다"}</p>{/each}
-  {:else if s && !s.keeps}<p class="empty">Apple Music에서만 사용할 수 있습니다</p>
-  {:else if !track}<p class="empty">재생 중인 곡이 없습니다</p>
+    {:else}<p class="empty">{s?.prefs.history === false ? "기록하지 않도록 설정했습니다." : "아직 들은 곡이 없습니다."}</p>{/each}
+  {:else if s && !s.keeps}<p class="empty">Apple Music에서만 사용할 수 있습니다.</p>
+  {:else if !track}<p class="empty">재생 중인 곡이 없습니다.</p>
   {:else}
-    {#each lists ?? [] as l (l.id)}<button type="button" disabled={!!into[l.id]} onclick={() => { onmove(0, -500); void perform("add", async () => { const { outcome } = await call("media.add", { playlist: l.id }); into[l.id] = outcome; }); }}><b>{l.name}</b><small>{into[l.id] === "new" ? "추가했습니다" : into[l.id] ? "이미 있습니다" : ""}</small></button>
-    {:else}{#if lists}<p class="empty">플레이리스트가 없습니다</p>{/if}{/each}
+    {#each lists ?? [] as l (l.id)}<button type="button" disabled={!!into[l.id]} onclick={() => { onmove(0, -500); void perform("add", async () => { const { outcome } = await call("media.add", { playlist: l.id }); into[l.id] = outcome; }); }}><b>{l.name}</b><small>{into[l.id] === "new" ? "추가했습니다." : into[l.id] ? "이미 있습니다." : ""}</small></button>
+    {:else}{#if lists}<p class="empty">플레이리스트가 없습니다.</p>{/if}{/each}
   {/if}
 </div>
-<span class="said" role="status">{busy === "play_pause" && !plays ? "음악 앱을 여는 중" : busy === "lists" ? "불러오는 중" : busy === "add" ? "추가하는 중" : said}</span>
+<span class="said" role="status">{busy === "play_pause" && !plays ? "음악 앱을 열고 있습니다." : busy === "lists" ? "불러오고 있습니다." : busy === "add" ? "추가하고 있습니다." : said}</span>
 
 <style>
-  .top { display: flex; align-items: center; gap: 12px; } .top img, .none { flex: none; width: 72px; height: 72px; border-radius: 15px; object-fit: cover; } .none { display: grid; place-items: center; background: #ffffff1f; }
-  .top p { flex: 1; min-width: 0; margin: 0; } .top :is(b, small) { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; } .top b { font-size: 16px; font-weight: 650; line-height: 1.25; } .top small { margin-top: 3px; font-size: 12.5px; color: var(--dim); }
+  button.star:disabled { opacity: .36 }
+  button.star[aria-pressed="true"] { color: #ff832b }
+  button.star:active { scale: 1.22 }
+  button.star[aria-pressed="true"]:enabled { animation:confirm-like .22s ease-out }
+  @keyframes confirm-like { 50% { scale:1.2 } }
+  @media (prefers-reduced-motion:reduce) { button.star[aria-pressed="true"]:enabled { animation:none } }
+  button.star { transition:scale 140ms ease-out }
+  .top { display: flex; align-items: center; gap: 12px; } .top img, .none { flex: none; width: 96px; height: 96px; border-radius: 15px; object-fit: cover; } .none { display: grid; place-items: center; background: #ffffff1f; }
+  .source { display: block; max-width: 100%; margin-top: 5px; padding: 3px 9px; border-radius: 10px; background: #ffffff21; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: inherit; font-size: 12px; }
+  .top p { flex: 1; min-width: 0; margin: 0; } .top :is(b, small) { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; } .top b { font-size: 16px; font-weight: 650; line-height: 1.25; } .top small { margin-top: 3px; font-size: 12.5px; color: var(--dim); }
   button { color: inherit; border: 0; }
   .star { flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 50%; background: #ffffff1f; } .star[aria-pressed="true"] { background: #fff; color: #0a0c11; }
   .way { height: 4px; overflow: hidden; border-radius: 2px; background: #ffffff33; } .way i { display: block; height: 100%; border-radius: inherit; background: #fff; }

@@ -5,7 +5,7 @@
   import Blank from "../look/Blank.svelte";
   import type { Name } from "../look/light";
   import type { Pic } from "../look/Pix.svelte";
-  let { id, pic, name, hue = "ink", act, foot, children }: { id: "focus" | "games"; pic: Pic; name: string; hue?: Name; act: (work: () => Promise<string | void>) => Promise<void>; /** Stands below the switch. */ foot?: Snippet; children: Snippet } = $props();
+  let { id, pic, name, hue = "ink", act, foot, children }: { id: "focus"; pic: Pic; name: string; hue?: Name; act: (work: () => Promise<string | void>) => Promise<void>; /** Stands below the switch. */ foot?: Snippet; children: Snippet } = $props();
   /** Null until it is known. */
   let on = $state<boolean | null>(null);
   const load = async () => { on = (await call("modules.list", {})).find((m) => m.id === id)?.enabled ?? false; };

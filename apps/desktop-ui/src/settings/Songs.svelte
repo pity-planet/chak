@@ -13,6 +13,8 @@
   let { act }: { act: Act } = $props();
   let a = $state.raw<SongArchive | null>(null);
   let history = $state<boolean | null>(null);
+  let stars = $state(false);
+  let showSources = $state(false);
   let problem = $state("");
   /** The day the person picked; until then the latest one with music. */
   let picked = $state<string | null>(null);
@@ -56,6 +58,20 @@
 {#if problem}
   <div class="group"><div class="row"><span class="grow">{problem}</span><button class="btn" type="button" onclick={() => void load()}>다시 시도</button></div></div>
 {:else if a}
+  <div class="headline">
+    <button class="btn" type="button" aria-pressed={!stars} onclick={() => stars = false}>날짜별</button>
+    <button class="btn" type="button" aria-pressed={stars} onclick={() => stars = true}>즐겨찾기</button>
+  </div>
+  {#if stars}
+    <div class="group">
+      {#each a.favourites ?? [] as h (h.id)}
+        <button class="row song" type="button" onclick={() => act(() => call("media.play", {id:h.id}))}>
+          <Pix name={h.player === "system" ? "loved" : "star"} size={14}/>
+          <span class="grow">{h.title}</span><small>{h.artist}</small>
+        </button>
+      {:else}<p class="dim">즐겨찾기한 곡이 없습니다</p>{/each}
+    </div>
+  {:else}
   <section class="month" aria-label="음악 달력" {@attach light(() => ({ hue: "rose", x: 0.72, y: 0.1, rx: 0.9, ry: 1.1, rest: 0.6 }))}>
     <header><b>{shown[0]}년 {shown[1] + 1}월</b>
       <button type="button" aria-label="이전 달" disabled={at <= ends[0]} onclick={() => turn(-1)}><Pix name="left" size={13} /></button>
@@ -78,16 +94,24 @@
         <button class={["row", "song", h.what]} type="button" aria-label={h.what === "heard" ? `${h.title}, ${h.artist} 재생` : `${h.title}, ${h.what === "liked" ? "즐겨찾기에 추가함" : "즐겨찾기를 취소함"}`} onclick={() => act(() => call("media.play", { id: h.id }))}>
           <time datetime={h.at}>{hour(h.at)}</time>
           <span class="grow">{h.title}</span>
-          {#if h.what === "heard"}<small>{h.artist}</small>{:else}<small class="mark"><Pix name="star" size={12} />{h.what === "liked" ? "즐겨찾기" : "즐겨찾기 취소"}</small>{/if}
+          {#if h.what === "heard"}<small>{h.artist}</small>{:else}<small class="mark"><Pix name={h.player === "system" ? h.what === "liked" ? "loved" : "heart" : "star"} size={12} />{h.what === "liked" ? "즐겨찾기" : "즐겨찾기 취소"}</small>{/if}
         </button>
       {/each}
     </div>
   {:else}<p class="dim">{history === false ? "기록을 켜면 여기에 들은 음악이 쌓입니다" : "음악을 들으면 여기에 쌓입니다"}</p>{/if}
 
+  {/if}
   <div class="group"><div class="row"><span class="grow">들은 음악 기록<span class="note" id="heard-why">이 컴퓨터에만 저장합니다.</span></span>{#if a.days.length}<Twice label="모두 삭제" ask="정말 삭제할까요?" name="들은 음악" onclick={() => act(async () => { await call("media.forget", {}); picked = null; await load(); })} />{/if}{#if history !== null}<Switch checked={history} label="들은 음악 기록" describedby="heard-why" onchange={(on) => act(async () => { await call("ambient.set", { history: on }); await prefs(); })} />{/if}</div></div>
+  {#if a.days.length && navigator.userAgent.includes("Windows")}
+    <button class="btn" aria-expanded={showSources} onclick={() => showSources = !showSources}>영상 기록 정리</button>
+    {#if showSources}
+      <p class="dim" role="status">기존 기록에는 재생 앱과 영상 여부가 남아 있지 않아 골라 지울 수 없습니다.</p>
+    {/if}
+  {/if}
 {/if}
 
 <style>
+  .headline button[aria-pressed="true"] { background:var(--ink); color:var(--base) }
   .grow { flex: 1; }
   .month { position: relative; margin-bottom: 18px; padding: 16px 18px 18px; border-radius: 22px; color: #fff; }
   header { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; } header b { flex: 1; font-size: 17px; }

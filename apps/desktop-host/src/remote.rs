@@ -158,7 +158,7 @@ impl Remote {
         let id = self.identity()?;
         // Tests run beside the real one.
         let port = if self.app.demo { PORT + 1 } else { PORT };
-        let h = Arc::new(Host::start(id, self.clone(), port)?);
+        let h = Arc::new(Host::start_for(id, self.clone(), port, self.app.demo)?);
         let (tx, rx) = channel::<News>();
         *self.news.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx);
         let (to, app) = (Arc::downgrade(&h), self.app.clone());
@@ -257,8 +257,11 @@ impl Remote {
         let list = v["schedule"]["events"].as_array().cloned().unwrap_or_default();
         json!(list
             .iter()
-            // What the system's calendar holds stays on this computer.
-            .filter(|e| !e["uid"].as_str().unwrap_or_default().starts_with(crate::agenda::MARK))
+            // What the system's calendar and those from an address hold stays on this computer.
+            .filter(|e| {
+                let uid = e["uid"].as_str().unwrap_or_default();
+                !uid.starts_with(crate::agenda::MARK) && !uid.starts_with(crate::feeds::MARK)
+            })
             .filter(|e| e["day"] == day(0) && e["startUnix"].as_i64().is_none_or(|t| t >= now - 1800))
             .take(4)
             .map(|e| json!({ "title": e["title"], "startUnix": e["startUnix"], "allDay": e["allDay"] }))
@@ -428,7 +431,7 @@ impl Home for Remote {
     }
 }
 
-fn qr(text: &str) -> AppResult<String> {
+pub(crate) fn qr(text: &str) -> AppResult<String> {
     use qrcode::render::svg::Color;
     let code = qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::M)
         .map_err(|_| AppError::internal("QR 코드를 만들지 못했습니다."))?;

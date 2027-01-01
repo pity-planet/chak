@@ -1,8 +1,8 @@
 use crate::app::App;
 use crate::commands::{read, run_quietly, write, NoArgs};
+use crate::native::actions::{self, View};
+use crate::native::keys_media::Key;
 use ol_core::{parse_args, AppError, AppResult, CommandSpec, ErrorCode, ModuleId, Router};
-use ol_platform_macos::actions::{self, View};
-use ol_platform_macos::keys_media::Key;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -62,6 +62,15 @@ pub enum Action {
     App(String),
     Workflow(String),
     Project(String),
+}
+impl Action {
+    pub(crate) fn capture_mode(&self) -> Option<&'static str> {
+        match self {
+            Self::Plain(Plain::Shot) => Some("area"),
+            Self::Plain(Plain::ShotFull) => Some("screen"),
+            _ => None,
+        }
+    }
 }
 impl TryFrom<String> for Action {
     type Error = &'static str;
@@ -144,6 +153,7 @@ pub fn run(h: &AppHandle, id: &Action) -> AppResult<()> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let call = |name, args| run_quietly(h, &format!("corner-{}", NEXT.fetch_add(1, Ordering::Relaxed)), name, args);
     let sign = |icon: &'static str, number| crate::media_keys::sign(h, icon, number);
+    let choice = id;
     let id = match id {
         Action::Plain(p) => p,
         // Apps, windows and projects are seen; a workflow may do something out of sight.
@@ -170,7 +180,7 @@ pub fn run(h: &AppHandle, id: &Action) -> AppResult<()> {
     let key = |key| crate::media_keys::press_once(h, key);
     match id {
         None => Ok(()),
-        Shot | ShotFull => call("shot.start", json!({ "mode": if *id == Shot { "area" } else { "screen" } })).map(drop),
+        Shot | ShotFull => call("shot.start", json!({ "mode": choice.capture_mode() })).map(drop),
         Mute => key(Key::Mute),
         Louder => key(Key::VolumeUp),
         Softer => key(Key::VolumeDown),
@@ -220,7 +230,7 @@ pub fn run(h: &AppHandle, id: &Action) -> AppResult<()> {
             sign(if on { "awake" } else { "awake_off" }, Option::None);
             Ok(())
         }
-        Panel => call("slide.toggle", json!({})).map(drop),
+        Panel => call("slide.toggle", json!({ "page": "windows" })).map(drop),
         Palette => call("palette.toggle", json!({})).map(drop),
         Drop => call("drop.toggle", json!({})).map(drop),
         Dial => call("quick.toggle", json!({"page":"dial"})).map(drop),
@@ -308,6 +318,14 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ring_capture_uses_the_hotkey_modes() {
+        for (slice, mode) in [("shot", "area"), ("shot_full", "screen")] {
+            let action = Action::try_from(slice.to_owned()).unwrap();
+            assert_eq!(action.capture_mode(), Some(mode));
+        }
+        assert!(Action::Plain(Plain::Mute).capture_mode().is_none());
+    }
     #[test]
     fn what_was_chosen_before_still_counts() {
         let old = r#"{"on":true,"tl":"shot","tr":"mute","bl":"app_windows","br":"none"}"#;

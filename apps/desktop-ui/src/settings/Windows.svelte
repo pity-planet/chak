@@ -24,8 +24,8 @@
 
 {#if p}
   <div class="group">
-    {#if mac}<Toggle of="snap" name="창을 화면 끝으로 끌어 크기 맞추기" why="가장자리에 놓으면 화면의 절반, 모서리에 놓으면 1/4 크기가 됩니다." checked={p.dragSnap} onchange={(dragSnap) => prefs.set({ dragSnap })} />{/if}
-    <div class="row"><Mini of="desktops" /><span class="grow">데스크톱 전환<span class="why" id="why-desktops">이 앱이 macOS 단축키를 대신 눌러 데스크톱을 바꿉니다.</span></span>
+    <Toggle of="snap" name="창을 화면 끝으로 끌어 크기 맞추기" why="가장자리에 놓으면 화면의 절반, 모서리에 놓으면 1/4 크기가 됩니다." checked={p.dragSnap} onchange={(dragSnap) => prefs.set({ dragSnap })} />
+    <div class="row"><Mini of="desktops" /><span class="grow">데스크톱 전환<span class="why" id="why-desktops">이 앱이 {mac ? "macOS" : "Windows"} 단축키를 대신 눌러 데스크톱을 바꿉니다.</span></span>
       {#if p.desktopKeys}<button class="btn round" type="button" aria-label="이전 데스크톱" onclick={() => step("previous")}><Pix name="left" size={12} /></button><button class="btn round" type="button" aria-label="다음 데스크톱" onclick={() => step("next")}><Pix name="right" size={12} /></button>{/if}
       <Switch checked={p.desktopKeys} label="데스크톱 전환" describedby="why-desktops" onchange={(desktopKeys) => prefs.set({ desktopKeys })} /></div>
   </div>

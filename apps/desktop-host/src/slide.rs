@@ -39,6 +39,8 @@ pub enum Monitor {
 pub struct Prefs {
     pub edge: Edge,
     pub width: f64,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub widths: std::collections::BTreeMap<String, f64>,
     pub mode: Mode,
     pub pinned: bool,
     pub edge_trigger: bool,
@@ -56,6 +58,7 @@ pub struct Prefs {
     pub all_displays: bool,
     /// What the pointer has to do at an edge or a corner.
     pub edge_calls: Calls,
+    pub push_effort: u8,
     /// The card is wider than the panel.
     pub over_wide: bool,
     /// An app in Slide Over goes back into the edge when something else is pressed.
@@ -137,17 +140,20 @@ impl Default for Prefs {
         Self {
             edge: Edge::Right,
             width: 384.0,
+            widths: Default::default(),
             mode: Mode::Docked,
             pinned: false,
-            edge_trigger: false,
+            // On Windows the edges are there from the start; the Mac asks for a permission first.
+            edge_trigger: cfg!(windows),
             over_fullscreen: true,
             desktop_keys: false,
-            corner_dial: false,
+            corner_dial: cfg!(windows),
             edge_opens_slider: false,
             read_selection: false,
             monitor: Monitor::Pointer,
             all_displays: false,
             edge_calls: Calls::Push,
+            push_effort: 3,
             over_wide: false,
             over_leaves: true,
             drag_snap: false,
@@ -164,6 +170,7 @@ impl Default for Prefs {
 
 impl Prefs {
     fn cleaned(mut self) -> Self {
+        self.push_effort = self.push_effort.clamp(1, 5);
         self.width = if self.width.is_finite() { self.width.clamp(WIDTH.0, WIDTH.1) } else { 384.0 };
         let held = |v: f64, low: f64, high: f64| if v.is_finite() { v.clamp(low, high) } else { low };
         self.dial_step = held(self.dial_step, 0.01, 0.1);
@@ -175,7 +182,7 @@ impl Prefs {
             self.dial_holds = Self::default().dial_holds;
         }
         self.floating = self.floating.filter(Rect::is_valid);
-        self.possible(cfg!(target_os = "macos"))
+        self.possible(cfg!(any(windows, target_os = "macos")))
     }
     /// What only macOS can do counts as off elsewhere, also when it was stored before.
     fn possible(mut self, mac: bool) -> Self {
@@ -184,23 +191,24 @@ impl Prefs {
         self
     }
     pub fn target(&self, d: &Display) -> Rect {
+        let k = density(d);
         match (self.mode, self.floating) {
             (Mode::Docked, _) => {
-                let r = edge_rect(&room(d), self.edge, self.width);
+                let r = edge_rect(&room(d), self.edge, self.width * k);
                 if HANGS {
                     // Joined to the edge, with a breath of room above and below.
-                    return Rect::new(r.x, r.y + 2.0, r.w, r.h - 4.0);
+                    return Rect::new(r.x, r.y + 2.0 * k, r.w, r.h - 4.0 * k);
                 }
                 // A small gap reads as a surface above the desktop, not as part of the screen edge.
-                let gap = 8.0;
+                let gap = 8.0 * k;
                 Rect::new(r.x + if self.edge == Edge::Left { gap } else { -gap }, r.y + gap, r.w, r.h - 2.0 * gap)
             }
             (Mode::Floating, Some(r)) => r,
             (Mode::Floating, None) => Rect::new(
-                d.work_area.x + d.work_area.w - self.width - 48.0,
-                d.work_area.y + 48.0,
-                self.width,
-                (d.work_area.h * 0.6).max(FLOATING_MIN.1),
+                d.work_area.x + d.work_area.w - (self.width + 48.0) * k,
+                d.work_area.y + 48.0 * k,
+                self.width * k,
+                (d.work_area.h * 0.6).max(FLOATING_MIN.1 * k),
             ),
         }
     }
@@ -233,6 +241,39 @@ enum Place {
     Canvas,
 }
 
+// Logical widths include the page tabs and the two content insets.
+fn drawer(page: &str) -> (f64, f64, f64) {
+    match page {
+        "today" => (384., 432., 640.),
+        "windows" => (360., 400., 560.),
+        "dock" => (360., 384., 560.),
+        "layouts" => (384., 448., 640.),
+        "progress" => (400., 456., 640.),
+        "pomodoro" => (384., 416., 520.),
+        "recall" => (360., 408., 600.),
+        _ => (320., 384., 512.),
+    }
+}
+
+fn drawer_width(page: &str, saved: Option<f64>, available: f64) -> f64 {
+    let (min, normal, max) = drawer(page);
+    saved.filter(|w| w.is_finite()).unwrap_or(normal).clamp(min, max).min(available)
+}
+
+#[test]
+fn drawer_bounds() {
+    for page in ["today", "windows", "dock", "layouts", "progress", "pomodoro", "recall"] {
+        let (min, normal, max) = drawer(page);
+        assert!(min <= normal && normal <= max && max <= WIDTH.1);
+        assert_eq!(drawer_width(page, Some(999.), 900.), max);
+        assert_eq!(drawer_width(page, Some(1.), 900.), min);
+    }
+    assert_eq!(drawer_width("today", None, 800.), 432.);
+    assert_eq!(drawer_width("progress", Some(320.), 800.), 400.);
+    assert_eq!(drawer_width("dock", Some(502.), 800.), 502.);
+    assert_eq!(drawer_width("pomodoro", None, 300.), 300.);
+}
+
 fn place_of(page: &str) -> Place {
     match page {
         "now" => Place::Now,
@@ -248,7 +289,21 @@ fn place_of(page: &str) -> Place {
     }
 }
 
+/// Windows works in physical pixels, macOS in points.
+fn density(d: &Display) -> f64 {
+    if cfg!(target_os = "macos") {
+        1.0
+    } else {
+        d.scale
+    }
+}
+
 fn room(d: &Display) -> Rect {
+    #[cfg(windows)]
+    {
+        ol_platform_windows::veil::attached(d.frame, Rect::new(d.frame.x, d.work_area.y, d.frame.w, d.work_area.h))
+    }
+    #[cfg(not(windows))]
     if HANGS {
         Rect::new(d.frame.x, d.work_area.y, d.frame.w, d.work_area.h)
     } else {
@@ -265,8 +320,7 @@ fn outer(a: Rect, e: Edge, b: Rect) -> bool {
 impl Place {
     fn target(self, p: &Prefs, d: &Display) -> Rect {
         let a = &d.work_area;
-        // Windows works in physical pixels, macOS in points.
-        let k = if cfg!(target_os = "macos") { 1.0 } else { d.scale };
+        let k = density(d);
         match self {
             Self::Side => p.target(d),
             Self::Tile => {
@@ -289,7 +343,7 @@ impl Place {
                 };
                 if HANGS {
                     // From the upper edge of the screen, over the menu bar.
-                    let (w, h) = ((size.0 + 2.0 * END_ROOM).min(d.frame.w), (size.1 + 30.0).min(d.frame.h));
+                    let (w, h) = (((size.0 + 2.0 * END_ROOM) * k).min(d.frame.w), ((size.1 + 30.0) * k).min(d.frame.h));
                     return Rect::new(d.frame.x + (d.frame.w - w) / 2.0, d.frame.y, w, h);
                 }
                 let (w, h) = ((size.0 * k).min(a.w - 32.0), (size.1 * k).min(a.h - 32.0));
@@ -331,17 +385,18 @@ const FREE_DIAL: f64 = 188.0;
 #[cfg(target_os = "macos")]
 const CORNER_ROOM: f64 = ol_platform_macos::flow::ROOM;
 /// Panels are joined to the frame of the screen, and need room at both ends for the hollows there.
-const HANGS: bool = cfg!(target_os = "macos");
+const HANGS: bool = cfg!(any(target_os = "macos", windows));
 #[cfg(target_os = "macos")]
 const END_ROOM: f64 = ol_platform_macos::flow::END;
+/// As in `look/drop.ts`, where the forms are drawn.
 #[cfg(not(target_os = "macos"))]
-const END_ROOM: f64 = 0.0;
+const END_ROOM: f64 = 31.0;
 #[cfg(target_os = "macos")]
 const EDGE_ROOM: f64 = ol_platform_macos::flow::BULGE_ROOM;
 #[cfg(not(target_os = "macos"))]
-const CORNER_ROOM: f64 = 0.0;
+const CORNER_ROOM: f64 = 32.0;
 #[cfg(not(target_os = "macos"))]
-const EDGE_ROOM: f64 = 0.0;
+const EDGE_ROOM: f64 = 10.0;
 /// A dial let go this near to its corner goes back into it.
 const HOME: f64 = 120.0;
 
@@ -353,15 +408,17 @@ pub fn set_canvas(size: (f64, f64)) {
 }
 /// Where the ring under the pointer stands.
 static POINTER: Mutex<Rect> = Mutex::new(Rect::new(0.0, 0.0, RING, RING));
-/// Puts it around a point, as far as the screen allows. Answers its middle.
-#[cfg(target_os = "macos")]
-pub fn set_pointer(app: &AppHandle, x: f64, y: f64) -> AppResult<(f64, f64)> {
+/// Puts it around a point, as far as the screen allows. Answers its middle, and how many of these units one point is.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn set_pointer(app: &AppHandle, x: f64, y: f64) -> AppResult<((f64, f64), f64)> {
     let displays = app.state::<Arc<App>>().platform.list_displays()?;
-    let at = Rect::new(x - RING / 2.0, y - RING / 2.0, RING, RING);
-    let d = display_for(&Rect::new(x, y, 1.0, 1.0), &displays).map_or(at, |d| d.work_area);
-    let r = at.clamped_to(&d);
+    let d = display_for(&Rect::new(x, y, 1.0, 1.0), &displays);
+    let k = if cfg!(target_os = "macos") { 1.0 } else { d.map_or(1.0, |d| d.scale) };
+    let size = RING * k;
+    let at = Rect::new(x - size / 2.0, y - size / 2.0, size, size);
+    let r = at.clamped_to(&d.map_or(at, |d| d.work_area));
     *POINTER.lock().unwrap_or_else(PoisonError::into_inner) = r;
-    Ok((r.x + RING / 2.0, r.y + RING / 2.0))
+    Ok(((r.x + size / 2.0, r.y + size / 2.0), k))
 }
 static TILE: Mutex<Option<Tile>> = Mutex::new(None);
 /// Its place, the size of the card, the upper edge of the Dock, and where the card begins.
@@ -373,8 +430,13 @@ fn tile() -> Option<Tile> {
 pub fn set_tile(spot: Rect, size: (f64, f64), dock: f64, x: f64) {
     *TILE.lock().unwrap_or_else(PoisonError::into_inner) = Some((spot, (size.0 + 2.0 * END_ROOM, size.1), dock, x));
 }
+/// The same in the pixels of the screen, with the room for the hollows already in the width of the card.
+#[cfg(windows)]
+pub fn set_tile_at(spot: Rect, size: (f64, f64), dock: f64, x: f64) {
+    *TILE.lock().unwrap_or_else(PoisonError::into_inner) = Some((spot, size, dock, x));
+}
 /// Whether a tile of the Dock is unfolded.
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn tile_is_open(app: &AppHandle) -> bool {
     is_visible(app) && place_of(&app.state::<Slide>().page()) == Place::Tile
 }
@@ -457,7 +519,17 @@ fn ui(e: tauri::Error) -> AppError {
 impl Slide {
     pub fn load(app: &App) -> AppResult<Self> {
         let saved = app.store().setting(KEY)?;
-        let prefs: Prefs = saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let mut prefs: Prefs = saved.as_ref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+        #[cfg(windows)]
+        if let Some(legacy) = saved
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .filter(|v| v.get("widths").is_none())
+            .and_then(|v| v["width"].as_f64())
+        {
+            for page in crate::window_commands::PAGES {
+                prefs.widths.insert((*page).into(), legacy);
+            }
+        }
         Ok(Self {
             page: Mutex::new("windows".into()),
             prefs: Mutex::new(prefs.cleaned()),
@@ -475,6 +547,14 @@ impl Slide {
     /// As they count for a place: the slider is at the side of what it holds, wherever the panel is.
     fn prefs_at(&self, place: Place) -> Prefs {
         let mut p = self.prefs();
+        if cfg!(windows) && place == Place::Side {
+            let page = self.page();
+            let saved = p.widths.get(&page).copied();
+            p.width = drawer_width(&page, saved, WIDTH.1);
+            if let Some(r) = &mut p.floating {
+                r.w = p.width;
+            }
+        }
         if place == Place::Strip {
             p.edge = self.subject().side();
         }
@@ -569,11 +649,16 @@ fn webview(app: &AppHandle, page: &str) -> AppResult<(WebviewWindow, bool)> {
         .accept_first_mouse(true)
         .visible(false)
         .on_navigation(crate::shell::own_page);
+    // Only its form is seen, which the page cuts out of it.
     #[cfg(windows)]
-    let builder = builder.always_on_top(true).min_inner_size(FLOATING_MIN.0, FLOATING_MIN.1);
+    // Made ahead of time and unseen: it must not take the keyboard from whoever has it.
+    let builder = builder.always_on_top(true).transparent(true).shadow(false).focused(false);
     let w = builder.build().map_err(ui)?;
+    #[cfg(not(windows))]
     w.set_background_color(Some(crate::shell::background(app, &w)?)).map_err(ui)?;
+    #[cfg(not(windows))]
     let handle = app.clone();
+    #[cfg(not(windows))]
     // A window with a single webview gets its drags as window events, even though the panel now shows that webview.
     w.on_window_event(move |e| {
         if let tauri::WindowEvent::DragDrop(d) = e {
@@ -584,18 +669,27 @@ fn webview(app: &AppHandle, page: &str) -> AppResult<(WebviewWindow, bool)> {
     Ok((w, true))
 }
 
+/// Makes the panel ahead of time, unseen.
+#[cfg(windows)]
+pub fn prepare(app: &AppHandle) {
+    if app.state::<Arc<App>>().is_enabled(ol_core::ModuleId::Window) {
+        let page = app.state::<Slide>().page();
+        let _ = webview(app, &page);
+    }
+}
+
 pub fn is_visible(app: &AppHandle) -> bool {
     surface::is_visible(app)
 }
 
 /// Whether the panel at the side is out, not the palette, a dial or the ring.
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn side_is_out(app: &AppHandle) -> bool {
     is_visible(app) && place_of(&app.state::<Slide>().page()) == Place::Side
 }
 
 /// Whether surfaces have a light in them: not in the plain looks.
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn coloured(app: &AppHandle) -> bool {
     let state = app.state::<Arc<App>>();
     let is =
@@ -614,7 +708,7 @@ pub fn lit(app: &AppHandle) -> bool {
     dark && coloured(app)
 }
 /// The hue of a page, as `PAGE` in hues.ts has it.
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 fn hue_of(page: &str) -> &'static str {
     match page {
         "today" => "ink",
@@ -622,7 +716,7 @@ fn hue_of(page: &str) -> &'static str {
         "layouts" | "drop" => "teal",
         "progress" => "ember",
         "recall" => "dusk",
-        "games" => "lime",
+        "pomodoro" => "lime",
         "confirm" => "steel",
         "challenge" => "clay",
         _ => "sky",
@@ -638,7 +732,7 @@ pub fn looks_only() -> bool {
 }
 
 static NOTICE: AtomicBool = AtomicBool::new(false);
-#[cfg(unix)]
+#[cfg(any(windows, unix))]
 pub fn notice(app: &AppHandle) -> AppResult<()> {
     if is_visible(app) {
         return Ok(());
@@ -650,11 +744,16 @@ pub fn notice(app: &AppHandle) -> AppResult<()> {
     }
     result
 }
-#[cfg(unix)]
+#[cfg(any(windows, unix))]
 pub fn answered(app: &AppHandle) {
     if NOTICE.swap(false, Ordering::SeqCst) && shows(app, "progress") {
         #[cfg(target_os = "macos")]
         if ol_platform_macos::on_main(ol_platform_macos::panel::has_keyboard).unwrap_or(true) {
+            return;
+        }
+        // The person has begun to do something in it.
+        #[cfg(windows)]
+        if app.get_webview_window(LABEL).is_some_and(|w| w.is_focused().unwrap_or(true)) {
             return;
         }
         let _ = hide(app);
@@ -665,7 +764,7 @@ pub fn show(app: &AppHandle, page: Option<&str>, take_keyboard: bool) -> AppResu
         return Err(AppError::new(ErrorCode::PermissionDenied, "화면이 잠겨 있습니다."));
     }
     let slide = app.state::<Slide>();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     if take_keyboard
         && !slide.prefs().over_fullscreen
         && app.state::<Arc<App>>().platform.foreground_window().ok().flatten().is_some_and(|w| w.fullscreen)
@@ -693,7 +792,11 @@ pub fn show(app: &AppHandle, page: Option<&str>, take_keyboard: bool) -> AppResu
     *slide.page.lock().unwrap_or_else(PoisonError::into_inner) = page;
     let prefs = slide.prefs_at(place);
     let displays = app.state::<Arc<App>>().platform.list_displays()?;
-    let mut target = place.target(&prefs, &display_in_use(app)?);
+    let display = display_in_use(app)?;
+    let mut target = place.target(&prefs, &display);
+    if cfg!(windows) && place == Place::Side {
+        target.w = target.w.min(room(&display).w);
+    }
     // A floating place on a display that is gone comes back to one that exists.
     if let Some(d) = display_for(&target, &displays).filter(|_| {
         !(HANGS
@@ -872,6 +975,8 @@ fn dock_side() -> Option<Edge> {
 /// The strips and corners that listen for the pointer.
 pub fn refresh_edges(app: &AppHandle) -> AppResult<()> {
     let p = app.state::<Slide>().prefs();
+    #[cfg(windows)]
+    ol_platform_windows::push::set_effort(p.push_effort);
     let state = app.state::<Arc<App>>();
     let live = !state.is_paused();
     #[cfg(feature = "selftest")]
@@ -893,7 +998,7 @@ pub fn refresh_edges(app: &AppHandle) -> AppResult<()> {
     let dock = if crate::bar::replaces(app) { None } else { dock_side() };
     #[cfg(not(target_os = "macos"))]
     let dock = dock_side();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     let top = if on && app.state::<crate::bar::Bar>().prefs().top != crate::bar::Top::Off {
         displays.iter().filter(|d| d.primary || p.all_displays).map(|d| d.frame).collect()
     } else {
@@ -901,14 +1006,14 @@ pub fn refresh_edges(app: &AppHandle) -> AppResult<()> {
     };
     surface::edge_strip(
         app,
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         top,
         if on { at(&listening(&p, has_apps(app), dock)) } else { Vec::new() },
         &p,
     )?;
     let dial = live && p.corner_dial && state.is_enabled(ol_core::ModuleId::System);
     surface::corner(app, if dial { at(&[p.edge]) } else { Vec::new() }, &p)?;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     crate::drag_snap::refresh(app, p.drag_snap && state.is_enabled(ol_core::ModuleId::Window) && !state.is_paused())?;
     Ok(())
 }
@@ -916,6 +1021,22 @@ pub fn refresh_edges(app: &AppHandle) -> AppResult<()> {
 /// Screens came, went or changed: whatever is up moves to a place that exists, and the strips to the new edges.
 pub fn displays_changed(app: &AppHandle) {
     let _ = refresh(app);
+}
+
+#[cfg(windows)]
+pub fn resize(app: &AppHandle, page: String, width: f64, save: bool) -> AppResult<()> {
+    let slide = app.state::<Slide>();
+    if slide.page() != page || place_of(&page) != Place::Side || !width.is_finite() {
+        return Ok(());
+    }
+    let width = drawer_width(&page, (width > 0.).then_some(width), WIDTH.1);
+    surface::resize(app, width)?;
+    if save {
+        slide.change(app, |p| {
+            p.widths.insert(page, width);
+        })?;
+    }
+    Ok(())
 }
 
 pub fn drag(app: &AppHandle) -> AppResult<()> {
@@ -948,14 +1069,34 @@ pub fn stop(app: &AppHandle) {
     let _ = hide(app);
     let _ = surface::edge_strip(
         app,
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         Vec::new(),
         Vec::new(),
         &Prefs::default(),
     );
     let _ = surface::corner(app, Vec::new(), &Prefs::default());
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     let _ = crate::drag_snap::refresh(app, false);
+}
+
+/// How long the pointer has been away from the panel, counted only once it has been there.
+#[cfg(any(windows, target_os = "macos"))]
+fn left(away: Option<u8>, near: bool) -> Option<u8> {
+    if near {
+        Some(0)
+    } else {
+        away.map(|n| n + 1)
+    }
+}
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn only_after_a_visit() {
+    let mut away = None;
+    for near in [false, false, false, true, false, true, false, false, false] {
+        away = left(away, near);
+    }
+    assert_eq!(away, Some(3));
+    assert_eq!(left(None, false), None);
 }
 
 #[cfg(target_os = "macos")]
@@ -1061,22 +1202,6 @@ mod surface {
         }
     }
 
-    fn left(away: Option<u8>, near: bool) -> Option<u8> {
-        if near {
-            Some(0)
-        } else {
-            away.map(|n| n + 1)
-        }
-    }
-    #[test]
-    fn only_after_a_visit() {
-        let mut away = None;
-        for near in [false, false, false, true, false, true, false, false, false] {
-            away = left(away, near);
-        }
-        assert_eq!(away, Some(3));
-        assert_eq!(left(None, false), None);
-    }
     /// A panel opened by the pointer goes when the pointer does. Looks only while such a panel is up, because
     /// "mouse left" events do not arrive reliably for the tiny window in the corner.
     fn leave_with_pointer(app: &AppHandle) {
@@ -1261,155 +1386,18 @@ mod surface {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-mod surface {
-    //! Plain Tauri window. The app that was active gets focus back when it hides.
-    use super::*;
-    use tauri::{PhysicalPosition, PhysicalSize, WindowEvent};
-
-    fn window(app: &AppHandle) -> Option<WebviewWindow> {
-        app.get_webview_window(LABEL)
-    }
-    pub fn install(app: &AppHandle, w: &WebviewWindow) -> AppResult<()> {
-        let app = app.clone();
-        let moved = w.clone();
-        w.on_window_event(move |e| {
-            if matches!(e, WindowEvent::Moved(_)) && free().is_some() {
-                static LATEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                let turn = LATEST.fetch_add(1, Ordering::SeqCst) + 1;
-                let (app, w) = (app.clone(), moved.clone());
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(300));
-                    if LATEST.load(Ordering::SeqCst) != turn {
-                        return;
-                    }
-                    if let (Ok(p), Ok(s)) = (w.outer_position(), w.outer_size()) {
-                        let r = Rect::new(p.x.into(), p.y.into(), s.width.into(), s.height.into());
-                        super::let_go(&app, r);
-                    }
-                });
-                return;
-            }
-            if matches!(e, WindowEvent::Focused(false)) && !app.state::<Slide>().prefs().pinned && free().is_none() {
-                let app = app.clone();
-                std::thread::spawn(move || super::hide(&app));
-            }
-        });
-        Ok(())
-    }
-    pub fn is_visible(app: &AppHandle) -> bool {
-        window(app).is_some_and(|w| w.is_visible().unwrap_or(false))
-    }
-    pub fn show(
-        app: &AppHandle,
-        to: Rect,
-        _edge: Option<Edge>,
-        keyboard: bool,
-        _reduce: bool,
-        _place: Place,
-    ) -> AppResult<()> {
-        let Some(w) = window(app) else { return Ok(()) };
-        w.set_position(PhysicalPosition::new(to.x, to.y)).map_err(ui)?;
-        w.set_size(PhysicalSize::new(to.w, to.h)).map_err(ui)?;
-        w.show().map_err(ui)?;
-        if keyboard {
-            w.set_focus().map_err(ui)?;
-        }
-        Ok(())
-    }
-    /// Nothing flows here: the slider stands at the other side at once.
-    pub fn cross(app: &AppHandle, to: Rect, edge: Edge, keyboard: bool, reduce: bool) -> AppResult<()> {
-        announce(app, true);
-        show(app, to, Some(edge), keyboard, reduce, Place::Strip)
-    }
-    pub fn carry(app: &AppHandle, to: Rect) -> AppResult<()> {
-        let Some(w) = window(app) else { return Ok(()) };
-        w.set_size(PhysicalSize::new(to.w, to.h)).map_err(ui)?;
-        w.set_position(PhysicalPosition::new(to.x, to.y)).map_err(ui)?;
-        w.start_dragging().map_err(ui)
-    }
-    pub fn hide(app: &AppHandle, _edge: Option<Edge>, _reduce: bool) -> AppResult<()> {
-        if let Some(w) = window(app).filter(|_| is_visible(app)) {
-            w.hide().map_err(ui)?;
-            announce(app, false);
-        }
-        Ok(())
-    }
-    /// Exclusive full screen always wins on Windows; there is nothing to set.
-    pub fn over_fullscreen(_: &AppHandle, _on: bool) -> AppResult<()> {
-        Ok(())
-    }
-    pub fn vanish(app: &AppHandle) -> AppResult<()> {
-        window(app).map_or(Ok(()), |w| w.hide().map_err(ui))
-    }
-    pub fn corner(_: &AppHandle, areas: Vec<(Rect, Rect, Edge)>, _: &Prefs) -> AppResult<()> {
-        let area = areas.into_iter().next();
-        if area.is_some() {
-            return Err(AppError::unsupported("화면 모서리에서 열기는 아직 Windows에서 사용할 수 없습니다."));
-        }
-        Ok(())
-    }
-    pub fn drag(app: &AppHandle) -> AppResult<()> {
-        window(app).map_or(Ok(()), |w| w.start_dragging().map_err(ui))
-    }
-    #[cfg(windows)]
-    pub fn edge_strip(app: &AppHandle, areas: Vec<(Rect, Rect, Edge)>, p: &Prefs) -> AppResult<()> {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        let click = p.edge_calls == Calls::Click;
-        static GENERATION: AtomicU64 = AtomicU64::new(0);
-        let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-        if areas.is_empty() {
-            return Ok(());
-        }
-        let app = app.clone();
-        std::thread::spawn(move || {
-            let mut inside = None;
-            let mut down = false;
-            loop {
-                std::thread::sleep(std::time::Duration::from_millis(if click { 24 } else { 70 }));
-                if GENERATION.load(Ordering::SeqCst) != generation {
-                    break;
-                }
-                let Ok(p) = app.cursor_position() else { continue };
-                let near = areas.iter().find(|(_, r, edge)| {
-                    let x = if *edge == Edge::Left { r.x } else { r.x + r.w - 1. };
-                    (p.x - x).abs() < 2. && p.y >= r.y && p.y < r.y + r.h
-                });
-                let near = near.map(|(.., edge)| *edge);
-                if ol_platform_windows::shot::busy() {
-                    inside = near;
-                    down = true;
-                    continue;
-                }
-                let pressed = click && ol_platform_windows::overlay::pressed();
-                let trigger = if click { pressed && !down } else { near != inside };
-                down = pressed;
-                if let Some(edge) = near.filter(|_| trigger) {
-                    if let Err(e) = touched(&app, edge) {
-                        crate::alarm::trouble(&app, "Slide Over", &e.message);
-                    }
-                }
-                inside = near;
-            }
-        });
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    pub fn edge_strip(_: &AppHandle, areas: Vec<(Rect, Rect, Edge)>, _: &Prefs) -> AppResult<()> {
-        let area = areas.into_iter().next();
-        if area.is_some() {
-            return Err(AppError::unsupported("화면 가장자리에서 열기는 아직 Windows에서 사용할 수 없습니다."));
-        }
-        Ok(())
-    }
-}
+#[cfg(windows)]
+#[path = "slide_win.rs"]
+mod surface;
+#[cfg(windows)]
+pub use surface::register as register_surface;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// A drop has the colour of the page it becomes.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn hues_are_those_of_the_pages() {
         let text = include_str!("../../desktop-ui/src/look/hues.ts");
@@ -1423,10 +1411,20 @@ mod tests {
     fn stored_preferences_are_made_safe() {
         let p: Prefs = serde_json::from_str(r#"{"width": 9000, "edge": "left"}"#).unwrap();
         let p = p.cleaned();
-        assert_eq!((p.width, p.edge, p.pinned, p.edge_trigger), (640.0, Edge::Left, false, false));
+        assert_eq!((p.width, p.edge, p.pinned, p.edge_trigger), (640.0, Edge::Left, false, cfg!(windows)));
         let held = |text: &str| serde_json::from_str::<Prefs>(text).unwrap().cleaned().dial_holds;
         assert_eq!(held(r#"{"dialHolds":["timer","volume","timer"]}"#), [DialJob::Timer, DialJob::Volume]);
         assert_eq!(held(r#"{"dialHolds":[]}"#), Prefs::default().dial_holds);
+    }
+
+    #[test]
+    fn the_edges_listen_from_the_start_on_windows_unless_turned_off() {
+        let on = |text: &str| {
+            let p = serde_json::from_str::<Prefs>(text).unwrap();
+            (p.edge_trigger, p.corner_dial, p.edge_opens_slider)
+        };
+        assert_eq!(on("{}"), (cfg!(windows), cfg!(windows), false));
+        assert_eq!(on(r#"{"edgeTrigger": false, "cornerDial": false}"#), (false, false, false));
     }
 
     #[test]

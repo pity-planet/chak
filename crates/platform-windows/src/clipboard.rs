@@ -72,6 +72,38 @@ pub fn text() -> Option<String> {
     }
 }
 
+/// Where the files on it lie, under the same conditions as text.
+pub fn files() -> Vec<std::path::PathBuf> {
+    files_up_to(200, true)
+}
+/// `cut` takes the first ones of more than that; otherwise it is all of them or none.
+pub fn files_up_to(most: u32, cut: bool) -> Vec<std::path::PathBuf> {
+    use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+    // SAFETY: the clipboard stays open until `_open` goes; every name is asked for with the room it needs.
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return Vec::new();
+        }
+        let _open = Open;
+        if private() {
+            return Vec::new();
+        }
+        let Ok(h) = GetClipboardData(CF_HDROP.0.into()) else { return Vec::new() };
+        let drop = HDROP(h.0);
+        let all = DragQueryFileW(drop, u32::MAX, None);
+        if all > most && !cut {
+            return Vec::new();
+        }
+        (0..all.min(most))
+            .map(|i| {
+                let mut name = vec![0; DragQueryFileW(drop, i, None) as usize + 1];
+                let n = DragQueryFileW(drop, i, Some(&mut name)) as usize;
+                std::path::PathBuf::from(String::from_utf16_lossy(&name[..n]))
+            })
+            .collect()
+    }
+}
+
 /// # Safety
 /// The clipboard has to be open.
 unsafe fn bytes(format: u32) -> Option<Vec<u8>> {
@@ -143,6 +175,35 @@ pub fn picture() -> Option<Vec<u8>> {
     let mut png = std::io::Cursor::new(Vec::new());
     image.write_to(&mut png, image::ImageFormat::Png).ok()?;
     Some(png.into_inner())
+}
+pub fn set_text(text: &str) -> Option<()> {
+    let b: Vec<u8> =
+        text.replace("\r\n", "\n").replace('\n', "\r\n").encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+    // SAFETY: opened and emptied here, and closed when `_open` goes.
+    unsafe {
+        OpenClipboard(None).ok()?;
+        let _open = Open;
+        EmptyClipboard().ok()?;
+        put(CF_UNICODETEXT.0.into(), &b)
+    }
+}
+/// Files, as a file manager copies them.
+pub fn set_files(paths: &[std::path::PathBuf]) -> Option<()> {
+    use std::os::windows::ffi::OsStrExt;
+    // Where the names begin, a point and a flag that are not used, and that the names are wide.
+    let mut b: Vec<u8> = [20_u32, 0, 0, 0, 1].iter().flat_map(|n| n.to_le_bytes()).collect();
+    for p in paths {
+        let p = std::path::absolute(p).ok()?;
+        b.extend(p.as_os_str().encode_wide().chain([0]).flat_map(u16::to_le_bytes));
+    }
+    b.extend([0, 0]);
+    // SAFETY: opened and emptied here, and closed when `_open` goes.
+    unsafe {
+        OpenClipboard(None).ok()?;
+        let _open = Open;
+        EmptyClipboard().ok()?;
+        put(CF_HDROP.0.into(), &b)
+    }
 }
 pub fn set_picture(png: &[u8]) -> Option<()> {
     let image = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?;

@@ -1,4 +1,6 @@
-# Chak (착)
+<p><img src="docs/yhk-wild.svg" alt="yhk.wild" width="260"></p>
+
+# .wildchak
 
 **Slide Over, 트랙패드 제스처, 매일 쓰는 데스크톱 도구를 작은 앱 하나에 담았습니다.**
 

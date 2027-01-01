@@ -29,7 +29,7 @@ export function dayList(f: Facts): Entry[] {
 
   if (f.timer && f.timer.phase !== "idle") {
     const p = f.timer.plan?.kind, over = f.timer.phase === "complete";
-    const title = over ? "타이머 종료" : p === "stopwatch" ? "스톱워치" : f.timer.resting || p === "break" ? "쉬는 시간" : p === "pomodoro" ? "집중" : "타이머";
+    const title = over ? "타이머 종료" : p === "stopwatch" ? "스톱워치" : f.timer.resting || p === "break" ? "쉬는 시간" : "타이머";
     // It stands where it ends; what stands still or has no end is about now.
     timed.push({ key: "timer", kind: "timer", at: f.timer.phase === "running" && p !== "stopwatch" ? secs + f.timerSeconds : secs, time: "", title, note: f.timer.phase === "paused" ? "일시 정지" : "" });
   }

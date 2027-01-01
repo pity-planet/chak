@@ -8,6 +8,8 @@ struct Room {
     peers: Mutex<Vec<Peer>>,
     clips: Mutex<Vec<Clip>>,
     says: Mutex<bool>,
+    copied: Mutex<Vec<PathBuf>>,
+    hands: Arc<Mutex<(Vec<Hand>, bool)>>,
 }
 impl Room {
     fn new(name: &'static str) -> Arc<Self> {
@@ -17,6 +19,8 @@ impl Room {
             peers: Mutex::default(),
             clips: Mutex::default(),
             says: Mutex::new(true),
+            copied: Mutex::default(),
+            hands: Arc::default(),
         })
     }
     fn set(&self, f: impl Fn(&mut Peer)) {
@@ -24,6 +28,22 @@ impl Room {
     }
 }
 impl Home for Room {
+    fn desk(&self, peer: &Peer, _offset: Option<(i32, i32)>) -> crate::desk::Desk {
+        crate::desk::Desk {
+            screens: vec![crate::desk::Screen {
+                w: 4000,
+                h: 2500,
+                width: 1600,
+                height: 1000,
+                dpi: 96,
+                ..Default::default()
+            }],
+            pointer: peer.hands,
+            keyboard: peer.hands,
+            clipboard: peer.clipboard,
+            files: true,
+        }
+    }
     fn name(&self) -> String {
         self.name.into()
     }
@@ -51,6 +71,22 @@ impl Home for Room {
     fn clip(&self, _: &Peer, c: Clip) {
         self.clips.lock().unwrap().push(c);
     }
+    fn clip_room(&self) -> Option<PathBuf> {
+        Some(self.dir.path().join("복사"))
+    }
+    fn clip_files(&self, _: &Peer, paths: &[PathBuf]) {
+        *self.copied.lock().unwrap() = paths.to_vec();
+    }
+    fn hands(&self, _: &Peer) -> AppResult<Box<dyn FnMut(Hand) + Send>> {
+        struct End(Arc<Mutex<(Vec<Hand>, bool)>>);
+        impl Drop for End {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().1 = true;
+            }
+        }
+        let end = End(self.hands.clone());
+        Ok(Box::new(move |h| end.0.lock().unwrap().0.push(h)))
+    }
     fn ended(&self, _: &Transfer) {}
     fn changed(&self) {}
     fn may_call(&self) -> bool {
@@ -71,8 +107,8 @@ fn at(s: &Share) -> SocketAddr {
 /// Two computers that have met.
 fn two() -> (Arc<Room>, Share, Arc<Room>, Share) {
     let (ra, rb) = (Room::new("거실"), Room::new("서재"));
-    let a = Share::start(Identity::new().unwrap(), ra.clone(), 0).unwrap();
-    let b = Share::start(Identity::new().unwrap(), rb.clone(), 0).unwrap();
+    let a = Share::start_for(Identity::new().unwrap(), ra.clone(), 0, true).unwrap();
+    let b = Share::start_for(Identity::new().unwrap(), rb.clone(), 0, true).unwrap();
     a.look(true);
     b.look(true);
     b.hint(at(&a));
@@ -148,6 +184,16 @@ fn meets_copies_and_sends() {
     assert!(!rb.inbox().join("폴더 2").exists());
 }
 
+/// Longer than a greeting may take. On Windows the patience of a greeting once stayed with the side that reads.
+#[test]
+fn a_connection_in_which_nothing_is_said_stays() {
+    let (_ra, a, _rb, b) = two();
+    let began = std::time::Instant::now();
+    while began.elapsed() < Duration::from_millis(6500) {
+        assert!(a.status().linked.len() == 1 && b.status().linked.len() == 1, "gone after {:?}", began.elapsed());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
 #[test]
 fn comes_for_files_when_the_way_is_closed() {
     let (ra, a, rb, _b) = two();
@@ -194,8 +240,8 @@ fn comes_back_by_itself_and_stops_for_good() {
 #[test]
 fn no_one_is_met_unasked_and_a_no_counts() {
     let (ra, rb) = (Room::new("거실"), Room::new("서재"));
-    let a = Share::start(Identity::new().unwrap(), ra.clone(), 0).unwrap();
-    let b = Share::start(Identity::new().unwrap(), rb.clone(), 0).unwrap();
+    let a = Share::start_for(Identity::new().unwrap(), ra.clone(), 0, true).unwrap();
+    let b = Share::start_for(Identity::new().unwrap(), rb.clone(), 0, true).unwrap();
     // Not visible: it does not answer, and refuses to meet.
     b.look(true);
     b.hint(at(&a));
@@ -227,4 +273,109 @@ fn everybody_is_the_last_address() {
             && everybody(&o("fe80::1", 64)).is_none()
             && everybody(&o("10.0.0.1", 0)).is_none()
     );
+}
+
+#[test]
+fn copied_files_come_to_the_clipboard_and_not_to_the_folder() {
+    let (ra, a, rb, b) = two();
+    let from = ra.dir.path().join("복사할 것");
+    fs::create_dir_all(from.join("폴더")).unwrap();
+    fs::write(from.join("폴더/글.txt"), "속").unwrap();
+    fs::write(from.join("표.csv"), "1,2").unwrap();
+    // Asking before files is about those that are sent.
+    rb.set(|p| p.ask = true);
+    *rb.says.lock().unwrap() = false;
+    a.copied_files(&[from.join("표.csv"), from.join("폴더")]).unwrap();
+    until("copied", || rb.copied.lock().unwrap().len() == 2);
+    let got = rb.copied.lock().unwrap().clone();
+    assert_eq!(fs::read_to_string(&got[0]).unwrap(), "1,2");
+    assert_eq!(fs::read_to_string(got[1].join("글.txt")).unwrap(), "속");
+    assert!(!rb.inbox().exists());
+    until("quiet", || a.status().transfers.is_empty() && b.status().transfers.is_empty());
+
+    rb.set(|p| p.clipboard = false);
+    rb.copied.lock().unwrap().clear();
+    a.copied_files(&[from.join("표.csv")]).unwrap();
+    until("refused", || a.status().transfers.iter().any(|t| t.clip && t.state == "failed"));
+    assert!(rb.copied.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_version_from_before_understands_an_offer_that_is_not_for_the_clipboard() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("a"), "abc").unwrap();
+    let (offer, _) = files::collect(&[d.path().join("a")]).unwrap();
+    assert!(!serde_json::to_string(&offer).unwrap().contains("clip"));
+    assert!(serde_json::to_string(&Offer { clip: true, ..offer }).unwrap().contains("\"clip\":true"));
+    assert!(files::collect_within(&[d.path().join("a")], 10, 2).is_err());
+}
+
+#[test]
+fn hands_reach_only_who_allows_them_and_let_go_at_the_end() {
+    let (ra, a, rb, b) = two();
+    let to_b = ra.peers()[0].id.clone();
+    let e = a.reach(&to_b).err().unwrap();
+    assert!(e.code == ErrorCode::PermissionDenied && e.message.contains("허용"));
+
+    rb.set(|p| p.hands = true);
+    let r = a.reach(&to_b).unwrap();
+    // One at a time.
+    assert!(a.reach(&to_b).is_err());
+    let said =
+        [Hand::Mouse { b: 1, x: 5, y: -3, w: 0 }, Hand::Keys { k: [1, 0, 6, 0, 0, 0, 0, 0] }, Hand::Media { m: 0xE9 }];
+    assert!(said.iter().all(|h| r.tell(h)));
+    until("hands", || rb.hands.lock().unwrap().0 == said);
+    assert!(!rb.hands.lock().unwrap().1);
+    drop(r);
+    until("let go", || rb.hands.lock().unwrap().1);
+
+    // The one that is used can end it as well.
+    let r = a.reach(&to_b).unwrap();
+    b.let_go();
+    until("stopped without local input", || !r.connected());
+    assert!(!r.tell(&said[0]));
+}
+
+#[test]
+fn permission_revocation_releases_idle_input() {
+    let (ra, a, rb, b) = two();
+    let id = &ra.peers()[0].id;
+    assert!(!a.desk(id, None).unwrap().pointer);
+    rb.set(|p| p.hands = true);
+    assert!(a.desk(id, None).unwrap().pointer);
+    let line = a.reach(id).unwrap();
+    assert!(line.desk);
+    rb.set(|p| p.hands = false);
+    until("revoked", || !line.connected());
+    until("released", || !b.receiving_input());
+}
+#[test]
+fn remote_shutdown_breaks_idle_control() {
+    let (ra, a, rb, b) = two();
+    rb.set(|p| p.hands = true);
+    let line = a.reach(&ra.peers()[0].id).unwrap();
+    b.stop();
+    until("quit", || !line.connected());
+}
+#[test]
+fn silent_controller_releases_keys() {
+    let (ra, a, rb, b) = two();
+    rb.set(|p| p.hands = true);
+    let peer = &ra.peers()[0];
+    let (tx, mut rx, _s) = a.0.greet(peer, a.0.place_of(peer).unwrap(), b'H').unwrap();
+    tx.send(&Hand::Media { m: 0 }).unwrap();
+    assert!(rx.read::<Answer>().unwrap().ok);
+    tx.send(&Hand::Keys { k: [8, 0, 4, 0, 0, 0, 0, 0] }).unwrap();
+    let start = Instant::now();
+    until("no pulse", || !b.receiving_input());
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert!(rb.hands.lock().unwrap().1);
+}
+#[test]
+fn broken_stream_releases_receiver() {
+    let (ra, a, rb, b) = two();
+    rb.set(|p| p.hands = true);
+    let line = a.reach(&ra.peers()[0].id).unwrap();
+    line.stream.shutdown(Shutdown::Both).unwrap();
+    until("disconnect", || !b.receiving_input() && !line.connected());
 }

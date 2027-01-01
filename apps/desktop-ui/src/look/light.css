@@ -1,12 +1,12 @@
 /* Whatever has a light in it (light.svelte.ts puts the picture there): black, with white words, on every shell. It also sets
    the working colours for whatever stands on it, so the same controls fit everywhere. */
 [data-light] {
-  position: relative; isolation: isolate; overflow: hidden; border: 0; border-radius: 20px; background: #000; color: #fff;
+  position: relative; isolation: isolate; overflow: hidden; border: 0; border-radius: var(--corner); background: #000; color: #fff;
   --shell: #000; --surface: #ffffff1a; --line: #ffffff26; --text: #fff; --dim: #ffffffeb; --hover: #ffffff21; --selected: #fff; --on-selected: #0a0c11; --good: #c3f7cb; --wait: #ffe0ad; --bad: #ffcdc8; --lit: var(--l5); --focus: #fff; --mark: #fff; --on-mark: #0a0c11; --knob: #ffffff24; --neck: #262a33; --wheel: #101319; --pill: #fff; --ring: transparent; --heart: var(--l5);
   color-scheme: dark;
 }
 canvas.glow { position: absolute; inset: 0; z-index: -1; display: block; width: 100%; height: 100%; border-radius: inherit; pointer-events: none; }
-.ground[data-light] { position: fixed; border-radius: 0; transition: opacity 240ms; }
+.ground[data-light] { position: fixed; border-radius: var(--corner); transition: opacity 240ms; }
 /* On paper the window itself has no light, only the cards on it. */
 :root[data-theme="light"] .ground[data-light] { display: none; }
 
@@ -15,7 +15,7 @@ canvas.glow { position: absolute; inset: 0; z-index: -1; display: block; width: 
 :root:not([data-palette="neutral"])[data-palette] .ground[data-light] { display: none; }
 /* Nor do its colours come through anywhere: what they would tint is drawn in the ink. */
 :root:not([data-palette="neutral"])[data-palette], :root:not([data-palette="neutral"])[data-palette] [data-light] { --l1: var(--ink0) !important; --l2: var(--ink0) !important; --l3: var(--ink0) !important; --l4: var(--ink0) !important; --l5: var(--ink0) !important; }
-:root:not([data-palette="neutral"])[data-palette] [data-light] { border: 1.5px solid var(--ink0); border-radius: 0; background: var(--surface0); color: var(--ink0); --text: var(--ink0); --dim: var(--ink0); --line: color-mix(in srgb, var(--ink0), transparent 55%); --surface: transparent; --shell: transparent; --hover: color-mix(in srgb, var(--ink0), transparent 85%); --selected: var(--ink0); --on-selected: var(--surface0); --lit: var(--ink0); --good: var(--ink0); --wait: var(--ink0); --bad: var(--ink0); --focus: var(--ink0); --mark: var(--ink0); --on-mark: var(--surface0); --knob: transparent; }
+:root:not([data-palette="neutral"])[data-palette] [data-light] { border: 1.5px solid var(--ink0); border-radius: var(--corner); background: var(--surface0); color: var(--ink0); --text: var(--ink0); --dim: var(--ink0); --line: color-mix(in srgb, var(--ink0), transparent 55%); --surface: transparent; --shell: transparent; --hover: color-mix(in srgb, var(--ink0), transparent 85%); --selected: var(--ink0); --on-selected: var(--surface0); --lit: var(--ink0); --good: var(--ink0); --wait: var(--ink0); --bad: var(--ink0); --focus: var(--ink0); --mark: var(--ink0); --on-mark: var(--surface0); --knob: transparent; }
 :root[data-palette="lcd"] { --ink0: #1e2617; --surface0: #b4c09a; }
 :root[data-palette="amber"] { --ink0: #ffb52e; --surface0: #1f1003; }
 :root[data-palette="blue"] { --ink0: #2523b8; --surface0: #b9bfd6; }

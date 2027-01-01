@@ -10,6 +10,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 /// Highest development stage whose modules exist in this build.
 pub const BUILT_STAGE: u8 = 15;
+/// What is on in Windows until the person decides otherwise: the panel at the side and the dial in the upper corner need
+/// the first two, the button with the use of the AI the third. Tests and measurements begin with nothing.
+const FROM_START: &[ModuleId] = if cfg!(all(windows, not(feature = "selftest"))) {
+    &[ModuleId::Window, ModuleId::System, ModuleId::Agent]
+} else {
+    &[]
+};
 
 pub struct App {
     store: Mutex<Store>,
@@ -23,7 +30,13 @@ pub struct App {
 
 impl App {
     pub fn new(store: Store, platform: Arc<dyn PlatformAdapter>, demo: bool, perf: bool) -> AppResult<Self> {
-        let modules = store.enabled_modules()?.into_iter().filter(|m| m.stage() <= BUILT_STAGE).collect();
+        let mut modules: BTreeSet<_> =
+            store.enabled_modules()?.into_iter().filter(|m| m.stage() <= BUILT_STAGE).collect();
+        for &m in FROM_START.iter().filter(|_| !perf) {
+            if !store.module_decided(m)? {
+                modules.insert(m);
+            }
+        }
         Ok(Self {
             store: Mutex::new(store),
             modules: RwLock::new(modules),
@@ -154,6 +167,12 @@ const READ_ONLY_NOISE: &[&str] = &[
     "apps.icon",
     "dock.get",
     "slide.get",
+    "slide.flow",
+    "taskbar.get",
+    "air.ask",
+    "air.tell",
+    "note.ask",
+    "note.tell",
     "over.list",
     "workflow.list",
     "flow.rules",
@@ -178,6 +197,7 @@ const READ_ONLY_NOISE: &[&str] = &[
     "calc.run",
     "remote.status",
     "share.status",
+    "pomodoro.control",
     "timer.view",
     "agent.status",
     "ai.shown",

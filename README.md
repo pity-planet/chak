@@ -1,8 +1,10 @@
-# Chak (착)
+<p><img src="docs/yhk-wild.svg" alt="yhk.wild" width="260"></p>
+
+# .wildchak
 
 **Slide Over, trackpad gestures and everyday desktop tools in one small app.**
 
-*Chak* (say "chahk") is the Korean sound of something snapping right into place. That is how windows and panels here are meant to feel: they come in from the edge, and they go back the same way.
+*Chak* (착, say "chahk") is the Korean sound of something snapping right into place. That is how windows and panels here are meant to feel: they come in from the edge, and they go back the same way.
 
 [한국어](README.ko.md)
 
@@ -118,3 +120,5 @@ The most useful thing right now is someone with a Windows 11 PC: build it, run i
 ## License
 
 [GPL-3.0-or-later](LICENSE). You may use, change and share Chak. If you distribute a changed version, you must share its source under the same license.
+
+Windows 설치 파일은 `./scripts/release-win.ps1 -Parts DIR -Target BUILD_DIR`로 만들며, 설치 안내는 `dist-win/RELEASE.md`에 있습니다.

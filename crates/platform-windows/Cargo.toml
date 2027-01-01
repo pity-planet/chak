@@ -6,40 +6,59 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# What only the tests of the app need.
+probe = []
+
 [dependencies]
+serde.workspace = true
 ol-core.workspace = true
+ol-near.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# Already here through others: a socket that several programs may listen at.
+sha2 = "0.11"
+socket2 = "0.6"
+# What the direct way to a phone is spoken to with.
+tokio = { version = "1", features = ["sync"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "bmp"] }
+# The same one `windows` is built on; its macro for our own COM objects asks for it by name.
+windows-core = "0.101.0"
+# Comes with `windows` as well; asked for by name to hand a list of our own to the system.
+windows-collections = "0.101.0"
 windows = { version = "0.101.0", features = [
-  "Win32_Foundation", "Win32_System_Time", "Win32_System_Diagnostics_Debug",
-  "Win32_System_WinRT", "Foundation", "UI", "Data_Pdf", "Graphics_Imaging", "Storage_Streams",
+  "Win32_Foundation", "Win32_System_Time", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Pipes", "Win32_System_IO",
+  "Win32_System_WinRT", "ApplicationModel_DataTransfer", "Networking_Connectivity", "Networking_NetworkOperators", "Foundation", "Foundation_Collections", "Storage", "UI", "Data_Pdf", "Graphics_Imaging", "Storage_Streams",
   "Media_Control", "Media_Playback", "Storage_Search", "Media_Core", "Media_MediaProperties", "Media_Transcoding",
   "Win32_Media_Audio_Endpoints",
-  "Win32_Devices_Display",
+  "Devices_Bluetooth", "Devices_Bluetooth_Advertisement", "Devices_Bluetooth_GenericAttributeProfile", "Win32_Networking_WinSock", "Devices_Enumeration",
+  "Win32_Devices_Display", "Win32_Devices_HumanInterfaceDevice", "Win32_UI_Input",
   "Win32_System_Wmi",
-  "Win32_System_Ole",
+  "Win32_System_Ole", "Win32_System_SystemServices",
   "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_StationsAndDesktops",
   "Win32_System_Variant",
   "Win32_UI_Accessibility",
   "Win32_UI_Input_KeyboardAndMouse",
-  "Win32_UI_Input_Ime",
-  "Win32_Storage_FileSystem",
+  "Win32_UI_Input_Ime", "Win32_UI_Controls", "Win32_Devices_Usb", "Win32_Media_MediaFoundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Devices_DeviceAndDriverInstallation",
+  "Win32_Storage_FileSystem", "Win32_Storage_Xps", "Win32_System_JobObjects",
   "Win32_Devices_FunctionDiscovery",
   "Win32_UI_Shell_PropertiesSystem",
   "Win32_System_LibraryLoader",
 
   "Win32_Graphics_Dwm",
-  "Win32_Graphics_Gdi",
+  "Win32_Graphics_DirectWrite", "Win32_Graphics_Gdi", "Win32_Globalization",
   "Win32_Graphics_Imaging",
   "Win32_System_Com_StructuredStorage",
-  "Win32_System_Threading", "Win32_System_Power", "Win32_System_SystemInformation",
+  "Win32_System_Threading", "Win32_System_Power", "Win32_System_Shutdown", "Win32_System_SystemInformation",
   "Win32_Storage_Packaging_Appx",
   "Win32_Storage_EnhancedStorage",
   "Win32_UI_HiDpi",
   "Win32_UI_Shell_Common",
   "Win32_System_Registry",
 
+  "Win32_Networking_WinHttp", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis",
+  "Win32_System_RemoteDesktop", "Win32_System_ProcessStatus",
+  "Media_Ocr", "Media_Editing", "Globalization",
   "Win32_Security_Credentials",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",

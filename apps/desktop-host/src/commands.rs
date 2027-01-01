@@ -22,6 +22,7 @@ pub const PAGES: &[&str] = &[
     "permissions",
     "dock",
     "menubar",
+    "taskbar",
     "panel",
     "windows",
     "music",
@@ -32,7 +33,13 @@ pub const PAGES: &[&str] = &[
     "ring",
     "hotkeys",
     "keys",
+    "share",
+    "usage",
+    "ai",
+    "iphone",
+    "remote",
     "today",
+    "pomodoro",
     "search",
     "files",
     "shot",
@@ -43,11 +50,6 @@ pub const PAGES: &[&str] = &[
     "bureau",
     "flow",
     "operator",
-    "games",
-    "share",
-    "usage",
-    "ai",
-    "remote",
     "look",
     "activity",
     "general",
@@ -55,6 +57,8 @@ pub const PAGES: &[&str] = &[
 
 /// Setting key and its allowed values; the first one is the default.
 const SETTINGS: &[(&str, &[&str])] = &[
+    #[cfg(windows)]
+    ("autoUpdate", &["1", "0"]),
     ("theme", &["dark", "light", "system"]),
     ("motion", &["system", "reduced"]),
     ("contrast", &["system", "high"]),
@@ -112,6 +116,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
             "os": a.platform.os_name(),
             "demo": a.demo,
             "perf": a.perf,
+            "tourStart": store.setting("tour.start")?,
             "paused": a.is_paused(),
             "storage": storage,
             "schemaVersion": store.schema_version()?,
@@ -162,6 +167,17 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
                 }
                 let _ = crate::slide::refresh(&h);
                 let _ = crate::ambient_commands::start(&h);
+            }
+            #[cfg(windows)]
+            {
+                crate::taskbar::refresh(&a);
+                let _ = crate::bar::refresh(&h);
+                let _ = crate::edges::refresh_keys(&a);
+                let _ = crate::gestures::refresh(&h);
+                let _ = crate::media_keys::refresh(&h);
+                let _ = crate::pip::refresh(&h);
+                let _ = crate::slide::refresh_edges(&h);
+                crate::iphone::refresh(&h);
             }
             #[cfg(target_os = "macos")]
             {
@@ -217,6 +233,14 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
         shell::hide(&h)?;
         Ok(json!({ "visible": false }))
     });
+    // Where the system draws no title bar, the page has the buttons of the window.
+    for (name, minimize) in [("surface.minimize", true), ("surface.grow", false)] {
+        let h = handle.clone();
+        r.register(read(name), move |_, args| {
+            parse_args::<NoArgs>(args)?;
+            shell::size(&h, minimize).map(|()| Value::Null)
+        });
+    }
     let h = handle.clone();
     r.register(CommandSpec { sources: UI_AND_HOTKEY, ..write("surface.toggle") }, move |_, args| {
         parse_args::<NoArgs>(args)?;
@@ -235,7 +259,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
         settings(&a)
     });
     let a = app.clone();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     let h = handle.clone();
     r.register(write("settings.set"), move |ctx, args| {
         #[derive(Deserialize)]
@@ -250,7 +274,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
             return Err(AppError::invalid("사용할 수 없는 설정값입니다."));
         }
         a.store().set_setting(&key, &value)?;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         if matches!(key.as_str(), "motion" | "contrast" | "palette") {
             crate::spend::style(&h);
         }
@@ -333,7 +357,7 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
         if id == ModuleId::Recall {
             crate::recall::refresh(&h);
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         if id == ModuleId::System {
             crate::ring::refresh(&h);
             let _ = crate::media_keys::refresh(&h);
@@ -359,6 +383,14 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
             let _ = crate::pip::refresh(&h);
             let _ = crate::gestures::refresh(&h);
             let _ = crate::media_keys::refresh(&h);
+        }
+        #[cfg(windows)]
+        {
+            let _ = crate::bar::refresh(&h);
+            if matches!(id, ModuleId::Window | ModuleId::Focus) {
+                let _ = crate::pip::refresh(&h);
+                let _ = crate::gestures::refresh(&h);
+            }
         }
         let _ = crate::slide::refresh(&h);
         if !a.is_paused() {
@@ -435,15 +467,26 @@ pub fn build_router(handle: &AppHandle, app: &Arc<App>) -> Router {
     crate::shot::register(&mut r, handle);
     #[cfg(windows)]
     {
+        crate::air::register(&mut r, handle);
+        crate::rim::register(&mut r, handle);
+        crate::menu::register(&mut r);
+        crate::pip::register(&mut r, handle);
+        crate::hud::register(&mut r, handle);
+        crate::meter::register(&mut r, handle);
+        crate::gestures::register(&mut r, handle);
+        crate::iphone::register(&mut r, handle);
+        crate::pad::register(&mut r, handle);
+        crate::near::register(&mut r, handle);
+        crate::update_win::register(&mut r, handle);
+        crate::airdrop::register(&mut r, handle);
+        crate::airdrop::begin(handle);
+        crate::edges::register(&mut r, app);
+        crate::slide::register_surface(&mut r);
+        crate::taskbar::register(&mut r, app);
+        crate::bar::register(&mut r, handle);
         for &(_, _, reason, names) in ol_platform_windows::UNAVAILABLE {
             for &name in names {
-                let spec = if name.ends_with(".get")
-                    || matches!(name, "shelf.fit" | "shelf.items" | "shelf.icon" | "shelf.load")
-                {
-                    read(name)
-                } else {
-                    write(name)
-                };
+                let spec = if name.ends_with(".get") { read(name) } else { write(name) };
                 r.register(spec, move |_, _| Err(AppError::unsupported(reason)));
             }
         }
@@ -552,6 +595,16 @@ mod tests {
         let mut all: Vec<_> = WINDOWS.iter().filter(|(_, c)| c.contains(command)).map(|(w, _)| *w).collect();
         all.sort_unstable();
         all
+    }
+
+    #[test]
+    fn usage_probe_is_limited_to_usage_surfaces() {
+        assert_eq!(who("spend.probe"), ["main", "meter", "slide"]);
+    }
+    #[test]
+    fn updates_are_only_offered_in_settings() {
+        assert_eq!(who("update.check"), ["main"]);
+        assert_eq!(who("update.install"), ["main"]);
     }
 
     #[test]

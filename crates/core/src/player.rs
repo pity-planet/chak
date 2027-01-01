@@ -25,6 +25,9 @@ pub enum PlayState {
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
+    #[cfg(windows)]
+    #[serde(skip)]
+    pub excluded_from_music: bool,
     pub state: PlayState,
     pub title: String,
     pub artist: String,
