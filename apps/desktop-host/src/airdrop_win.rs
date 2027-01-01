@@ -160,7 +160,7 @@ fn failure(app: &AppHandle, why: &'static str, count: usize) {
     if held(&RETRIES).fail_many(ORIGIN.elapsed(), count) {
         AUTO.store(false, Ordering::SeqCst);
         let _ = app.state::<Arc<App>>().store().set_setting(ALWAYS, "0");
-        reason(app, "자동 연결 중지 · 10분 동안 세 번 실패해 일반 Wi-Fi로 복원 요청");
+        reason(app, network_reason(&helper::state()).unwrap_or("자동 연결을 중지했습니다. Wi-Fi 연결을 확인해 주세요."));
         say(
             app,
             "에어드롭 자동 연결 중지".into(),
@@ -185,13 +185,25 @@ pub fn release() {
         a.now = "ending";
     }
 }
+fn network_reason(state: &str) -> Option<&'static str> {
+    Some(match state {
+        "failed: net-save-offline" => "Wi-Fi 연결을 확인할 수 없습니다. 이 PC를 Wi-Fi에 연결해 주세요.",
+        "failed: net-save-profile" => "연결한 Wi-Fi를 저장 목록에서 찾지 못했습니다. 저장된 Wi-Fi에 연결해 주세요.",
+        "failed: net-save-scope" => "사용자별 또는 정책으로 관리하는 Wi-Fi 설정을 안전하게 복원할 수 없어 중단했습니다.",
+        "failed: net-save-station" => "Wi-Fi 채널이나 보안 설정을 읽지 못했습니다. 다른 Wi-Fi에 연결해 주세요.",
+        "failed: net-save" => "Wi-Fi 설정을 저장하지 못했습니다. 저장 공간과 권한을 확인해 주세요.",
+        "failed: net-wait" => "시간 안에 Wi-Fi에 다시 연결하지 못했습니다. 공유기 가까이에서 다시 시도해 주세요.",
+        "failed: net" => "Wi-Fi 연결을 준비하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.",
+        _ => return None,
+    })
+}
 fn returned(state: &str) -> bool {
-    matches!(
+    network_reason(state).is_some() || matches!(
         state,
         "off"
             | "failed: radio"
             | "failed: link"
-            | "failed: net"
+
             | "failed: missing firmware"
             | "failed: unsupported card"
     )
@@ -319,13 +331,12 @@ fn fly(app: &AppHandle, automatic: bool) -> AppResult<()> {
         }
         let intentional = held(&AIR).as_ref().is_some_and(|a| a.ends);
         if !intentional && (went.is_err() || state.starts_with("failed") || !returned(&state)) {
-            let why = match state.as_str() {
+            let why = network_reason(&state).unwrap_or_else(|| match state.as_str() {
                 _ if went.as_ref().is_err_and(|e| e == "internet") => "인터넷 없음 · Wi-Fi 복원 후 재시도 대기",
                 "failed: radio" => "라디오 종료 · Wi-Fi 복원 후 재시도 대기",
                 "failed: link" => "AWDL 반복 종료 · 원래 Wi-Fi 복원 요청",
-                "failed: net" => "인터넷 연결 실패 · Wi-Fi 복원 후 재시도 대기",
                 _ => "도우미 연결 실패 · Wi-Fi 복원 확인 중",
-            };
+            });
             failure(&app, why, if state == "failed: link" { 3 } else { 1 });
         } else {
             reason(&app, "");
@@ -343,14 +354,8 @@ fn fly(app: &AppHandle, automatic: bool) -> AppResult<()> {
                 "지원하지 않는 Wi-Fi 카드입니다."
             };
             say(&app, why.into(), "기기 함께 쓰기나 케이블로 보내세요".into(), Vec::new(), 6.0);
-        } else if state == "failed: net" {
-            say(
-                &app,
-                "이 Wi-Fi 연결을 유지할 수 없었습니다.".into(),
-                "인터넷이 다시 연결됐습니다.".into(),
-                Vec::new(),
-                6.0,
-            );
+        } else if let Some(why) = network_reason(&state) {
+            say(&app, "에어드롭을 켜지 못했습니다.".into(), why.into(), Vec::new(), 6.0);
         } else if state != "off" {
             say(&app, "Wi-Fi를 복원하는 중입니다.".into(), "잠시 후 연결을 확인하세요.".into(), Vec::new(), 6.0);
         } else if went.is_err() {
@@ -924,6 +929,10 @@ mod tests {
         }
         assert!(returned("off"));
         assert!(returned("failed: net"));
+        assert!(returned("failed: net-save"));
+        assert!(returned("failed: net-wait"));
+        assert_ne!(network_reason("failed: net-save"), network_reason("failed: net-wait"));
+        assert!(!returned("failed: net-unknown"));
     }
 
     #[test]

@@ -97,7 +97,7 @@ fn name(buf: &[u16]) -> String {
     String::from_utf16_lossy(buf.split(|c| *c == 0).next().unwrap_or_default())
 }
 impl Wlan {
-    fn open(card: &Card) -> Done<(Self, Vec<String>)> {
+    fn open(card: &Card) -> Done<(Self, Vec<(String, u32)>)> {
         let driver = card.says(&DEVPKEY_Device_Driver);
         let path = HSTRING::from(format!(r"SYSTEM\CurrentControlSet\Control\Class\{driver}"));
         let mut id = [0u16; 40];
@@ -122,7 +122,7 @@ impl Wlan {
             let wlan = Self(h, guid);
             check(WlanGetProfileList(h, &guid, None, &mut list))?;
             let rows = std::slice::from_raw_parts((*list).ProfileInfo.as_ptr(), (*list).dwNumberOfItems as usize);
-            let names = rows.iter().map(|r| name(&r.strProfileName)).collect();
+            let names = rows.iter().map(|r| (name(&r.strProfileName), r.dwFlags)).collect();
             WlanFreeMemory(list.cast());
             Ok((wlan, names))
         }
@@ -148,7 +148,7 @@ impl Wlan {
             Some(result)
         }
     }
-    fn station(&self, c: &WLAN_CONNECTION_ATTRIBUTES) -> Option<Vec<u8>> {
+    fn station(&self, c: &WLAN_CONNECTION_ATTRIBUTES, profile: &str) -> Option<Vec<u8>> {
         let a = &c.wlanAssociationAttributes;
         let wanted = a.dot11Ssid.ucSSID.get(..a.dot11Ssid.uSSIDLength as usize)?;
         let mut list = std::ptr::null_mut();
@@ -168,7 +168,7 @@ impl Wlan {
             current
         };
         let tap = fs::read_to_string(home().join("tap.txt")).ok()?;
-        let xml = self.profile(&name(&c.strProfileName), WLAN_PROFILE_GET_PLAINTEXT_KEY).ok()?;
+        let xml = self.profile(profile, WLAN_PROFILE_GET_PLAINTEXT_KEY).ok()?;
         config(
             wanted,
             chosen.dot11Bssid,
@@ -185,30 +185,45 @@ fn saved() -> PathBuf {
     home().join(r"key\saved")
 }
 
-pub fn save(card: &Card) -> Done<bool> {
-    let (w, names) = Wlan::open(card)?;
-    let current = w.current();
-    let former = current.as_ref().map(|c| name(&c.strProfileName)).filter(|n| names.contains(n));
-    let Some(text) = current.as_ref().filter(|_| former.is_some()).and_then(|c| w.station(c)) else { return Ok(false) };
+// The service can restore only all-user profiles. Never widen a user's profile
+// to all users or guess a password from another profile with a similar SSID.
+fn connected_profile(names: &[(String, u32)], active: &str) -> Done<String> {
+    if names.iter().any(|(_, flags)| flags & (WLAN_PROFILE_USER | WLAN_PROFILE_GROUP_POLICY) != 0) {
+        return Err("net-save-scope".into());
+    }
+    let mut matches = names.iter().filter(|(n, _)| !n.is_empty() && n.eq_ignore_ascii_case(active));
+    let Some((n, _)) = matches.next() else { return Err("net-save-profile".into()) };
+    if matches.next().is_some() {
+        return Err("net-save-profile".into());
+    }
+    Ok(n.clone())
+}
+
+pub fn save(card: &Card) -> Done {
+    let (w, names) = Wlan::open(card).map_err(|_| "net-save")?;
+    let c = w.current().ok_or("net-save-offline")?;
+    let former = connected_profile(&names, &name(&c.strProfileName))?;
+    let text = w.station(&c, &former).ok_or("net-save-station")?;
     let mut profiles = Vec::new();
-    for n in names {
-        let xml = w.profile(&n, 0)?;
+    for (n, _) in names {
+        let xml = w.profile(&n, 0).map_err(|_| "net-save")?;
         profiles.push((n, xml));
     }
     if !profiles.is_empty() {
-        let bytes = serde_json::to_vec(&(former, profiles)).map_err(at("profiles"))?;
+        let bytes = serde_json::to_vec(&(Some(former), profiles)).map_err(|_| "net-save")?;
         // Publish the complete set without replacing a pending recovery.
         let tmp = saved().with_extension("tmp");
-        fs::write(&tmp, bytes).map_err(at("profiles"))?;
+        fs::write(&tmp, bytes).map_err(|_| "net-save")?;
         let result = fs::hard_link(&tmp, saved());
         let _ = fs::remove_file(tmp);
-        result.map_err(at("profiles"))?;
+        result.map_err(|_| "net-save")?;
     }
     if fs::write(file(), text).is_err() {
         clear()?;
-        return Ok(false);
+        fs::remove_file(saved()).map_err(at("profiles"))?;
+        return Err("net-save".into());
     }
-    Ok(true)
+    Ok(())
 }
 
 pub fn restore(card: &Card) -> Done {
@@ -235,7 +250,8 @@ fn retry(e: &str) -> bool {
 }
 
 fn put_back(card: &Card, former: Option<&str>, profiles: &[(String, String)], last: bool) -> Done {
-    let (w, existing) = Wlan::open(card)?;
+    let (w, entries) = Wlan::open(card)?;
+    let existing: Vec<_> = entries.into_iter().map(|(name, _)| name).collect();
     let mut order = Vec::new();
     let mut pending = None;
     let mut remember = |code| {
@@ -281,7 +297,7 @@ fn put_back(card: &Card, former: Option<&str>, profiles: &[(String, String)], la
         }
     }
     let now = Wlan::open(card)?.1;
-    if profiles.iter().any(|(n, _)| !now.contains(n)) {
+    if profiles.iter().any(|(n, _)| !now.iter().any(|(name, _)| name == n)) {
         return Err("not all profiles are back".into());
     }
     Ok(())
@@ -290,6 +306,17 @@ fn put_back(card: &Card, former: Option<&str>, profiles: &[(String, String)], la
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connected_profile_must_be_restorable() {
+        let all = [("Home 2".to_string(), 0)];
+        assert_eq!(connected_profile(&all, "home 2").unwrap(), "Home 2");
+        assert!(connected_profile(&all, "Home").is_err());
+        assert!(connected_profile(&all, "").is_err());
+        assert!(connected_profile(&[], "Home").is_err());
+        let user = [("Home".to_string(), WLAN_PROFILE_USER)];
+        assert_eq!(connected_profile(&user, "Home").unwrap_err(), "net-save-scope");
+    }
     #[test]
     fn interface_not_ready() {
         for code in [5023, 2, 1168, 21] {

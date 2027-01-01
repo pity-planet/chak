@@ -475,7 +475,7 @@ fn speak(card: &Card, stop: &Flag, alive: &Flag) -> Done {
             break;
         }
         if expired {
-            end = Err("net".into());
+            end = Err("net-wait".into());
             break;
         }
         if !joined && connected {
@@ -572,9 +572,9 @@ pub fn run() -> Done {
     wlan::restore(&card)?;
     card.check(&home())?;
     crate::tap::check_selected()?;
-    let went = if !wlan::save(&card)? {
-        Err("net".into())
-    } else if stop.is_up() {
+    // No driver change or reconnect when the snapshot could not be made.
+    wlan::save(&card)?;
+    let went = if stop.is_up() {
         Ok(())
     } else {
         card.lend().and_then(|()| speak(&card, &stop, &alive))

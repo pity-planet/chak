@@ -115,6 +115,7 @@
     "iphone.devices",
     "iphone.direct",
     "iphone.disconnect",
+    "iphone.drive",
     "iphone.get",
     "iphone.hush",
     "iphone.learn",

@@ -311,3 +311,10 @@ Windows 전용 설정에 PhoneSetup.svelte와 near.check, near.setup 계약을 �
 - apps/desktop-ui/src/Ambient.svelte, apps/desktop-ui/src/lib/api.ts — 바탕 선택 입력 제거. Windows 아이콘 영역 이벤트를 받으면 리모컨 위치 재계산.
 - apps/desktop-host/src/ambient_commands.rs — 최근 그림 12개를 메모리에서만 재사용. Windows 전용 큐와 바탕 아이콘 처리에는 cfg(windows) 적용.
 - apps/desktop-ui/ambient-scenes.mjs — 카드 외곽, 겹치는 제목, 재생 순서와 장식 카드 구분 시험. Windows Edge 전용. Mac 실기 미확인.
+
+## 0.6.8 · 아이폰 화면과 에어드롭
+
+- 공통 버전 파일은 Cargo.toml, Cargo.lock, apps/desktop-host/tauri.conf.json입니다. 워크스페이스와 앱 버전을 0.6.8로 올렸습니다.
+- apps/desktop-ui/src/settings/Iphone.svelte에서 화면 열기와 선택한 기기 조작을 나눴습니다. Windows의 iphone.drive 명령과 PC 복귀 단축키가 들어 있어 맥에서 병합할 때 플랫폼 분기를 확인하세요. 같은 파일의 에어드롭 재시도는 airdrop.air를 호출합니다.
+- apps/desktop-ui/src/lib/api.ts의 AirDrop에 선택 필드 reason을 추가했습니다. Windows 도우미가 보내는 한국어 안내입니다. 맥에서는 이 필드를 생략할 수 있습니다.
+- Windows 전용 변경은 apps/desktop-host/src/{windows.json,iphone_win.rs,airdrop_win.rs}, apps/air-helper/src/{card.rs,wlan.rs}입니다. 맥 동작은 확인하지 않았습니다.

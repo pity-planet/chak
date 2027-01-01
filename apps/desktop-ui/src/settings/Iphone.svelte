@@ -92,7 +92,7 @@
     <h2>무선으로 바로 연결 (iOS 27 이상)</h2>
     <div class="group">
       {#if near.issue}<div class="row" role="alert">{near.issue}</div>{/if}
-      <div class="row"><span class="grow">{near.pin ? "아이폰에 이 숫자를 넣으세요" : near.paired ? "아이폰을 페어링했습니다" : "이 PC는 아직 페어링하지 않았습니다"}<span class="note">{near.pin ? "아이폰에 나온 칸에 넣으면 끝납니다" : near.issue ? "" : near.waits ? "케이블을 그대로 두세요" : near.paired ? "아래 ‘열기’를 누르세요" : "아이폰을 케이블로 연결하세요"}</span></span>
+      <div class="row"><span class="grow">{near.pin ? "아이폰에 이 숫자를 넣으세요" : near.paired ? "아이폰을 페어링했습니다" : "이 PC는 아직 페어링하지 않았습니다"}<span class="note">{near.pin ? "아이폰에 나온 칸에 넣으면 끝납니다" : near.issue ? "" : near.waits ? "케이블을 그대로 두세요" : near.paired ? "아래 ‘아이폰 화면 열기’를 누르세요" : "아이폰을 케이블로 연결하세요"}</span></span>
         {#if near.pin}<b class="pin">{near.pin}</b>{:else if near.waits}<State tone="wait" text="아이폰을 기다리는 중" />{:else}<button class={["btn", { strong: !near.paired }]} type="button" onclick={() => act(async () => { near = await call("near.pair", {}); })}>{near.paired ? "다시 페어링 시작" : "시작"}</button>{/if}</div>
     </div>
   {/if}
@@ -114,11 +114,12 @@
   {/if}
   <h2>화면과 조작</h2>
   <div class="group">
-    <div class="row"><span class="grow">아이폰 화면 받기<span class="note" id="why-screen">{near?.paired ? "아이폰을 열면 화면이 Slide Over로 나옵니다" : s.receiver ? "아이폰에서 제어 센터 › 화면 미러링 › .wildchak을 누르면 화면이 Slide Over로 나옵니다" : "AirPlay 수신기(UxPlay)가 없습니다. 위에서 페어링을 마치면 수신기 없이 화면을 볼 수 있습니다. 지금은 조작만 됩니다"}</span></span>
+    <div class="row"><span class="grow">아이폰 화면 받기<span class="note" id="why-screen">{near?.paired ? "아이폰을 열면 화면이 Slide Over로 나옵니다" : s.receiver ? "아이폰에서 제어 센터 › 화면 미러링 › .wildchak을 누르면 화면이 Slide Over로 나옵니다" : "AirPlay 수신기(UxPlay)가 없습니다. 위에서 페어링을 마치면 수신기 없이 화면을 볼 수 있습니다."}</span></span>
       {#if s.receiver && s.screen}<State tone={s.seen ? "good" : "wait"} text={s.seen ? (s.hands ? "화면과 조작 연결됨" : "화면 연결됨") : "기다리는 중"} />{/if}
       <Switch checked={s.screen && s.receiver} disabled={!s.receiver} label="아이폰 화면 받기" describedby="why-screen" onchange={(screen) => set({ screen })} /></div>
       <div class="row"><span class="grow">이 모니터의 아이폰 크기</span><button class="btn" type="button" onclick={() => set({ actual: true })}>실물 크기로</button></div>
-    <div class="row"><span class="grow">아이폰 열기<span class="note">{s.receiver ? "마우스를 아이폰 화면에 올리면 아이폰을, 밖으로 빼면 PC를 씁니다." : "Ctrl+Alt+마침표(숫자판 점 포함)를 누르면 PC로 돌아옵니다."}</span></span><button class="btn strong" type="button" onclick={() => act(async () => { await call("iphone.open", {}); })}>열기</button></div>
+    <div class="row"><span class="grow">Slide Over<span class="note">페어링한 아이폰 화면을 이 PC에서 봅니다.</span></span><button class="btn strong" type="button" onclick={() => act(async () => { await call("iphone.open", {}); })}>아이폰 화면 열기</button></div>
+    <div class="row"><span class="grow">{s.name || "선택한 기기"}<span class="note">Ctrl+Alt+마침표를 누르면 PC로 돌아옵니다.</span></span><button class="btn" type="button" onclick={() => act(async () => { await call("iphone.drive", { on: true }); })}>마우스와 키보드로 조작</button></div>
     {#if s.receiver && !near?.paired}<div class="row"><span class="grow">저절로 연결<span class="note">{s.reach ? "아이폰을 열면 Chak이 화면 미러링을 대신 누릅니다. 아이폰의 잠금이 풀려 있어야 합니다" : s.seen ? "아이폰이 5초쯤 스스로 움직이며 화면 미러링 단추를 찾습니다" : "처음 한 번은 아이폰에서 직접 연결하세요. 그다음 여기서 켤 수 있습니다"}</span></span><button class="btn" type="button" disabled={!s.seen || !s.hands} onclick={() => act(async () => { await call("iphone.learn", {}); })}>{s.reach ? "다시 찾기" : "켜기"}</button></div>{/if}
     {#if near?.paired}<div class="row"><span class="grow">파일과 복사<span class="note">파일을 아이폰 화면에 놓으면 아이폰으로 갑니다. 아이폰에서 꾹 누른 것을 창 밖으로 끌면 PC로 옵니다. 복사한 것은 양쪽에서 바로 붙여넣을 수 있습니다</span></span></div>
     {:else}<div class="row"><span class="grow">아이폰에서 할 일<span class="note">마우스를 쓰려면 설정 › 손쉬운 사용 › 터치 › AssistiveTouch를 켜세요. 키보드는 바로 됩니다</span></span></div>{/if}
@@ -130,6 +131,10 @@
       <div class="row"><span class="grow">아이폰과 아이패드<span class="note" id="why-air">{drop.air === "on" ? "아이폰의 공유 › AirDrop에서 Chak을 고르세요." : drop.air === "standby" ? "이 PC는 보이지 않습니다. 다시 켜면 바로 쓸 수 있습니다." : drop.ready ? "아이폰은 설정 › 일반 › AirDrop을 ‘모든 사람’으로 두세요." : drop.can ? "준비하려면 관리자 허용이 필요합니다." : "이 앱에 Wi-Fi 카드를 다루는 부품이 없습니다."}{#if drop.ready || drop.can} 처음 켤 때만 인터넷이 10~20초 동안 끊깁니다. 끄면 인터넷 연결을 유지한 채 대기합니다.{/if}</span></span>
         {#if drop.air !== "off"}<State tone={drop.air === "on" ? "good" : "wait"} text={AIR[drop.air]} />{/if}
         {#if drop.ready}<Switch checked={drop.air === "on"} disabled={drop.air === "ending"} label="아이폰과 아이패드와 에어드롭" describedby="why-air" onchange={(on) => act(async () => { drop = await call("airdrop.air", { on }); })} />{:else if drop.can}<button class="btn strong" type="button" disabled={preparing} onclick={prepare}>{preparing ? "준비 중…" : setupError ? "다시 시도" : "준비하기"}</button>{/if}</div>
+      {#if drop.ready && drop.air === "off" && drop.reason}
+        <div class="row"><span class="grow" role="status">{drop.reason}</span>
+          <button class="btn" type="button" onclick={() => act(async () => { drop = await call("airdrop.air", { on: true }); })}>다시 시도</button></div>
+      {/if}
       {#if drop.ready}<div class="row"><span class="grow">항상 켜 두기<span class="note">Chak을 시작할 때 Wi-Fi 카드를 연결합니다. 이때 인터넷이 잠시 끊길 수 있습니다. 절전이나 Wi-Fi 변경 후에는 최대 세 번 다시 시도합니다.</span>{#if problem}<span class="note" role="alert">{problem}</span>{/if}</span><Switch checked={drop.always} disabled={saving || drop.air === "ending"} label="항상 켜 두기" onchange={always} /></div>{/if}
       {#if drop.old && drop.air === "off"}<div class="row"><span class="grow">새 에어드롭 도우미가 있습니다</span><button class="btn" type="button" disabled={preparing} onclick={prepare}>{preparing ? "업데이트 중…" : setupError ? "다시 시도" : "업데이트"}</button></div>{/if}
       {#if setupError}

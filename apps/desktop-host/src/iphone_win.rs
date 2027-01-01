@@ -169,7 +169,7 @@ fn view(app: &AppHandle) -> Value {
     let p = prefs(app.state::<Arc<App>>().inner());
     let phone = app.state::<Phone>();
     let s = phone.state();
-    json!({ "missingPair": p.on && (s.status==Some(Status::Missing) || p.device.is_none() && !matches!(s.status,Some(Status::On | Status::Refused))), "on": p.on, "screen": p.screen, "receiver": spoken(&p) || mirror::receiver_there(), "seen": s.window.is_some(),
+    json!({ "missingPair": p.on && (s.status==Some(Status::Missing) || p.device.is_none() && !matches!(s.status,Some(Status::On | Status::Refused))), "on": p.on, "screen": p.screen, "receiver": mirror::near() || mirror::receiver_there(), "seen": s.window.is_some(),
             "hands": s.hands, "reach": p.reach.is_some(), "words": p.words, "quiet": p.quiet, "status": s.status.unwrap_or(Status::Off),
             "name": s.name, "battery": s.battery, "notices": s.notices })
 }
@@ -177,9 +177,38 @@ fn changed(app: &AppHandle) {
     app.state::<Arc<App>>().bus.publish("iphone.changed", None, view(app));
 }
 
-/// Whether the phone that is meant is one that can be spoken to directly.
-fn spoken(p: &Prefs) -> bool {
-    !p.is_tablet() && mirror::near()
+#[derive(Debug, PartialEq)]
+enum Screen {
+    Direct,
+    Receiver,
+    Wait,
+    Pair,
+}
+
+fn screen_for(p: &Prefs, paired: bool, receiver: bool) -> Screen {
+    if paired {
+        Screen::Direct
+    } else if receiver {
+        Screen::Receiver
+    } else if p.model.starts_with("iPhone") || p.known.values().any(|k| k.model.starts_with("iPhone")) {
+        Screen::Wait
+    } else {
+        Screen::Pair
+    }
+}
+
+#[test]
+fn screen_with_tablet_selected() {
+    let mut p = Prefs::default();
+    p.model = "iPhone14,7".to_owned();
+    p.device = Some("phone".to_owned());
+    p.turn_to("tablet", "iPad13,4");
+    assert_eq!(screen_for(&p, true, false), Screen::Direct);
+    assert_eq!(screen_for(&p, true, true), Screen::Direct);
+    assert_eq!(screen_for(&p, false, true), Screen::Receiver);
+    assert_eq!(screen_for(&p, false, false), Screen::Wait);
+    assert_eq!(p.device.as_deref(), Some("tablet"));
+    assert_eq!(screen_for(&Prefs::default(), false, false), Screen::Pair);
 }
 /// For which device the helper runs now.
 static RUNS: Mutex<Option<(Option<String>, bool)>> = Mutex::new(None);
@@ -212,9 +241,11 @@ fn refresh_screen(app: &AppHandle, a: &App) {
     let caps = a.store().setting("caps_hangul").ok().flatten().as_deref() == Some("1");
     let real = !a.demo || std::env::var_os("OL_PHONE_STAND_IN").is_some();
     // A phone that has agreed is spoken to directly; a demo never does that.
-    let near = !a.demo && spoken(&p);
+    let route = screen_for(&p, !a.demo && mirror::near(), mirror::receiver_there());
+    let near = route == Screen::Direct;
     let device = if near { Some(mirror::NEAR.to_owned()) } else { p.device };
-    let wanted = (p.screen && real && !a.is_paused() && (near || mirror::receiver_there())).then_some((device, caps));
+    let wanted = (p.screen && real && !a.is_paused() && matches!(route, Screen::Direct | Screen::Receiver))
+        .then_some((device, caps));
     let mut runs = RUNS.lock().unwrap_or_else(PoisonError::into_inner);
     if *runs == wanted {
         return;
@@ -228,7 +259,7 @@ fn refresh_screen(app: &AppHandle, a: &App) {
     if let Some((device, caps)) = &wanted {
         mirror::set_size(p_size);
         let h = app.clone();
-        mirror::start(device.as_deref(), &model, pace, *caps, Arc::new(move |s| came(&h, s)));
+        mirror::start(device.as_deref(), if near { "" } else { &model }, pace, *caps, Arc::new(move |s| came(&h, s)));
     }
     *runs = wanted;
 }
@@ -293,7 +324,8 @@ fn came(app: &AppHandle, said: mirror::Said) {
                         if !mirror::is(id) {
                             break;
                         }
-                        run = weak_run(run, iphone::strength());
+                        // The Bluetooth signal may belong to the selected tablet.
+                        run = weak_run(run, if prefs(&a).is_tablet() { None } else { iphone::strength() });
                         if !mirror::is(id) {
                             break;
                         }
@@ -333,7 +365,12 @@ fn came(app: &AppHandle, said: mirror::Said) {
             return;
         }
         mirror::Said::Turned => return crate::over::phone_turned(app),
-        mirror::Said::Model(m) => return keep(app, |p| p.model = m),
+        mirror::Said::Model(m) => {
+            if !direct_screen() || !prefs(&app.state::<Arc<App>>()).is_tablet() {
+                keep(app, |p| p.model = m);
+            }
+            return;
+        }
         mirror::Said::Pace(n) => return keep(app, |p| p.pace = n),
         mirror::Said::Moved => {
             if let Ok(size) = selected(app).and_then(|id| on_display(app, &id)) {
@@ -426,7 +463,7 @@ fn came(app: &AppHandle, said: mirror::Said) {
             ACTIVE.store(on, std::sync::atomic::Ordering::SeqCst);
             app.state::<Phone>().state().hands = on;
             let p = prefs(&app.state::<Arc<App>>());
-            if on && p.reach.is_none() && !p.asked && !spoken(&p) {
+            if on && p.reach.is_none() && !p.asked && !direct_screen() {
                 offer(app);
             }
         }
@@ -448,7 +485,7 @@ fn came(app: &AppHandle, said: mirror::Said) {
 fn meant(app: &AppHandle, narrow: f64) {
     let a = app.state::<Arc<App>>().inner().clone();
     let mut p = prefs(&a);
-    if a.demo || mirror::is_of(narrow, &p.model) || spoken(&p) {
+    if a.demo || mirror::is_of(narrow, &p.model) || direct_screen() {
         return;
     }
     let all = iphone::devices();
@@ -577,18 +614,23 @@ fn open(app: &AppHandle) -> AppResult<()> {
     if app.state::<Phone>().state().window.is_some() {
         return crate::over::phone_show(app);
     }
-    let near = spoken(&prefs(&a));
-    if !near
-        && !a.demo
-        && !prefs(&a).is_tablet()
-        && matches!(mirror::keys(), Ok(k) if k.as_ref().is_none_or(|k| !k.paired()))
-    {
-        pair_prompt(app, "이 PC는 아직 페어링하지 않았습니다.");
+    if a.is_paused() {
+        say(app, About::Phone, "Chak이 일시 정지 상태입니다.", "일시 정지를 풀고 다시 열어 주세요.", 9.0);
         return Ok(());
     }
-    if !near && !mirror::receiver_there() {
-        return drive_phone(app);
-    }
+    let p = prefs(&a);
+    let near = match screen_for(&p, !a.demo && mirror::near(), mirror::receiver_there()) {
+        Screen::Direct => true,
+        Screen::Receiver => false,
+        Screen::Wait => {
+            say(app, About::Phone, "아이폰을 기다리고 있습니다.", "아이폰 화면을 켜고 가까이 두세요.", 12.0);
+            return Ok(());
+        }
+        Screen::Pair => {
+            pair_prompt(app, "화면 수신기가 없고 아이폰 페어링을 확인할 수 없습니다.");
+            return Ok(());
+        }
+    };
     if !prefs(&a).screen {
         let p = Prefs { screen: true, ..prefs(&a) };
         a.store().set_setting(PREFS, &json!(p).to_string())?;
@@ -596,7 +638,7 @@ fn open(app: &AppHandle) -> AppResult<()> {
     }
     refresh_screen(app, &a);
     if near {
-        say(app, About::Phone, "아이폰", "아이폰 화면을 켜세요.", 6.0);
+        say(app, About::Phone, "아이폰을 기다리고 있습니다.", "아이폰 화면을 켜고 가까이 두세요.", 6.0);
         mirror::open();
         return Ok(());
     }

@@ -68,3 +68,5 @@
 - INF UTF-16 변환에 as_chunks 적용. 외부 Clippy 확인 대기 — apps/air-helper/src/setup.rs:120
 - ambient 미사용 권한 2개 제거, 권한 시험 3개 통과. 외부 통합 확인 대기 — apps/desktop-host/src/windows.json:505
 - 달력 narrow 조건을 class 배열로 변경. 외부 Svelte 경고 확인 대기 — apps/desktop-ui/src/Shelf.svelte:349
+- 147 · 0.6.8 화면 열기와 입력 조작 분리, 아이패드 선택 시험 통과. 실기기에서 Slide Over·단축키·수신기 확인 → apps/desktop-host/src/iphone_win.rs:188,623, apps/desktop-ui/src/settings/Iphone.svelte:121. 남은 작업 148의 실기 확인.
+- 148 · 0.6.8 저장 실패와 재연결 시간 초과 구분, 설정에서 다시 시도, 프로필 판정 시험 통과. 실제 실패 단계와 복원 여부 미확인 → apps/air-helper/src/card.rs:478,576, wlan.rs:190, apps/desktop-host/src/airdrop_win.rs:188.

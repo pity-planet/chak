@@ -239,7 +239,7 @@ export interface NearState { phones?: [string, string][]; issue?: string | null;
 /** The network this computer makes for phones and tablets. Windows only. */
 export interface DirectState { on: boolean; guests: number; name: string; svg: string }
 /** Windows only. `air`: the Wi-Fi card lent to it, which takes the network away meanwhile; `left`: seconds until that ends by itself. */
-export interface AirDrop { on: boolean; always: boolean; old: boolean; ready: boolean; can: boolean; net: boolean; air: "off" | "starting" | "standby" | "on" | "ending"; left: number | null; around: { name: string; at: string }[] }
+export interface AirDrop { on: boolean; always: boolean; old: boolean; ready: boolean; can: boolean; net: boolean; air: "off" | "starting" | "standby" | "on" | "ending"; reason?: string; left: number | null; around: { name: string; at: string }[] }
 /** A screen of this computer on a tablet. Windows only. */
 export interface PadState { on: boolean; seen: boolean; address: string; svg: string }
 export interface Iphone {
