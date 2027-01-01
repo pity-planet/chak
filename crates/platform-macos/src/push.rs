@@ -234,6 +234,7 @@ fn moved(m: MainThreadMarker, e: &NSEvent) {
     let p = from_appkit(NSRect::new(NSEvent::mouseLocation(), NSSize::ZERO), m);
     let at = BEGAN.with(Instant::elapsed);
     let (dx, dy) = (e.deltaX(), e.deltaY());
+    crate::control::push::moved(p.x, p.y, dx, dy, at);
     let all: Vec<_> = ZONES.with_borrow(|z| z.iter().flatten().cloned().collect());
     for w in all {
         let z = &w.zone;
@@ -282,10 +283,11 @@ fn moved(m: MainThreadMarker, e: &NSEvent) {
 /// Replaces what an owner offers. An empty list ends it, and with the last one nothing is watched any more.
 pub fn set(m: MainThreadMarker, owner: Owner, zones: &[Zone], call: Call) {
     let new = zones.iter().map(|z| Rc::new(Watched { zone: *z, call: call.clone(), push: RefCell::default() }));
-    let any = ZONES.with_borrow_mut(|z| {
-        z[owner as usize] = new.collect();
-        z.iter().any(|z| !z.is_empty())
-    });
+    ZONES.with_borrow_mut(|z| z[owner as usize] = new.collect());
+    monitor(m);
+}
+pub(crate) fn monitor(m: MainThreadMarker) {
+    let any = crate::control::push::enabled() || ZONES.with_borrow(|z| z.iter().any(|z| !z.is_empty()));
     MOUSE.with_borrow_mut(|all| {
         if !any {
             for monitor in all.drain(..) {

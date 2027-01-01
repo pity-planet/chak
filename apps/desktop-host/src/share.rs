@@ -4,6 +4,10 @@
 use crate::app::App;
 use crate::commands::{read, write, NoArgs};
 use ol_core::{parse_args, vault::SecretVault, AppError, AppResult, CommandSpec, ErrorCode, ModuleId, Router};
+#[cfg(target_os = "macos")]
+use ol_platform_macos::control as desktop;
+#[cfg(windows)]
+use ol_platform_windows as desktop;
 use ol_remote::Identity;
 use ol_share::files::Offer;
 use ol_share::{Clip, Home, Peer, Share, Transfer, Way, PORT};
@@ -15,12 +19,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
-#[cfg(windows)]
 #[path = "share_board.rs"]
 mod board;
 #[cfg(windows)]
 #[path = "share_tablet.rs"]
 mod tablet;
+#[cfg(target_os = "macos")]
+mod tablet {
+    pub const ID: &str = "tablet";
+}
 const PEERS: &str = "share_peers";
 const INBOX: &str = "share_inbox";
 pub const ACCOUNT: &str = "share-key";
@@ -61,12 +68,9 @@ pub struct Shares {
     #[cfg(windows)]
     pad_at: Mutex<(i32, i32)>,
     active: Mutex<Option<String>>,
-    #[cfg(windows)]
     cancel_turn: std::sync::atomic::AtomicU64,
     peers: Mutex<Option<Vec<Peer>>>,
-    #[cfg(windows)]
     desks: Mutex<std::collections::BTreeMap<String, ol_share::desk::Desk>>,
-    #[cfg(windows)]
     monitors: Mutex<Vec<ol_share::desk::Screen>>,
     key: Mutex<Option<Identity>>,
     /// The number of the clipboard after something was put there from another computer. Held while that is done.
@@ -88,16 +92,13 @@ impl Shares {
             app: app.clone(),
             share: Mutex::default(),
             active: Mutex::default(),
-            #[cfg(windows)]
             cancel_turn: Default::default(),
             #[cfg(windows)]
             pad: Mutex::default(),
             #[cfg(windows)]
             pad_at: Mutex::new((30000, 0)),
             peers: Mutex::default(),
-            #[cfg(windows)]
             desks: Mutex::default(),
-            #[cfg(windows)]
             monitors: Mutex::default(),
             key: Mutex::default(),
             own: Mutex::default(),
@@ -143,6 +144,11 @@ impl Shares {
     pub fn refresh(self: &Arc<Self>) -> AppResult<()> {
         let mut share = lock(&self.share);
         if !self.wanted() {
+            #[cfg(target_os = "macos")]
+            {
+                self.cancel_turn.fetch_add(1, Ordering::SeqCst);
+                desktop::drive::interrupt();
+            }
             if let Some(s) = share.take() {
                 s.stop();
             }
@@ -178,6 +184,14 @@ impl Shares {
         self.changed();
         Ok(())
     }
+    #[cfg(target_os = "macos")]
+    pub fn interrupt(&self) {
+        self.cancel_turn.fetch_add(1, Ordering::SeqCst);
+        desktop::drive::interrupt();
+        if let Some(s) = lock(&self.share).as_ref() {
+            s.let_go();
+        }
+    }
     /// Awake again: the connections from before are gone.
     pub fn wake(&self) {
         if let Some(s) = lock(&self.share).clone() {
@@ -190,7 +204,6 @@ impl Shares {
         let (me, of) = (self.clone(), of.clone());
         std::thread::spawn(move || {
             let count = || me.app.platform.clipboard_count();
-            #[cfg(windows)]
             if !me.app.demo {
                 let (weak, owner) = (of.clone(), me.clone());
                 std::thread::spawn(move || {
@@ -291,17 +304,19 @@ impl Shares {
             .is_some_and(|s| s.status().transfers.iter().any(|t| matches!(t.state, "waiting" | "moving")))
     }
 
-    #[cfg(windows)]
     fn edges(self: &Arc<Self>) {
-        use ol_platform_windows::{drive, push};
+        use desktop::{drive, push};
         let mut sides = Vec::new();
+        #[cfg(windows)]
         let mut drops = Vec::new();
         if let Ok(s) = self.running() {
             let layout = self.board();
+            #[cfg(windows)]
             self.tablet_edges(&layout, &mut sides);
             let linked = s.status().linked;
             for p in self.peers().into_iter().filter(|p| p.side != 0 && linked.contains(&p.id)) {
                 let Some(group) = layout.get(&p.id) else { continue };
+                #[cfg(windows)]
                 if group.known && group.desk.files && !self.app.demo {
                     for (seam, ..) in board::seams(&layout[""].desk.screens, group) {
                         let peer = p.clone();
@@ -363,7 +378,15 @@ impl Shares {
                                 {
                                     return Ok(());
                                 }
+                                #[cfg(target_os = "macos")]
+                                let turn = me.cancel_turn.load(Ordering::SeqCst);
+                                #[cfg(target_os = "macos")]
+                                drive::check()?;
                                 let line = share.reach(&peer.id)?;
+                                #[cfg(target_os = "macos")]
+                                if turn != me.cancel_turn.load(Ordering::SeqCst) {
+                                    return Ok(());
+                                }
                                 if drive::is_on()
                                     || share.receiving_input()
                                     || !line.desk
@@ -390,12 +413,16 @@ impl Shares {
                                 crate::alarm::say(
                                     &me.handle,
                                     crate::alarm::Note {
+                                        #[cfg(windows)]
                                         about: crate::alarm::About::Phone,
+                                        #[cfg(target_os = "macos")]
+                                        about: crate::alarm::About::Trouble,
                                         title: "기기를 조작할 수 없습니다.".into(),
                                         text: e.message,
                                         buttons: Vec::new(),
                                         hold: Some(4.),
                                         page: "share",
+                                        #[cfg(windows)]
                                         open: None,
                                     },
                                 );
@@ -407,6 +434,7 @@ impl Shares {
                 }
             }
         }
+        #[cfg(windows)]
         ol_platform_windows::catch::file_edges(drops);
         push::neighbours(sides);
     }
@@ -422,11 +450,8 @@ impl Shares {
                 json!({ "id": p.id, "name": p.name, "system": p.system, "clipboard": p.clipboard, "ask": p.ask, "hands": p.hands, "side": p.side, "pressure": p.pressure.max(46), "linked": linked })
             })
             .collect();
-        #[cfg(windows)]
         let board = self.board();
         let driving = lock(&self.active).clone();
-        #[cfg(not(windows))]
-        let board = Value::Null;
         json!({ "driving":driving,"board":board, "running": share.is_some(), "name": self.name(), "peers": peers, "inbox": self.inbox(), "now": status })
     }
     /// From the menu of the file manager. What goes wrong is said on the page, since nothing else is open.
@@ -469,27 +494,27 @@ impl Shares {
 }
 
 impl Home for Shares {
-    #[cfg(windows)]
     fn identify(&self, _peer: &Peer) {
         if !self.app.demo && self.wanted() && !self.app.platform.is_locked() {
             static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
             let mut last = lock(&LAST);
             if last.is_none_or(|t| t.elapsed() >= Duration::from_secs(3)) {
                 *last = Some(std::time::Instant::now());
-                ol_platform_windows::displays::identify();
+                desktop::displays::identify();
             }
         }
     }
-    #[cfg(windows)]
     fn desk(&self, peer: &Peer, offset: Option<(i32, i32)>) -> ol_share::desk::Desk {
         if self.app.demo || self.app.is_paused() || !self.wanted() || self.app.platform.is_locked() {
             return Default::default();
         }
         if let Some((x, y)) = offset.filter(|(x, y)| x.unsigned_abs() <= 500000 && y.unsigned_abs() <= 500000) {
             let _ = self.position(peer, -x, -y);
+            #[cfg(target_os = "macos")]
+            self.changed();
         }
         ol_share::desk::Desk {
-            screens: board::here(),
+            screens: board::reported(),
             pointer: peer.hands,
             keyboard: peer.hands,
             clipboard: peer.clipboard,
@@ -607,11 +632,9 @@ impl Home for Shares {
         }
         *own = count();
     }
-    #[cfg(windows)]
     fn hands(&self, peer: &Peer) -> AppResult<Box<dyn FnMut(ol_share::Hand) + Send>> {
         far::take(&self.handle, peer, None)
     }
-    #[cfg(windows)]
     fn routed(
         &self,
         peer: &Peer,
@@ -640,7 +663,6 @@ impl Home for Shares {
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(60));
             me.telling.store(false, Ordering::SeqCst);
-            #[cfg(windows)]
             me.edges();
             me.app.bus.publish("share.changed", None, me.view());
         });
@@ -709,10 +731,6 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             position: Option<(i32, i32)>,
         }
         let a: Args = parse_args(args)?;
-        #[cfg(target_os = "macos")]
-        if a.hands == Some(true) || a.side.is_some() || a.pressure.is_some() || a.position.is_some() {
-            return Err(AppError::invalid("Mac에서는 다른 컴퓨터 조작과 화면 배치를 아직 지원하지 않습니다."));
-        }
         #[cfg(windows)]
         if a.id == tablet::ID {
             let (i, j) = a.position.ok_or_else(gone)?;
@@ -728,7 +746,6 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             if side > 4 {
                 return Err(AppError::invalid("다른 컴퓨터가 쓰지 않는 방향을 고르세요."));
             }
-            #[cfg(windows)]
             if side != 0 && side != p.side {
                 let mut layout = x.board();
                 if let Some(g) = layout.remove(&p.id) {
@@ -747,11 +764,10 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
                     x.position(&p, i, j)?;
                 }
             }
-            #[cfg(windows)]
             if side == 0 {
                 x.cancel_turn.fetch_add(1, Ordering::SeqCst);
                 if lock(&x.active).as_deref() == Some(&p.id) {
-                    ol_platform_windows::drive::stop()
+                    desktop::drive::stop()
                 }
             }
             p.side = side;
@@ -759,7 +775,6 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         if let Some(pressure) = a.pressure {
             p.pressure = pressure.clamp(46, 240);
         }
-        #[cfg(windows)]
         if let Some((x0, y0)) = a.position {
             let mut layout = x.board();
             let group = layout.remove(&p.id).ok_or_else(gone)?;
@@ -869,9 +884,9 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
         Ok(Value::Null)
     });
     // The mouse and the keyboard here go to another computer, or those of another one stop being used here.
-    #[cfg(windows)]
     {
         let (x, h) = (me.clone(), handle.clone());
+        #[cfg(windows)]
         let pads = me.clone();
         let identify = me.clone();
         r.register(on(write("share.identify")), move |_, args| {
@@ -880,7 +895,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
                 return Err(gone());
             }
             let share = identify.running()?;
-            ol_platform_windows::displays::identify();
+            desktop::displays::identify();
             for (id, g) in identify.board() {
                 if g.known && !id.is_empty() && id != tablet::ID {
                     let service = share.clone();
@@ -891,6 +906,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             }
             Ok(Value::Null)
         });
+        #[cfg(windows)]
         r.register(on(write("share.tablet")), move |_, args| {
             pads.tablet_set(parse_args(args)?)?;
             Ok(pads.view())
@@ -902,6 +918,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
                 id: String,
             }
             let id = parse_args::<Args>(args)?.id;
+            #[cfg(windows)]
             if id == tablet::ID {
                 x.drive_tablet(3, 32768)?;
                 return Ok(Value::Null);
@@ -920,7 +937,15 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
                 return Err(gone());
             }
             let service = x.running()?;
+            #[cfg(target_os = "macos")]
+            let turn = x.cancel_turn.load(Ordering::SeqCst);
+            #[cfg(target_os = "macos")]
+            desktop::drive::check()?;
             let line = service.reach(&id)?;
+            #[cfg(target_os = "macos")]
+            if turn != x.cancel_turn.load(Ordering::SeqCst) {
+                return Err(gone());
+            }
             if line.desk && !line.tell(&ol_share::Hand::Land { screen: 0, side: 3, along: 32768 }) {
                 return Err(gone());
             }
@@ -935,7 +960,7 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
             parse_args::<NoArgs>(args)?;
             x.cancel_turn.fetch_add(1, Ordering::SeqCst);
             if lock(&x.active).is_some() {
-                ol_platform_windows::drive::stop();
+                desktop::drive::stop();
             }
             x.running()?.let_go();
             Ok(Value::Null)
@@ -954,12 +979,11 @@ pub fn register(r: &mut Router, handle: &AppHandle) {
     });
 }
 /// The mouse and the keyboard of one computer at another.
-#[cfg(windows)]
 fn available(locked: bool, paused: bool, enabled: bool) -> bool {
     !locked && !paused && enabled
 }
 
-#[cfg(all(windows, test))]
+#[cfg(test)]
 mod safety {
     use super::available;
     #[test]
@@ -975,22 +999,28 @@ mod safety {
         assert!(!available(false, false, false))
     }
 }
-#[cfg(windows)]
 mod far {
     use super::*;
     use crate::alarm::{self, About, Note};
-    use ol_platform_windows::drive::{self, far::Hands, keys::Say, keys::Whose, Far, Out, To};
+    #[cfg(windows)]
+    use desktop::drive::To;
+    use desktop::drive::{self, far::Hands, keys::Say, keys::Whose, Far, Out};
     use ol_share::{Hand, Reach};
 
     struct Line {
         input: Reach,
         owner: std::sync::Weak<Shares>,
         key: Vec<u8>,
+        #[cfg(target_os = "macos")]
+        turn: u64,
     }
     impl Drop for Line {
         fn drop(&mut self) {
             if let Some(owner) = self.owner.upgrade() {
+                #[cfg(windows)]
                 let turn = owner.cancel_turn.load(Ordering::SeqCst);
+                #[cfg(target_os = "macos")]
+                let turn = self.turn;
                 let last = lock(&owner.active).take();
                 owner.changed();
                 if let (Some(from), Some((index, side, along))) = (last, self.input.exit()) {
@@ -1023,8 +1053,9 @@ mod far {
                             return;
                         }
                         if id.is_empty() {
-                            let _ = land(&mut ol_platform_windows::push::ReturnEdge::default(), screen, side, entry);
+                            let _ = land(&mut desktop::push::ReturnEdge::default(), screen, side, entry);
                         } else if id == tablet::ID {
+                            #[cfg(windows)]
                             let _ = owner.drive_tablet(side, entry);
                         } else if let Some(peer) = owner.peers().into_iter().find(|p| p.id == id) {
                             let Ok(s) = owner.running() else { return };
@@ -1082,6 +1113,17 @@ mod far {
             *active = Some(p.id.clone());
         }
         me.changed();
+        #[cfg(target_os = "macos")]
+        return drive::start(
+            Box::new(Line {
+                input: line,
+                owner: me.me.clone(),
+                key: p.key.clone(),
+                turn: me.cancel_turn.load(Ordering::SeqCst),
+            }),
+            whose,
+        );
+        #[cfg(windows)]
         crate::iphone::drive(
             app,
             To::Far(
@@ -1099,7 +1141,7 @@ mod far {
             alarm::quiet(&self.0);
         }
     }
-    fn land(edge: &mut ol_platform_windows::push::ReturnEdge, screen: u16, side: u8, along: u16) -> bool {
+    fn land(edge: &mut desktop::push::ReturnEdge, screen: u16, side: u8, along: u16) -> bool {
         board::here().get(usize::from(screen)).is_some_and(|r| {
             edge.arrive_on(
                 ol_core::window::Rect::new(r.px.into(), r.py.into(), r.width.into(), r.height.into()),
@@ -1121,9 +1163,21 @@ mod far {
         if a.platform.is_locked() {
             return Err(AppError::new(ErrorCode::Conflict, "그 컴퓨터가 잠겨 있습니다."));
         }
+        #[cfg(target_os = "macos")]
+        if !app.state::<Arc<Shares>>().wanted() || a.demo {
+            return Err(gone());
+        }
+        #[cfg(target_os = "macos")]
+        drive::check()?;
         let note = Note {
+            #[cfg(windows)]
             about: About::Phone,
+            #[cfg(target_os = "macos")]
+            about: About::Trouble,
+            #[cfg(windows)]
             title: format!("“{}”에서 이 PC를 조작하고 있습니다.", p.name),
+            #[cfg(target_os = "macos")]
+            title: format!("“{}”에서 이 Mac을 조작하고 있습니다.", p.name),
             text: "마우스와 키보드를 함께 쓰고 있습니다.".into(),
             buttons: vec![("끝내기", "share.let_go", json!({}))],
             hold: Some(6.0),
@@ -1133,11 +1187,14 @@ mod far {
         };
         alarm::say(app, note);
         let sign = Sign(app.clone());
+        #[cfg(windows)]
         let mut hands = Hands::default();
+        #[cfg(target_os = "macos")]
+        let mut hands = Hands::open()?;
         // In a demo both ends are this computer: what comes would go round for ever.
         let paper = a.demo;
         let state = app.state::<Arc<Shares>>().inner().clone();
-        let mut edge = ol_platform_windows::push::ReturnEdge::default();
+        let mut edge = desktop::push::ReturnEdge::default();
         let mut mapped = false;
         let local = board::here();
         let mut last_display = std::time::Instant::now();
@@ -1148,6 +1205,14 @@ mod far {
                 return;
             }
             if !available(state.app.platform.is_locked(), state.app.is_paused(), state.wanted()) {
+                finished = true;
+                if let Ok(s) = state.running() {
+                    s.let_go();
+                }
+                return;
+            }
+            #[cfg(target_os = "macos")]
+            if !hands.live(matches!(h, Hand::Pulse)) {
                 finished = true;
                 if let Ok(s) = state.running() {
                     s.let_go();
@@ -1168,6 +1233,10 @@ mod far {
                 _ if paper => {}
                 Hand::Land { screen, side, along } => {
                     let ok = land(&mut edge, screen, side, along);
+                    #[cfg(target_os = "macos")]
+                    if ok {
+                        hands.landed();
+                    }
                     mapped = ok;
                     if !ok {
                         finished = true;
@@ -1177,7 +1246,12 @@ mod far {
                     }
                 }
                 Hand::Enter { side, along } => {
-                    if !edge.arrive(side, along) {
+                    let arrived = edge.arrive(side, along);
+                    #[cfg(target_os = "macos")]
+                    if arrived {
+                        hands.landed();
+                    }
+                    if !arrived {
                         finished = true;
                         if let Ok(s) = state.running() {
                             s.let_go();

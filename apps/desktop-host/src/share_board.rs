@@ -1,5 +1,5 @@
+use super::desktop::{displays, push::Seam};
 use super::*;
-use ol_platform_windows::{displays, push::Seam};
 use ol_share::desk::{snap, Desk, Screen};
 use std::collections::BTreeMap;
 
@@ -13,8 +13,15 @@ pub struct Group {
 pub type Board = BTreeMap<String, Group>;
 
 pub fn here() -> Vec<Screen> {
+    layout(false)
+}
+pub fn reported() -> Vec<Screen> {
+    layout(true)
+}
+fn layout(_wire: bool) -> Vec<Screen> {
     let mut screens: Vec<Screen> = Vec::new();
-    for d in displays::list().unwrap_or_default().into_iter().take(32) {
+    let displays = displays::list().unwrap_or_default();
+    for d in displays.iter().take(32) {
         let r = d.frame;
         let dpi = (d.scale * 96.).round().max(1.) as i32;
         let mm = |v: f64| (v * 254. / f64::from(dpi)).round() as i32;
@@ -29,7 +36,11 @@ pub fn here() -> Vec<Screen> {
             height: r.h as i32,
             dpi,
         };
-        if let Some((w, h)) = displays::millimetres(r) {
+        #[cfg(windows)]
+        let size = displays::millimetres(r);
+        #[cfg(target_os = "macos")]
+        let size = d.mm;
+        if let Some((w, h)) = size {
             a.w = w;
             a.h = h;
             a.x = (r.x * f64::from(w) / r.w).round() as i32;
@@ -62,7 +73,24 @@ pub fn here() -> Vec<Screen> {
             let Some((x, y)) = snap(&screens, std::slice::from_ref(&a), goal.0, goal.1) else { continue };
             a = a.shift(x, y);
         }
+        #[cfg(target_os = "macos")]
+        {
+            a.dpi = d.dpi;
+        }
         screens.push(a);
+    }
+    #[cfg(target_os = "macos")]
+    for a in &mut screens {
+        if let Some(d) = displays.iter().find(|d| d.origin() == (a.px, a.py)) {
+            // Quartz addresses the pointer in points. Only D uses a pixel desktop.
+            if _wire {
+                let primary = displays.first().map_or(1., |d| d.scale);
+                let px = |n: f64| (n * if n < 0. { d.scale } else { primary }).round() as i32;
+                a.px = px(d.frame.x);
+                a.py = px(d.frame.y);
+            }
+            (a.width, a.height) = d.pixels;
+        }
     }
     screens
 }
@@ -188,6 +216,7 @@ impl Shares {
                 board.insert(p.id, Group { desk, x, y, known });
             }
         }
+        #[cfg(windows)]
         if let Some(g) = self.tablet_group(&fixed) {
             board.insert(tablet::ID.into(), g);
         }

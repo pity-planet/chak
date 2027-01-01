@@ -22,7 +22,8 @@
   const connectPad=(on:boolean)=>act(async()=>{s=await call("share.tablet",{on,clipboard,portrait})});
   const now = $derived(s?.now ?? null);
   /** The Mac has no part in this yet. */
-  const hands = navigator.userAgent.includes("Windows");
+  const windows = navigator.userAgent.includes("Windows");
+  const hands = windows || navigator.userAgent.includes("Mac");
   const under = (p: { x: number; y: number }) => document.elementFromPoint(p.x, p.y)?.closest<HTMLElement>("[data-peer]")?.dataset["peer"] ?? null;
   const send = (id: string, what: "pick" | "pick_folder" | "dropped" | "clipboard") => act(async () => { const r = await call("share.send", { id, what }); return what === "clipboard" && r.sent ? "복사한 내용을 보냈습니다" : ""; });
   onMount(() => {
@@ -61,7 +62,7 @@
       {:else}<span class="line"><button class="btn" type="button" onclick={() => answer(false)}>아니요</button><button class="btn strong" type="button" onclick={() => answer(true)}>같습니다</button></span>{/if}
     </div>
   {/if}
-  {#if hands && s.running}
+  {#if windows && s.running}
     <div class="group">
       <div class="line"><span class="grow">iPad</span>
         {#if s.board?.["tablet"]}
@@ -85,9 +86,9 @@
     <div class={["card", { over: over === p.id }]} data-peer={p.id} {@attach light(() => ({ hue: "sky", x: p.linked ? 0.84 : 0.08, y: 0.4, rx: 0.7, ry: 1.3, rest: over === p.id ? 0.72 : p.linked ? 0.48 : 0.2 }))}>
       <div class="line"><Pix name={p.system === "Windows" ? "windows" : "home"} size={22} /><b class="grow">{p.name}</b><State tone={p.linked ? "good" : "off"} text={p.linked ? "연결됨" : "꺼져 있음"} /></div>
       {#if p.linked}<div class="line"><span class="grow dim">{over === p.id ? "놓으면 보냅니다" : "파일을 여기로 끌어 놓으세요"}</span><button class="btn" type="button" onclick={() => send(p.id, "pick")}>파일…</button><button class="btn" type="button" onclick={() => send(p.id, "pick_folder")}>폴더…</button></div>{/if}
-      <div class="line"><span class="grow">클립보드 함께 쓰기<span class="note">{hands ? "글, 그림, 500MB까지의 파일을 복사하면 저쪽에서 바로 붙여 넣습니다" : "글과 그림을 함께 씁니다. Mac에서 파일은 파일 보내기로 보내세요."}</span></span><Switch checked={p.clipboard} label={`${josa(p.name, "과")} 클립보드 함께 쓰기`} onchange={(clipboard) => act(async () => { s = await call("share.set", { id: p.id, clipboard }); })} /></div>
+      <div class="line"><span class="grow">클립보드 함께 쓰기<span class="note">{windows ? "글, 그림, 500MB까지의 파일을 복사하면 저쪽에서 바로 붙여 넣습니다" : "글과 그림을 함께 씁니다. Mac에서 파일은 파일 보내기로 보내세요."}</span></span><Switch checked={p.clipboard} label={`${josa(p.name, "과")} 클립보드 함께 쓰기`} onchange={(clipboard) => act(async () => { s = await call("share.set", { id: p.id, clipboard }); })} /></div>
       {#if hands && (p.system === "Windows" || s.board?.[p.id]?.desk.pointer)}
-        <label class="line"><span class="grow">가장자리로 이동 (시험 중)<span class="note">기본값은 수동입니다. 맞닿은 화면 쪽으로 밀면 넘어갑니다. 파일은 가장자리에서 복사 표시가 뜨면 놓으세요.</span></span>
+        <label class="line"><span class="grow">가장자리로 이동 (시험 중)<span class="note">기본값은 수동입니다. 맞닿은 화면 쪽으로 밀면 넘어갑니다. {#if windows}파일은 가장자리에서 복사 표시가 뜨면 놓으세요.{/if}</span></span>
           <select class="btn" value={p.side ?? 0} onchange={(e) => { const side = Number(e.currentTarget.value); void act(async () => { s = await call("share.set", { id: p.id, side }); }); }}>
             {#each ["수동", "왼쪽", "위", "오른쪽", "아래"] as name, side}
               <option value={side}>{name}</option>
@@ -100,8 +101,8 @@
           </label>
         {/if}
       {/if}
-      {#if hands && canDrive(s, p)}<div class="line"><span class="grow">마우스와 키보드로 조작<span class="note">Ctrl+Alt+마침표(숫자판 점 포함)를 누르면 이 PC로 돌아옵니다.</span></span><button class="btn" type="button" aria-label={`${p.name} 조작 시작`} onclick={() => act(async () => { await call("share.drive", { id: p.id }); })}>시작</button></div>{/if}
-      {#if hands}<div class="line"><span class="grow">이 컴퓨터를 조작하게 허용<span class="note">상대 기기의 마우스와 키보드로 이 컴퓨터를 조작할 수 있습니다.</span></span><Switch checked={p.hands} label={`${p.name}에서 이 컴퓨터를 조작하게 허용`} onchange={(v) => act(async () => { s = await call("share.set", { id: p.id, hands: v }); })} /></div>{/if}
+      {#if hands && canDrive(s, p)}<div class="line"><span class="grow">마우스와 키보드로 조작<span class="note">{windows ? "Ctrl+Alt" : "Control+Option"}+마침표(숫자판 점 포함)를 누르면 {windows ? "이 PC로" : "이 Mac으로"} 돌아옵니다.</span></span><button class="btn" type="button" aria-label={`${p.name} 조작 시작`} onclick={() => act(async () => { await call("share.drive", { id: p.id }); })}>시작</button></div>{/if}
+      {#if hands}<div class="line"><span class="grow">이 컴퓨터를 조작하게 허용<span class="note">상대 기기의 마우스와 키보드로 이 컴퓨터를 조작할 수 있습니다.{#if !windows} 시스템 설정에서 손쉬운 사용 권한을 허용하세요.{/if}</span></span><Switch checked={p.hands} label={`${p.name}에서 이 컴퓨터를 조작하게 허용`} onchange={(v) => act(async () => { s = await call("share.set", { id: p.id, hands: v }); })} /></div>{/if}
       <button class="more" type="button" aria-expanded={open === p.id} onclick={() => (open = open === p.id ? null : p.id)}>{open === p.id ? "접기" : "더 보기"}</button>
       {#if open === p.id}
         <div class="line"><span class="grow">파일을 받기 전에 묻기</span><Switch checked={p.ask} label={`${p.name}의 파일을 받기 전에 묻기`} onchange={(ask) => act(async () => { s = await call("share.set", { id: p.id, ask }); })} /></div>

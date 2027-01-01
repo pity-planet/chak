@@ -12,6 +12,7 @@ mod blob;
 pub mod brightness;
 pub mod card;
 mod clipboard;
+pub mod control;
 mod displays;
 mod net;
 mod presence;

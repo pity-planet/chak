@@ -130,8 +130,13 @@ pub fn lock() -> AppResult<()> {
 pub fn media(next: bool) -> AppResult<()> {
     crate::windows::require_access()?;
     let key = if next { 17 } else { 16 };
+    media_key(key, true)?;
+    media_key(key, false)
+}
+pub(crate) fn media_key(key: isize, down: bool) -> AppResult<()> {
     const NX_SUBTYPE_AUX_KEY: i16 = 8;
-    for state in [0xa_isize, 0xb] {
+    let state = if down { 0xa_isize } else { 0xb };
+    {
         let flags = NSEventModifierFlags((state << 8) as usize);
         let event =
             NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(

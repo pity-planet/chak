@@ -296,7 +296,7 @@
         return (await call("control.set", { target: "mute", muted: !audio.muted })).audio?.muted ? "음소거했습니다." : "음소거를 해제했습니다.";
       } },
       ...peers.flatMap((p): Item[] => [
-        ...(navigator.userAgent.includes("Windows") && allowed.includes(p.id) ? [{ id: `share-drive-${p.id}`, group: "시스템", label: `${p.name} 조작 시작`, run: async () => { await call("share.drive", { id: p.id }); return ""; } } satisfies Item] : []),
+        ...(allowed.includes(p.id) ? [{ id: `share-drive-${p.id}`, group: "시스템", label: `${p.name} 조작 시작`, run: async () => { await call("share.drive", { id: p.id }); return ""; } } satisfies Item] : []),
         { id: `share-pick-${p.id}`, group: "시스템", label: `${p.name}에 파일 보내기`, pic: "out", run: async () => { await call("share.send", { id: p.id, what: "pick" }); } },
         { id: `share-clip-${p.id}`, group: "시스템", label: `${p.name}에 복사한 내용 보내기`, pic: "copy", run: async () => { await call("share.send", { id: p.id, what: "clipboard" }); } },
       ]),
@@ -410,18 +410,18 @@
   <div class={["head", { windows: !MAC }]}><input bind:this={input} bind:value={query} onkeydown={onKey} type="text" placeholder={look === "files" ? "파일 이름" : look === "phone" ? "아이폰 알림 검색" : "검색"} spellcheck="false" autocomplete="off"
     role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={active.length ? `${round.length ? "orb" : "opt"}-${at}` : undefined} aria-label="검색" />
     <div class="seg" role="radiogroup" aria-label="보기 방식">{#each LOOKS as [id, name, pic] (id)}<button type="button" role="radio" aria-checked={look === id} aria-label={name} title={name} onclick={() => setLook(id)}><Pix name={pic} size={16} /></button>{/each}</div>
-    {#if !MAC}
+    {#if !MAC || sharing}
       <div class="seg" role="group" aria-label="기기 연결">
         <button type="button" role="switch" aria-label="다른 기기 조작" aria-checked={!!driving} aria-busy={busyDrive}
-          title={driving ? "다른 기기 조작 끝내기 (Ctrl+Alt+마침표)" : !sharing && !targets.length ? "기기 함께 쓰기가 꺼져 있습니다." : "다른 기기 조작"}
+          title={driving ? MAC ? "다른 기기 조작 끝내기 (⌃⌥.)" : "다른 기기 조작 끝내기 (Ctrl+Alt+마침표)" : !sharing && !targets.length ? "기기 함께 쓰기가 꺼져 있습니다." : "다른 기기 조작"}
           disabled={busyDrive || (!driving && !sharing && !targets.length)} onclick={() => void control()}>
           <Pix name="windows" size={16} />
         </button>
-        <button type="button" role="switch" aria-label="에어드롭" aria-checked={toggle.checked} aria-busy={toggle.busy}
+        {#if !MAC}<button type="button" role="switch" aria-label="에어드롭" aria-checked={toggle.checked} aria-busy={toggle.busy}
           title={toggle.message || (air?.ready ? "에어드롭" : "에어드롭 준비하기")}
           disabled={toggle.busy} onclick={() => void toggleAir(!toggle.checked)}>
           <Pix name="air" size={16} />
-        </button>
+        </button>{/if}
       </div>
     {/if}
     <button class="set" type="button" aria-label="설정" title="설정" onclick={() => void call("surface.show", {}).then(() => call("slide.hide", {})).catch(() => {})}><Pix name="settings" size={16} /></button></div>

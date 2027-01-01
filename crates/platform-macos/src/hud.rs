@@ -211,6 +211,23 @@ pub fn slow(_: MainThreadMarker, speed: f32) {
     HUDS.with_borrow(|h| h.iter().flatten().for_each(|h| h.stage.slow(speed)));
 }
 
+/// Keep independent signs alive together while identifying the arrangement.
+pub(crate) fn identify(m: MainThreadMarker, frames: Vec<Rect>) {
+    let mut signs = Vec::new();
+    for (index, r) in frames.into_iter().enumerate() {
+        let hud = Hud::new(m, Edge::Right);
+        hud.stage.arrange(m, &r, r.y + r.h / 2., SIZE);
+        let text = (index + 1).to_string();
+        let middle = hud.stage.point(MIDDLE, SIGN.1 / 2.);
+        let at = NSPoint::new(middle.x - (text.len() as f64 * 8. - 2.), middle.y - 10.);
+        hud.write(vec![hud.stage.dots(&text, 20., at)], SIGN);
+        hud.come();
+        signs.push(hud);
+    }
+    let start = Instant::now();
+    follow(move || !signs.is_empty() && start.elapsed().as_secs_f64() < 2.2);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

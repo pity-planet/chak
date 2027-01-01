@@ -255,6 +255,10 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
         // Not every system reports this; then only time without input counts as being away.
         let _ = state.platform.watch_presence(Arc::new(move |p| {
             use ol_core::platform::Presence;
+            #[cfg(target_os = "macos")]
+            if matches!(p, Presence::Locked | Presence::Asleep) {
+                app.state::<Arc<share::Shares>>().interrupt();
+            }
             // Nothing of ours stays over a locked screen, and a phone hears about it at once.
             if matches!(p, Presence::Locked | Presence::Unlocked) {
                 let locked = p == Presence::Locked;
@@ -287,7 +291,10 @@ fn setup(handle: &tauri::AppHandle, demo: bool, perf: bool, launched: Instant) -
             let h = handle.clone();
             // What listens to keys and fingers begins as soon as it may, and ends when it may no longer.
             let app = handle.clone();
-            let _ = ol_platform_macos::watch_access(move |_| {
+            let _ = ol_platform_macos::watch_access(move |allowed| {
+                if !allowed {
+                    app.state::<Arc<share::Shares>>().interrupt();
+                }
                 let state = app.state::<Arc<App>>();
                 for (what, r) in [("gestures", gestures::refresh(&app)), ("keys", media_keys::refresh(&app))] {
                     if let Err(e) = r {
@@ -545,6 +552,8 @@ fn main() {
                 commands::run_in_background(handle, "surface.show", json!({}));
             }
             RunEvent::Exit => {
+                #[cfg(target_os = "macos")]
+                handle.state::<Arc<share::Shares>>().interrupt();
                 hotkeys::release_all(handle);
                 #[cfg(windows)]
                 {
